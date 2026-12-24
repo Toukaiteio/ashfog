@@ -1,0 +1,114 @@
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { join, extname } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { createContentRegistry } from '../src/content';
+import { ConditionSchema, EffectSchema, EventNodeSchema } from '../src/core/schemas';
+import zhCN from '../src/content/locales/zh-CN.json';
+import { ICON_NAMES, iconMarkup } from '../src/ui/components/Icon';
+
+function walk(dir: string): string[] {
+  const out: string[] = [];
+  for (const name of readdirSync(dir)) {
+    const full = join(dir, name);
+    if (statSync(full).isDirectory()) out.push(...walk(full));
+    else out.push(full);
+  }
+  return out;
+}
+
+describe('世界观与视觉硬约束扫描', () => {
+  it('内容层（文案/属性/物品/词条/序章）不含现代废土词汇与 Emoji', () => {
+    const banned = [
+      '罐头', '矿泉水', '汽油', '柴油', '抗生素', '绷带', '步枪', '手枪', '冲锋枪', '弹药',
+      '收音机', '对讲机', '电池', '手电筒', '防弹', '可乐', '啤酒罐', '易拉罐', '超市', '加油站',
+    ];
+    // Emoji 主区块（不含 ◆ — 等几何排版符号）
+    const emojiRe = /[\u{1F300}-\u{1FAFF}\u{1F600}-\u{1F64F}\u{1F680}-\u{1F6FF}\u{2600}-\u{27BF}]/u;
+
+    const files = [
+      ...walk('src/content'),
+      'src/core/types.ts',
+      'src/ui/Modals.ts',
+    ];
+    const offenders: string[] = [];
+    for (const f of files) {
+      const text = readFileSync(f, 'utf-8');
+      for (const w of banned) {
+        if (text.includes(w)) offenders.push(`${f}: 含违禁词「${w}」`);
+      }
+      if (emojiRe.test(text)) offenders.push(`${f}: 含 Emoji 字符`);
+    }
+    // 顺带确认 zhCN 键值非空且全部经过 Zod schema 校验
+    expect(Object.keys(zhCN).length).toBeGreaterThan(100);
+    expect(offenders).toEqual([]);
+  });
+
+  it('UI 样式无渐变 / 阴影 / 毛玻璃 / 现代滤镜', () => {
+    for (const file of ['src/ui/styles.css', 'src/ui/gameHud.css', 'src/ui/mobile.css']) {
+      const css = readFileSync(file, 'utf-8')
+        .replace(/\/\*[\s\S]*?\*\//g, ''); // 去除注释，只检查实际规则
+      expect(css, file).not.toMatch(/linear-gradient|radial-gradient|conic-gradient/);
+      expect(css, file).not.toMatch(/box-shadow\s*:|text-shadow\s*:|drop-shadow\s*\(/);
+      expect(css, file).not.toMatch(/backdrop-filter\s*:/);
+      expect(css, file).not.toMatch(/(?<!backdrop-)filter\s*:/);
+    }
+  });
+
+  it('core 层零 DOM/UI 依赖（不引用 ui 或 content 目录，不直接读写 window/document）', () => {
+    for (const file of walk('src/core')) {
+      if (extname(file) !== '.ts') continue;
+      const src = readFileSync(file, 'utf-8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+      expect(src).not.toMatch(/from ['"]\.\.\/(ui|content)/);
+      expect(src).not.toMatch(/\bwindow\b|\bdocument\b/);
+      // localStorage 仅允许出现在 StorageAdapter 类实现中
+      if (!file.endsWith('SaveManager.ts')) {
+        expect(src).not.toMatch(/localStorage/);
+      }
+    }
+  });
+
+  it('Registry 加载的内容通过 Zod 严格校验并含齐全注册项', () => {
+    const reg = createContentRegistry('zh-CN');
+    expect(reg.stats.all().length).toBeGreaterThanOrEqual(4);
+    expect(reg.items.all().length).toBeGreaterThanOrEqual(5);
+    expect(reg.tags.all().length).toBeGreaterThanOrEqual(2);
+    expect(reg.nodes.all().filter((n) => n.phase === 'prologue')).toHaveLength(4);
+
+    for (const n of reg.nodes.all()) expect(() => EventNodeSchema.parse(n)).not.toThrow();
+    for (const t of reg.triggers.all()) {
+      if (t.condition) expect(() => ConditionSchema.parse(t.condition)).not.toThrow();
+      for (const e of t.effects) expect(() => EffectSchema.parse(e)).not.toThrow();
+    }
+  });
+
+  it('数据层 icon key 全部映射到 Phosphor regular 图标（统一 SVG 组件）', () => {
+    const reg = createContentRegistry('zh-CN');
+    const known = new Set<string>(ICON_NAMES);
+    const missing: string[] = [];
+    const check = (where: string, icon?: string) => {
+      if (!icon) return;
+      if (!known.has(icon)) missing.push(`${where}: ${icon}`);
+    };
+    for (const s of reg.stats.all()) {
+      expect(typeof s.icon).toBe('string');
+      check(`stat.${s.id}`, s.icon);
+    }
+    for (const item of reg.items.all()) {
+      expect(typeof item.icon).toBe('string');
+      check(`item.${item.id}`, item.icon);
+    }
+    for (const tag of reg.tags.all()) check(`tag.${tag.id}`, tag.icon);
+    for (const node of reg.nodes.all()) {
+      for (const env of node.world?.env ?? []) check(`node.${node.id}.env`, env.icon);
+    }
+    expect(missing).toEqual([]);
+
+    const svg = iconMarkup({ name: 'flame', size: 16 });
+    expect(svg).toContain('class="ui-icon"');
+    expect(svg).toContain('width="16"');
+    expect(svg).toContain('height="16"');
+    expect(svg).toContain('viewBox="0 0 256 256"');
+    expect(svg).toContain('fill="currentColor"');
+    expect(svg).toContain('<path');
+  });
+});

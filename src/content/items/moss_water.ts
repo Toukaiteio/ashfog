@@ -1,0 +1,20 @@
+import type { ItemDef } from '../../core/types';
+
+const item: ItemDef = {
+  id: 'moss_water',
+  kindKey: 'item.kind.water',
+  nameKey: 'item.moss_water.name',
+  descKey: 'item.moss_water.desc',
+  maxStack: 20,
+  weight: 1,
+  useEffects: [
+      { type: 'removeItem', itemId: 'moss_water', count: 1 },
+      { type: 'modifyStat', target: 'aether', delta: 8 },
+      { type: 'emitLog', key: 'log.item_water_use', style: 'safe' },
+    ],
+  tone: 'safe',
+  slotTone: 'safe',
+  icon: 'drop',
+};
+
+export default item;
