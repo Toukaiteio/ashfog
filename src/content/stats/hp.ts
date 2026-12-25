@@ -11,6 +11,7 @@ const stat: StatDef = {
   polarity: 'positive',
   tone: 'danger',
   icon: 'heartbeat',
+  group: 'core',
   order: 1,
 };
 

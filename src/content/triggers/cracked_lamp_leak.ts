@@ -13,7 +13,7 @@ const trigger: TriggerDef = {
   priority: -10,
   effects: [
     { type: 'modifyStat', target: 'aether', delta: -3 },
-    { type: 'emitLog', key: 'log.lamp_leak', style: 'warn' },
+    { type: 'emitLog', key: 'stat.tag.cracked_lamp.leak', style: 'warn' },
   ],
 };
 

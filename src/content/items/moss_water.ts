@@ -10,7 +10,7 @@ const item: ItemDef = {
   useEffects: [
       { type: 'removeItem', itemId: 'moss_water', count: 1 },
       { type: 'modifyStat', target: 'aether', delta: 8 },
-      { type: 'emitLog', key: 'log.item_water_use', style: 'safe' },
+      { type: 'emitLog', key: 'item.log.water_use', style: 'safe' },
     ],
   tone: 'safe',
   slotTone: 'safe',

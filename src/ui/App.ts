@@ -1,16 +1,25 @@
 import type { GameEngine } from '../core/GameEngine';
 import type { SettingsManager } from '../core/SettingsManager';
 import type { SoundPlayer } from '../core/SettingsManager';
-import type { BadgeView, ToneColor } from '../core/types';
+import type { BadgeView, GameState, NodeNaming, StatDef, ToneColor } from '../core/types';
+import { HUD_MODULES } from '../core/defaults';
+import type { HudModule } from '../core/defaults';
 import { deriveEffectBadges } from '../core/effectBadges';
 import { evaluateCondition } from '../core/ConditionEvaluator';
 import { LogRenderer } from './LogRenderer';
+import { EntityDetailController } from './EntityDetailCard';
+import { renderInlineRichHtml } from './richInlineHtml';
+import { openCodexModal } from './CodexModal';
+import { CodexToastQueue } from './CodexToast';
+import { getCodexUnreadCount } from '../core/glossary';
 import { escapeHtml, formatTime, openSavesModal, openSettingsModal } from './Modals';
 import type { ModalHost } from './Modals';
 import { APP_VERSION } from '../core/version';
 import { TitleAtmosphere, runTitleTransition } from './TitleAtmosphere';
 import { MobileHud } from './MobileHud';
 import { PACK_SLOTS } from './packConfig';
+import { PLAYER_NAME_MAX_LENGTH } from '../core/defaults';
+import { renderNpcRowsHtml } from './npcView';
 import { iconMarkup } from './components/Icon';
 
 type Screen = 'title' | 'game';
@@ -37,18 +46,28 @@ export class App implements ModalHost {
   private toastTimer: ReturnType<typeof setTimeout> | null = null;
   private logRenderer: LogRenderer | null = null;
   private logHost: HTMLElement | null = null;
+  private entityDetail: EntityDetailController | null = null;
+  private codexToast: CodexToastQueue | null = null;
   private choiceHost: HTMLElement | null = null;
   private atmosphere = new TitleAtmosphere();
   private titleTransitioning = false;
   private currentViews: ReturnType<GameEngine['choiceViews']> = [];
   private statRefs = new Map<string, StatRowRefs>();
   private choiceRevealTimer: ReturnType<typeof setTimeout> | null = null;
+  private choicesAwaitingText = false;
   private choicesDirty = true;
   private lastRenderedChoiceNode = '';
   private lastChoiceSig = '';
   private packTooltip: HTMLElement | null = null;
   private saveFeedbackTimer: ReturnType<typeof setTimeout> | null = null;
   private mobileHud: MobileHud;
+  private hudInitialized = false;
+  private lastUnlockedHud: Partial<Record<HudModule, boolean>> = {};
+  private moduleRevealTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private lastRightColVisible = false;
+  private railRevealTimer: ReturnType<typeof setTimeout> | null = null;
+  private hudRevealTimer: ReturnType<typeof setTimeout> | null = null;
+  private blackoutTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
     private readonly root: HTMLElement,
@@ -67,9 +86,14 @@ export class App implements ModalHost {
       if (this.screen === 'game') this.refreshGameView();
     });
 
+    // priority 高于引擎内置监听器（默认 0），在正文 push 之前就锁住选项区，
+    // 避免先渲染出选项再被隐藏造成的闪烁
     this.engine.bus.on('NODE_ENTERED', () => {
       this.choicesDirty = true;
-    });
+      this.entityDetail?.close();
+      this.logRenderer?.prepareNewNode();
+      this.holdChoicesUntilTextSettled();
+    }, { priority: 100 });
 
     this.engine.bus.on('TEXT_RENDER_REQUEST', ({ entry }) => {
       if (this.screen === 'game' && this.logRenderer) {
@@ -109,6 +133,24 @@ export class App implements ModalHost {
       this.sound.play('ui.relic');
       this.pulseRelicBanner();
     });
+    this.engine.bus.on('CINEMATIC_BLACKOUT', ({ duration }) => {
+      this.playBlackout(duration);
+    });
+
+    this.entityDetail = new EntityDetailController(
+      this.engine,
+      this.engine.reg,
+      () => this.motionEnabled(),
+    );
+    this.engine.bus.on('CODEX_UPDATED', () => this.syncCodexEntry());
+    this.engine.bus.on('CODEX_READ', () => this.syncCodexEntry());
+
+    this.codexToast = new CodexToastQueue(
+      this.engine,
+      this.engine.reg,
+      (entryId) => this.openCodex(entryId),
+      () => this.motionEnabled(),
+    );
 
     window.addEventListener('keydown', (e) => this.handleKeydown(e));
     this.renderTitle();
@@ -134,10 +176,14 @@ export class App implements ModalHost {
   private renderTitle(): void {
     this.titleTransitioning = false;
     this.screen = 'title';
+    this.entityDetail?.close();
+    this.codexToast?.clear();
+    this.logRenderer?.dispose();
     this.logRenderer = null;
     this.statRefs.clear();
     this.packTooltip = null;
     this.clearSaveFeedback();
+    this.clearTransientEffects();
     this.mobileHud.reset();
     const reg = this.engine.reg;
     const hasSave = this.engine.saves.latestSlot() !== null;
@@ -147,16 +193,16 @@ export class App implements ModalHost {
     wrap.className = 'title-page';
     wrap.innerHTML = `
       <header class="title-masthead">
-        <span class="title-masthead-code">${escapeHtml(reg.t('game.subtitle'))}</span>
+        <span class="title-masthead-code">${escapeHtml(reg.t('ui.game.subtitle'))}</span>
         <span class="title-masthead-ver">v${escapeHtml(APP_VERSION.split('-')[0])}</span>
       </header>
       <section class="title-plate">
         <div class="title-mask clip-reveal">
-          <h1 class="title-heading">${escapeHtml(reg.t('game.title'))}</h1>
+          <h1 class="title-heading">${escapeHtml(reg.t('ui.game.title'))}</h1>
         </div>
       </section>
       <section class="title-band">
-        <nav class="title-index" id="title-menu" aria-label="${escapeHtml(reg.t('game.title'))}"></nav>
+        <nav class="title-index" id="title-menu" aria-label="${escapeHtml(reg.t('ui.game.title'))}"></nav>
       </section>
     `;
     const menu = wrap.querySelector<HTMLElement>('#title-menu')!;
@@ -243,27 +289,43 @@ export class App implements ModalHost {
 
   /* ================= 游戏内：三栏 100vh 锁屏 ================= */
   private renderGameShell(replayRecent = false): void {
+    this.entityDetail?.close();
+    this.logRenderer?.dispose();
+    this.logRenderer = null;
+    this.choicesAwaitingText = false;
     this.clearChoiceRevealTimer();
     this.clearSaveFeedback();
+    this.clearTransientEffects();
     this.statRefs.clear();
     this.choicesDirty = true;
     this.lastRenderedChoiceNode = '';
     this.lastChoiceSig = '';
     const reg = this.engine.reg;
+    const shellState = this.engine.store.getState();
+    this.hudInitialized = false;
+    this.lastUnlockedHud = {};
+    this.lastRightColVisible = false;
+    if (this.railRevealTimer) {
+      clearTimeout(this.railRevealTimer);
+      this.railRevealTimer = null;
+    }
+    this.clearModuleRevealTimers();
+    const anyHud = HUD_MODULES.some((m) => shellState.unlockedHud[m]);
     this.root.innerHTML = '';
     const shell = document.createElement('div');
-    shell.className = 'game-page';
+    shell.className = 'game-page' + (anyHud ? '' : ' is-hud-locked');
     shell.id = 'game-shell';
 
     shell.innerHTML = `
       <header class="game-topbar">
         <div class="topbar-left">
-          <span class="top-time" id="top-time"></span>
-          <div class="top-env" id="top-env"></div>
+          <span class="top-time" id="top-time" data-hud-module="time" hidden></span>
+          <div class="top-env" id="top-env" data-hud-module="environment" hidden></div>
         </div>
         <div class="m-menu-wrap">
           <button type="button" class="top-link m-menu-trigger" id="btn-m-menu" aria-label="${escapeHtml(reg.t('ui.hud.act_menu'))}" aria-expanded="false" aria-controls="m-menu-pop">${iconMarkup({ name: 'list', size: 14 })}<span class="top-link-text">${escapeHtml(reg.t('ui.hud.act_menu'))}</span></button>
           <div class="m-menu-pop" id="m-menu-pop" hidden>
+            <button type="button" class="m-menu-item m-menu-codex" data-m-act="codex" hidden><span class="m-menu-codex-label">${escapeHtml(reg.t('glossary.codex.title'))}</span><span class="m-menu-codex-count" data-codex-count hidden></span></button>
             <button type="button" class="m-menu-item" data-m-act="save">${escapeHtml(reg.t('ui.hud.act_save'))}</button>
             <button type="button" class="m-menu-item" data-m-act="saves">${escapeHtml(reg.t('ui.hud.act_saves'))}</button>
             <button type="button" class="m-menu-item" data-m-act="settings">${escapeHtml(reg.t('ui.hud.act_settings'))}</button>
@@ -271,6 +333,7 @@ export class App implements ModalHost {
           </div>
         </div>
         <nav class="top-links desktop-top-links">
+          <button type="button" class="top-link" id="btn-top-codex" hidden>${iconMarkup({ name: 'book-open', size: 14 })}<span class="top-link-text">${escapeHtml(reg.t('glossary.codex.title'))}</span><span class="top-link-count" id="btn-top-codex-count" hidden></span></button>
           <button type="button" class="top-link" id="btn-top-save">${iconMarkup({ name: 'floppy-disk', size: 14 })}<span class="top-link-text">${escapeHtml(reg.t('ui.hud.act_save'))}</span></button>
           <button type="button" class="top-link" id="btn-top-saves">${iconMarkup({ name: 'archive', size: 14 })}<span class="top-link-text">${escapeHtml(reg.t('ui.hud.act_saves'))}</span></button>
           <button type="button" class="top-link" id="btn-top-settings">${iconMarkup({ name: 'gear-six', size: 14 })}<span class="top-link-text">${escapeHtml(reg.t('ui.hud.act_settings'))}</span></button>
@@ -280,19 +343,23 @@ export class App implements ModalHost {
 
       <section class="m-strip-wrap">
         <div class="m-stat-strip" id="m-stat-strip"></div>
+        <div class="m-survival-strip" id="m-survival-strip" hidden></div>
         <div class="m-info-bar" id="m-info-bar" hidden></div>
       </section>
 
       <div class="game-columns">
         <aside class="hud-col left-col" id="left-rail">
-          <section class="col-section">
+          <section class="col-section" id="vitals-section" data-hud-module="vitals" hidden>
             <div class="stat-list" id="stat-list"></div>
           </section>
+          <section class="col-section" id="survival-section" data-hud-module="survival" hidden>
+            <div class="survival-stats" id="survival-stats"></div>
+          </section>
           <section class="col-section" id="traits-section" hidden>
-            <h2 class="col-caption">状态</h2>
+            <h2 class="col-caption">${escapeHtml(reg.t('ui.hud.tags_title'))}</h2>
             <div class="trait-chips" id="trait-chips"></div>
           </section>
-          <section class="col-section pack-section">
+          <section class="col-section pack-section" id="pack-section" data-hud-module="inventory" hidden>
             <div class="pack-head">
               <h2 class="col-caption">${escapeHtml(reg.t('ui.hud.panel_pack'))}</h2>
               <span class="pack-capacity" id="pack-capacity"></span>
@@ -314,22 +381,26 @@ export class App implements ModalHost {
         </main>
 
         <aside class="hud-col right-col" id="right-rail">
-          <section class="col-section">
+          <section class="col-section" id="intel-section" data-hud-module="environment" hidden>
             <h2 class="col-caption">${escapeHtml(reg.t('ui.hud.panel_world'))}</h2>
             <div class="intel-cards" id="world-intel"></div>
           </section>
-          <section class="col-section">
+          <section class="col-section" id="objective-section" data-hud-module="objective" hidden>
             <h2 class="col-caption">${escapeHtml(reg.t('ui.hud.panel_objectives'))}</h2>
             <ul class="objective-list" id="world-objectives"></ul>
           </section>
-          <section class="col-section exits-section">
+          <section class="col-section" id="npc-section" data-hud-module="npc" hidden>
+            <h2 class="col-caption">${escapeHtml(reg.t('ui.hud.panel_npcs'))}</h2>
+            <div class="npc-list" id="npc-list"></div>
+          </section>
+          <section class="col-section exits-section" id="exits-section" data-hud-module="map" hidden>
             <h2 class="col-caption">${escapeHtml(reg.t('ui.hud.panel_exits'))}</h2>
             <div class="exit-list" id="world-exits"></div>
           </section>
         </aside>
       </div>
 
-      <nav class="m-tabbar" aria-label="底部面板">
+      <nav class="m-tabbar" aria-label="${escapeHtml(reg.t('ui.hud.tabbar_label'))}">
         <button type="button" class="m-tab-btn" data-m-view="action">
           <span class="m-tab-label">${escapeHtml(reg.t('ui.hud.tab_action'))}</span>
         </button>
@@ -356,12 +427,19 @@ export class App implements ModalHost {
     this.choiceHost = shell.querySelector('#choice-list');
     this.logRenderer = new LogRenderer(this.logHost!, {
       onSettled: () => {
+        this.choicesAwaitingText = false;
         this.releaseChoicesWithStagger();
         this.scrollMobileReadingToBottom(true);
       },
-      onScroll: () => this.scrollMobileReadingToBottom(false),
+      // LogRenderer 已在自身容器内完成可见性滚动；移动端外层滚动由 onSettled 统一收尾
+      onScroll: () => {},
+    }, {
+      isInteractive: (token) => this.entityDetail?.isTokenInteractive(token) ?? false,
     });
     this.logRenderer.configure({ speed: this.settings.get().textSpeed, motion: this.motionEnabled() });
+
+    shell.querySelector('#btn-top-codex')?.addEventListener('click', () => this.openCodex());
+    this.syncCodexEntry();
 
     const saveBtn = shell.querySelector<HTMLButtonElement>('#btn-top-save')!;
     saveBtn.addEventListener('click', () => {
@@ -410,11 +488,26 @@ export class App implements ModalHost {
     }
   }
 
-  private scrollMobileReadingToBottom(smooth: boolean): void {
+  private clearTransientEffects(): void {
+    this.clearModuleRevealTimers();
+    if (this.hudRevealTimer) {
+      clearTimeout(this.hudRevealTimer);
+      this.hudRevealTimer = null;
+    }
+    if (this.blackoutTimer) {
+      clearTimeout(this.blackoutTimer);
+      this.blackoutTimer = null;
+    }
+    document.querySelectorAll('.blackout-curtain').forEach((el) => el.remove());
+  }
+
+  private scrollMobileReadingToBottom(smooth: boolean, onlyIfNearBottom = false): void {
     if (this.screen !== 'game') return;
     if (!window.matchMedia?.('(max-width: 767px)').matches) return;
     const el = document.querySelector<HTMLElement>('.center-inner');
     if (!el || el.hidden) return;
+    const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
+    if (onlyIfNearBottom && distance > 180) return;
     const top = el.scrollHeight;
     if (smooth && this.motionEnabled()) el.scrollTo({ top, behavior: 'smooth' });
     else el.scrollTop = top;
@@ -426,7 +519,7 @@ export class App implements ModalHost {
     const state = this.engine.store.getState();
     const node = this.engine.currentNode();
     const world = node.world;
-
+    // 子区块渲染后再统一做模块显隐同步，避免空区块闪烁
     const topTime = document.getElementById('top-time');
     if (topTime) {
       topTime.innerHTML = `${iconMarkup({ name: 'clock', size: 13, className: 'env-icon' })}<span>${escapeHtml(reg.t('ui.hud.time', formatTime(state.time)))}</span>`;
@@ -443,9 +536,7 @@ export class App implements ModalHost {
             if (t.keyKey && t.valueKey) {
               return `<span class="env-kv">${icon}<span class="env-key">${escapeHtml(reg.t(t.keyKey))}</span><span class="env-val tone-${t.tone ?? 'neutral'}">${escapeHtml(reg.t(t.valueKey))}</span></span>`;
             }
-            let txt = reg.t(t.labelKey);
-            if (txt.startsWith('灰雾浓度：')) txt = '灰雾 ' + txt.slice(5);
-            return `<span class="env-tag tone-${t.tone ?? 'neutral'}">${icon}${escapeHtml(txt)}</span>`;
+            return `<span class="env-tag tone-${t.tone ?? 'neutral'}">${icon}${escapeHtml(reg.t(t.labelKey))}</span>`;
           })
           .join('');
       }
@@ -458,16 +549,19 @@ export class App implements ModalHost {
     this.renderTraits(state.tags);
     this.renderPack(state.inventory);
     this.renderWorldSide();
+    this.renderNpcSide(state);
+    this.syncCodexEntry();
     this.mobileHud.refresh(state, initial);
+    this.syncHudLock(state, initial);
 
     const nextViews = this.engine.choiceViews(node);
-    const sig = nextViews.map((v) => `${v.choice.id}:${v.enabled ? 1 : 0}`).join('|');
+    const sig = `${node.id}:${node.guidanceKey ?? ''}:` + nextViews.map((v) => `${v.choice.id}:${v.enabled ? 1 : 0}`).join('|');
     if (this.choicesDirty || this.lastRenderedChoiceNode !== node.id || this.lastChoiceSig !== sig) {
       this.choicesDirty = false;
       this.lastRenderedChoiceNode = node.id;
       this.lastChoiceSig = sig;
       this.currentViews = nextViews;
-      const typingNow = this.logRenderer?.isTyping() ?? false;
+      const typingNow = this.choicesAwaitingText || (this.logRenderer?.isTyping() ?? false);
       if (typingNow && this.motionEnabled()) {
         this.choiceHost?.setAttribute('data-waiting', '1');
         this.choiceHost?.classList.remove('is-revealed');
@@ -477,39 +571,62 @@ export class App implements ModalHost {
     }
   }
 
-  /* ---------- 左栏：2×2 紧凑属性指标网格（3px 残影条） ---------- */
+  /* ---------- 左栏：2×2 核心属性 + 3 列生存指标（残影条 + 浮标） ---------- */
+  private createStatCard(def: StatDef, stats: Record<string, number>, survival: boolean): HTMLElement {
+    const reg = this.engine.reg;
+    const val = stats[def.id] ?? def.initial;
+    const row = document.createElement('div');
+    row.className = survival ? 'survival-card' : 'stat-item';
+    row.dataset.statId = def.id;
+    row.innerHTML = survival
+      ? `
+        <div class="survival-main-row">
+          <span class="survival-name">${escapeHtml(reg.t(def.nameKey))}</span>
+          <span class="survival-val"><span class="stat-num-text" data-val="${val}">${val}</span></span>
+        </div>
+        <div class="stat-bar survival-bar">
+          <div class="stat-ghost" data-tone="${def.tone}"></div>
+          <div class="stat-main" data-tone="${def.tone}"></div>
+        </div>
+        <div class="stat-float-slot"></div>
+      `
+      : `
+        <div class="stat-main-row">${iconMarkup({ name: def.icon ?? 'circle', size: 13, className: `stat-icon tone-${def.tone}` })}<span class="stat-text-col"><span class="stat-name">${escapeHtml(reg.t(def.nameKey))}</span><span class="stat-val"><span class="stat-num-text" data-val="${val}">${val}</span><span class="stat-max">/${def.max}</span></span></span></div>
+        <div class="stat-bar">
+          <div class="stat-ghost" data-tone="${def.tone}"></div>
+          <div class="stat-main" data-tone="${def.tone}"></div>
+        </div>
+        <div class="stat-float-slot"></div>
+        <div class="stat-tooltip" role="tooltip">${escapeHtml(reg.t(def.descKey))}</div>
+      `;
+
+    const mainFill = row.querySelector('.stat-main') as HTMLElement;
+    const ghostFill = row.querySelector('.stat-ghost') as HTMLElement;
+    const valText = row.querySelector('.stat-num-text') as HTMLElement;
+    const pct = ((val - def.min) / (def.max - def.min || 1)) * 100;
+    mainFill.style.width = `${pct}%`;
+    ghostFill.style.width = `${pct}%`;
+
+    if (!survival) {
+      row.addEventListener('pointerenter', () => row.classList.add('show-tip'));
+      row.addEventListener('pointerleave', () => row.classList.remove('show-tip'));
+    }
+
+    this.statRefs.set(def.id, { root: row, valText, mainFill, ghostFill, value: val, ghostTimer: null });
+    return row;
+  }
+
   private renderCompactStats(stats: Record<string, number>, initial: boolean): void {
     const reg = this.engine.reg;
-    const list = document.getElementById('stat-list');
-    if (!list) return;
+    const coreHost = document.getElementById('stat-list');
+    const survivalHost = document.getElementById('survival-stats');
+    if (!coreHost || !survivalHost) return;
 
     if (this.statRefs.size === 0) {
-      for (const def of reg.orderedStats()) {
-        const val = stats[def.id] ?? def.initial;
-        const row = document.createElement('div');
-        row.className = 'stat-item';
-        row.dataset.statId = def.id;
-        row.innerHTML = `
-          <div class="stat-main-row">${iconMarkup({ name: def.icon ?? 'circle', size: 13, className: `stat-icon tone-${def.tone}` })}<span class="stat-text-col"><span class="stat-name">${escapeHtml(reg.t(def.nameKey))}</span><span class="stat-val"><span class="stat-num-text" data-val="${val}">${val}</span><span class="stat-max">/${def.max}</span></span></span></div>
-          <div class="stat-bar">
-            <div class="stat-ghost" data-tone="${def.tone}"></div>
-            <div class="stat-main" data-tone="${def.tone}"></div>
-          </div>
-          <div class="stat-float-slot"></div>
-          <div class="stat-tooltip" role="tooltip">${escapeHtml(reg.t(def.descKey))}</div>
-        `;
-        const mainFill = row.querySelector('.stat-main') as HTMLElement;
-        const ghostFill = row.querySelector('.stat-ghost') as HTMLElement;
-        const valText = row.querySelector('.stat-num-text') as HTMLElement;
-        const pct = ((val - def.min) / (def.max - def.min || 1)) * 100;
-        mainFill.style.width = `${pct}%`;
-        ghostFill.style.width = `${pct}%`;
-        row.addEventListener('pointerenter', () => row.classList.add('show-tip'));
-        row.addEventListener('pointerleave', () => row.classList.remove('show-tip'));
-
-        this.statRefs.set(def.id, { root: row, valText, mainFill, ghostFill, value: val, ghostTimer: null });
-        list.appendChild(row);
-      }
+      coreHost.innerHTML = '';
+      survivalHost.innerHTML = '';
+      for (const def of reg.coreStats()) coreHost.appendChild(this.createStatCard(def, stats, false));
+      for (const def of reg.survivalStats()) survivalHost.appendChild(this.createStatCard(def, stats, true));
       return;
     }
 
@@ -634,7 +751,7 @@ export class App implements ModalHost {
       const desc = item ? reg.t(item.descKey) : '';
       const kind = item?.kindKey ? reg.t(item.kindKey) : '';
       const weight = item ? reg.t('ui.hud.item_weight', { weight: item.weight }) : '';
-      const hint = reg.t(usable ? 'ui.hud.item_use_hint' : 'ui.hud.item_passive_hint');
+      const hint = usable ? (itemId === 'warm_bread' ? `${reg.t('ui.hud.item_eat')}（${reg.t('ui.badge.stat_up', { name: reg.t('stat.hunger.name'), delta: 15 })}）` : reg.t('ui.hud.item_use_hint')) : reg.t('ui.hud.item_passive_hint');
       const tipHtml = `
         <div class="pack-tip-head">
           <span class="pack-tip-name">${escapeHtml(name)}</span>
@@ -698,6 +815,12 @@ export class App implements ModalHost {
   }
 
   /* ---------- 右栏：区域情报 / 目标 / 周边动向 ---------- */
+  /** 渲染周边出口名称：若有 richLabelKey 则渲染语义词条，未注册词条自动降级为纯高亮 */
+  private renderExitLabelHtml(ex: { labelKey: string; richLabelKey?: string }, fallbackLabel: string): string {
+    if (!ex.richLabelKey) return escapeHtml(fallbackLabel);
+    return renderInlineRichHtml(this.engine.reg, this.engine.reg.t(ex.richLabelKey));
+  }
+
   private renderWorldSide(): void {
     const reg = this.engine.reg;
     const state = this.engine.store.getState();
@@ -721,10 +844,25 @@ export class App implements ModalHost {
 
     const objHost = document.getElementById('world-objectives');
     if (objHost) {
-      const objSig = (w?.objectives ?? []).join('|');
+      const objKeys = state.objectiveKey ? [state.objectiveKey] : (w?.objectives ?? []);
+      const objSig = objKeys.join('|');
       if (objHost.dataset.sig !== objSig) {
         objHost.dataset.sig = objSig;
-        objHost.innerHTML = (w?.objectives ?? []).map((k) => `<li>${escapeHtml(reg.t(k))}</li>`).join('');
+        objHost.innerHTML = objKeys.map((k) => `<li>${escapeHtml(reg.t(k))}</li>`).join('');
+        const sec = document.getElementById('objective-section');
+        // 已解锁模块的目标内容后续发生变更时，给一次轻柔的文本淡入提示，避免文字瞬间硬切
+        if (sec && !sec.hidden && !sec.classList.contains('hud-mod-objective') && this.motionEnabled() && this.hudInitialized) {
+          objHost.classList.remove('objective-swap');
+          void objHost.offsetWidth;
+          objHost.classList.add('objective-swap');
+          const timerKey = 'objective-swap';
+          const prevT = this.moduleRevealTimers.get(timerKey);
+          if (prevT) clearTimeout(prevT);
+          this.moduleRevealTimers.set(timerKey, setTimeout(() => {
+            this.moduleRevealTimers.delete(timerKey);
+            objHost.classList.remove('objective-swap');
+          }, 520));
+        }
       }
     }
 
@@ -733,7 +871,8 @@ export class App implements ModalHost {
     const exSig = JSON.stringify([
       node.id,
       state.phase,
-      w?.exits.map((ex) => (ex.condition ? evaluateCondition(ex.condition, { state }) : true)),
+      state.unlockedHud.map,
+      w?.exits.map((ex) => [ex.targetNodeId ?? '', ex.statusKey ?? '', this.engine.travelableExits(node).includes(ex)]),
     ]);
     if (exitHost.dataset.sig === exSig) return;
     exitHost.dataset.sig = exSig;
@@ -741,17 +880,21 @@ export class App implements ModalHost {
 
     for (const ex of w?.exits ?? []) {
       const label = reg.t(ex.labelKey);
-      const condOk = ex.condition ? evaluateCondition(ex.condition, { state }) : true;
-      // 序章只展示周边名称与封锁状态；进入主世界阶段后接管为可点击移动菜单
-      const travelable = state.phase === 'world' && !!ex.targetNodeId && ex.targetNodeId !== node.id && condOk;
+      const condOk = ex.condition ? evaluateCondition(ex.condition, { state, reg }) : true;
+      const travelable =
+        (state.unlockedHud.map || state.phase === 'world') &&
+        !!ex.targetNodeId &&
+        ex.targetNodeId !== node.id &&
+        condOk &&
+        this.engine.travelableExits(node).some((e) => e === ex);
 
       if (travelable && ex.targetNodeId) {
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'exit-row is-travel';
         btn.dataset.exitTarget = ex.targetNodeId;
-        const statusText = ex.statusKey ? reg.t(ex.statusKey) : reg.t('exitStatus.open');
-        btn.innerHTML = `<span class="exit-name">${escapeHtml(label)}</span><span class="exit-tag tag-open">${iconMarkup({ name: 'arrow-right', size: 12 })}<span>${escapeHtml(statusText)}</span></span>`;
+        const statusText = ex.statusKey ? reg.t(ex.statusKey) : reg.t('world.exitStatus.open');
+        btn.innerHTML = `<span class="exit-name">${this.renderExitLabelHtml(ex, label)}</span><span class="exit-tag tag-open">${iconMarkup({ name: 'arrow-right', size: 12 })}<span>${escapeHtml(statusText)}</span></span>`;
         btn.addEventListener('click', () => {
           this.engine.dispatch({ type: 'TRAVEL', nodeId: ex.targetNodeId! });
         });
@@ -760,18 +903,43 @@ export class App implements ModalHost {
         const row = document.createElement('div');
         row.className = 'exit-row is-locked';
         row.setAttribute('aria-disabled', 'true');
-        const lockedText = ex.statusKey && ex.statusKey !== 'exitStatus.open' ? reg.t(ex.statusKey) : reg.t('exitStatus.fog_blocked');
-        row.innerHTML = `<span class="exit-name">${escapeHtml(label)}</span><span class="exit-tag">${iconMarkup({ name: 'lock', size: 12 })}<span>${escapeHtml(lockedText)}</span></span>`;
+        const lockedText = ex.statusKey ? reg.t(ex.statusKey) : reg.t('world.exitStatus.fog_blocked');
+        const openStatus = ex.statusKey === 'world.exitStatus.open';
+        row.innerHTML = `<span class="exit-name">${this.renderExitLabelHtml(ex, label)}</span><span class="exit-tag${openStatus ? ' tag-open' : ''}">${iconMarkup({ name: openStatus ? 'arrow-right' : 'lock', size: 12 })}<span>${escapeHtml(lockedText)}</span></span>`;
         exitHost.appendChild(row);
       }
     }
+  }
+
+  private renderNpcSide(state: GameState): void {
+    const reg = this.engine.reg;
+    const section = document.getElementById('npc-section');
+    const host = document.getElementById('npc-list');
+    if (!section || !host) return;
+    const html = state.unlockedHud.npc ? renderNpcRowsHtml(reg, state) : '';
+    section.hidden = html.length === 0;
+    if (host.dataset.sig === html) return;
+    host.dataset.sig = html;
+    host.innerHTML = html;
   }
 
   /* ---------- 中栏底部：单列全宽选项区（右侧代价标签 10px 间距） ---------- */
   private renderChoices(typingNow = false): void {
     if (!this.choiceHost) return;
     const reg = this.engine.reg;
+    const node = this.engine.currentNode();
     this.choiceHost.innerHTML = '';
+
+    if (node.naming) this.renderNamingRow(node.naming);
+
+    if (!node.naming && node.choices.length === 0 && node.guidanceKey) {
+      const tip = document.createElement('div');
+      tip.className = 'map-guide-hint';
+      const isMobile = window.matchMedia?.('(max-width: 767px)').matches ?? false;
+      const key = isMobile ? (node.guidanceMobileKey ?? node.guidanceKey) : node.guidanceKey;
+      tip.textContent = reg.t(key);
+      this.choiceHost.appendChild(tip);
+    }
 
     this.currentViews.forEach((view, idx) => {
       const btn = document.createElement('button');
@@ -782,7 +950,7 @@ export class App implements ModalHost {
       btn.style.setProperty('--opt-delay', `${idx * 45}ms`);
 
       const badges: BadgeView[] = [
-        ...deriveEffectBadges(view.choice.effects, reg),
+        ...(view.choice.hideEffectBadges ? [] : deriveEffectBadges(view.choice.effects, reg)),
         ...(view.choice.badges ?? []),
       ];
       const seen = new Set<string>();
@@ -792,12 +960,13 @@ export class App implements ModalHost {
         seen.add(b.text);
         allBadges.push({ text: b.text, tone: b.tone });
       }
-      const compact = allBadges.slice(0, 2);
-
       const renderBadges = (arr: Array<{ text: string; tone: ToneColor }>) => arr.map((b) => `<span class="choice-meta meta-${b.tone}">${escapeHtml(b.text)}</span>`).join('');
-      const desktopTags = renderBadges(compact);
-      const mobileTags = renderBadges(allBadges);
-      const hasTags = !!view.lockReason || allBadges.length > 0;
+      const warningHtml = view.choice.warningKey
+        ? `<span class="choice-warning">${escapeHtml(reg.t(view.choice.warningKey))}</span>`
+        : '';
+      const desktopTags = warningHtml + renderBadges(allBadges);
+      const mobileTags = warningHtml + renderBadges(allBadges);
+      const hasTags = !!view.lockReason || allBadges.length > 0 || Boolean(warningHtml);
       const tagsHtml = view.lockReason
         ? `<span class="choice-meta lock-tag">${escapeHtml(reg.t('ui.hud.locked_prefix'))}${escapeHtml(view.lockReason)}</span>`
         : `<span class="tags-desktop">${desktopTags}</span><span class="tags-mobile">${mobileTags}</span>`;
@@ -812,25 +981,67 @@ export class App implements ModalHost {
       this.choiceHost!.appendChild(btn);
     });
 
-    if (!typingNow) this.releaseChoicesWithStagger();
+    if (!typingNow || !this.motionEnabled()) this.releaseChoicesWithStagger();
+  }
+
+  private renderNamingRow(naming: NodeNaming): void {
+    if (!this.choiceHost) return;
+    const reg = this.engine.reg;
+    const maxLength = Math.min(naming.maxLength ?? PLAYER_NAME_MAX_LENGTH, PLAYER_NAME_MAX_LENGTH);
+    const row = document.createElement('div');
+    row.className = 'naming-row';
+    row.innerHTML = `
+      <input type="text" class="naming-input" maxlength="${maxLength}" placeholder="${escapeHtml(reg.t(naming.placeholderKey))}" aria-label="${escapeHtml(reg.t(naming.placeholderKey))}" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <button type="button" class="naming-confirm">${escapeHtml(reg.t(naming.confirmKey))}</button>
+    `;
+    const input = row.querySelector<HTMLInputElement>('.naming-input')!;
+    const btn = row.querySelector<HTMLButtonElement>('.naming-confirm')!;
+    let submitting = false;
+
+    const submit = () => {
+      if (submitting) return;
+      const raw = input.value.trim();
+      const value = raw.length > 0 ? raw.slice(0, maxLength) : '';
+      submitting = true;
+      input.disabled = true;
+      btn.disabled = true;
+      const ok = this.engine.dispatch({ type: 'SUBMIT_NAME', name: value }) as boolean;
+      if (!ok) {
+        submitting = false;
+        input.disabled = false;
+        btn.disabled = false;
+      }
+    };
+
+    btn.addEventListener('click', submit);
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.isComposing) {
+        e.preventDefault();
+        submit();
+      }
+    });
+    this.choiceHost.appendChild(row);
   }
 
   private holdChoicesUntilTextSettled(): void {
-    if (!this.choiceHost || !this.motionEnabled()) return;
+    this.choicesAwaitingText = true;
+    if (!this.choiceHost) return;
     this.choiceHost.dataset.waiting = '1';
     this.choiceHost.classList.remove('is-revealed');
-    this.choiceHost.classList.add('is-held');
+    // 开启减弱动效时不把选项隐藏到 0（CSS 中 motion=off 本就常显）
+    if (this.motionEnabled()) this.choiceHost.classList.add('is-held');
+    else this.choiceHost.classList.remove('is-held');
     this.clearChoiceRevealTimer();
-    this.choiceRevealTimer = setTimeout(() => {
-      if (this.choiceHost?.dataset.waiting === '1') this.logRenderer?.completeAll();
-    }, 4500);
   }
 
   private releaseChoicesWithStagger(): void {
+    this.choicesAwaitingText = false;
     if (!this.choiceHost) return;
     delete this.choiceHost.dataset.waiting;
     this.clearChoiceRevealTimer();
+    const wasHeld = this.choiceHost.classList.contains('is-held');
     this.choiceHost.classList.remove('is-held');
+    if (!wasHeld) return;
     void this.choiceHost.offsetWidth;
     this.choiceHost.classList.add('is-revealed');
     requestAnimationFrame(() => this.scrollMobileReadingToBottom(true));
@@ -844,6 +1055,9 @@ export class App implements ModalHost {
   }
 
   private performChoice(choiceId: string, sourceBtn?: HTMLElement | null): void {
+    this.clearChoiceRevealTimer();
+    this.choicesAwaitingText = false;
+    this.choiceHost?.classList.remove('is-revealed');
     if (sourceBtn && this.motionEnabled()) sourceBtn.classList.add('is-committed');
     this.engine.dispatch({ type: 'CHOOSE', choiceId });
   }
@@ -907,6 +1121,170 @@ export class App implements ModalHost {
     });
   }
 
+  /* ---------- 模块级渐进 HUD 显隐 / 新解锁动效 / 黑屏转场 ---------- */
+  private clearModuleRevealTimers(): void {
+    for (const t of this.moduleRevealTimers.values()) clearTimeout(t);
+    this.moduleRevealTimers.clear();
+  }
+
+  /** 计算当前是否有任意一个模块已解锁 */
+  private anyHudUnlocked(state: GameState): boolean {
+    return HUD_MODULES.some((m) => state.unlockedHud[m]);
+  }
+
+  private syncHudLock(state: GameState, initial = false): void {
+    const shell = document.getElementById('game-shell');
+    if (!shell) return;
+
+    const anyUnlocked = this.anyHudUnlocked(state);
+    // 只有顶部菜单 + 叙事区时（无任何模块解锁），维持 680px 居中的纯沉浸叙事；顶栏靠 CSS 悬浮露出右上角菜单
+    shell.classList.toggle('is-hud-locked', !anyUnlocked);
+
+    // 收集本次新解锁的模块（仅在非 initial 渲染时播放入场动效）
+    const newlyUnlocked: HudModule[] = [];
+    for (const m of HUD_MODULES) {
+      const now = !!state.unlockedHud[m];
+      const prev = this.lastUnlockedHud[m] ?? false;
+      if (now && !prev && this.hudInitialized && !initial) newlyUnlocked.push(m);
+      this.lastUnlockedHud[m] = now;
+    }
+
+    // PC 模块显隐映射
+    this.setModuleVisible('vitals', state.unlockedHud.vitals, newlyUnlocked.includes('vitals'));
+    this.setModuleVisible('survival', state.unlockedHud.survival, newlyUnlocked.includes('survival'));
+    this.setModuleVisible('inventory', state.unlockedHud.inventory, newlyUnlocked.includes('inventory'));
+    this.setModuleVisible('objective', state.unlockedHud.objective, newlyUnlocked.includes('objective'));
+    this.setModuleVisible('environment', state.unlockedHud.environment, newlyUnlocked.includes('environment'), ['top-env', 'intel-section']);
+    this.setModuleVisible('npc', state.unlockedHud.npc && !!document.querySelector('#npc-list')?.innerHTML, newlyUnlocked.includes('npc'));
+    this.setModuleVisible('map', state.unlockedHud.map, newlyUnlocked.includes('map'));
+    this.setModuleVisible('time', state.unlockedHud.time, newlyUnlocked.includes('time'), ['top-time']);
+
+    const leftHasVisible = Array.from(document.querySelectorAll<HTMLElement>('#left-rail .col-section')).some(
+      (sec) => !sec.hidden && sec.id !== 'traits-section',
+    ) || (!document.getElementById('traits-section')?.hidden);
+    const rightHasVisible = Array.from(document.querySelectorAll<HTMLElement>('#right-rail .col-section')).some((sec) => !sec.hidden);
+    // 三栏轨道恒定（含沉浸期），侧栏显隐只影响内部模块；不增删 grid 轨道以免中栏位移
+    void leftHasVisible;
+    void rightHasVisible;
+    const columns = shell.querySelector<HTMLElement>('.game-columns');
+    if (columns) {
+      // 右栏首次有内容入场时，仅在自身固定轨道内做柔和淡入
+      if (rightHasVisible && !this.lastRightColVisible && this.hudInitialized) {
+        columns.classList.add('rail-reveal-right');
+        const prev = this.railRevealTimer;
+        if (prev) clearTimeout(prev);
+        this.railRevealTimer = setTimeout(() => {
+          this.railRevealTimer = null;
+          columns.classList.remove('rail-reveal-right');
+        }, 520);
+      }
+      this.lastRightColVisible = rightHasVisible;
+    }
+
+    this.hudInitialized = true;
+    void newlyUnlocked;
+  }
+
+  private setModuleVisible(
+    module: HudModule,
+    unlocked: boolean,
+    animate: boolean,
+    explicitIds?: string[],
+  ): void {
+    const shell = document.getElementById('game-shell');
+    if (!shell) return;
+
+    if (module === 'npc' && unlocked) {
+      const hasRows = (document.getElementById('npc-list')?.children.length ?? 0) > 0;
+      if (!hasRows) unlocked = false;
+    }
+
+    const targets: HTMLElement[] = [];
+    if (explicitIds) {
+      for (const id of explicitIds) {
+        const el = document.getElementById(id);
+        if (el) targets.push(el);
+      }
+    } else {
+      const el = shell.querySelector<HTMLElement>(`[data-hud-module="${module}"]`);
+      if (el) targets.push(el);
+    }
+
+    for (const el of targets) {
+      if (unlocked) {
+        const wasHidden = el.hidden;
+        el.hidden = false;
+        if ((animate || (wasHidden && this.hudInitialized)) && this.motionEnabled()) {
+          this.playModuleReveal(el, module);
+        }
+      } else {
+        el.hidden = true;
+        el.classList.remove('hud-mod-enter', 'hud-mod-glow', 'hud-mod-reveal-right', 'hud-mod-reveal-left', 'hud-mod-reveal-top', 'hud-mod-objective');
+      }
+    }
+  }
+
+  private playModuleReveal(el: HTMLElement, module: string): void {
+    // 模块所属侧（左/右/顶部）决定滑入方向，玩家能直观看到它从对应侧滑入
+    const side = module === 'objective' || module === 'npc' || module === 'map' || module === 'environment' && el.id !== 'top-env'
+      ? 'right'
+      : module === 'time' || module === 'environment' && el.id === 'top-env'
+        ? 'top'
+        : el.closest('.left-col') || module === 'survival' || module === 'inventory' || module === 'vitals'
+          ? 'left'
+          : 'top';
+
+    el.classList.remove('hud-mod-enter', 'hud-mod-glow', 'hud-mod-reveal-right', 'hud-mod-reveal-left', 'hud-mod-reveal-top', 'hud-mod-objective');
+    void el.offsetWidth;
+    el.classList.add('hud-mod-enter', `hud-mod-reveal-${side}`);
+    // 背包区块 flex:1 拉伸占满整栏，1.2s 边框提示会框出整栏大边框——跳过 glow，仅保留滑入 + 卡片错峰
+    if (module !== 'inventory') {
+      el.classList.add('hud-mod-glow');
+    }
+    if (module === 'objective') {
+      el.classList.add('hud-mod-objective');
+      // 若目标卡片已在 hidden=false 前渲染好，直接由内层 CSS 编排动画接管
+    }
+    const key = `${module}:${el.id || Math.random()}`;
+    const prevTimer = this.moduleRevealTimers.get(key);
+    if (prevTimer) clearTimeout(prevTimer);
+    this.moduleRevealTimers.set(
+      key,
+      setTimeout(() => {
+        this.moduleRevealTimers.delete(key);
+        el.classList.remove('hud-mod-enter', 'hud-mod-glow', 'hud-mod-reveal-right', 'hud-mod-reveal-left', 'hud-mod-reveal-top', 'hud-mod-objective');
+      }, 1900),
+    );
+  }
+
+  private playBlackout(duration = 600): void {
+    if (this.screen !== 'game') return;
+    if (this.blackoutTimer) {
+      clearTimeout(this.blackoutTimer);
+      this.blackoutTimer = null;
+    }
+    document.querySelectorAll('.blackout-curtain').forEach((el) => el.remove());
+    const curtain = document.createElement('div');
+    curtain.className = 'blackout-curtain';
+    document.body.appendChild(curtain);
+
+    const total = Math.max(200, duration);
+    const finish = () => {
+      this.blackoutTimer = null;
+        curtain.remove();
+      // 模块滑入已在状态变化时挂载，黑幕揭开时确保没有处于隐藏状态的已解锁模块
+    };
+
+    if (this.motionEnabled()) {
+      curtain.style.animationDuration = `${total}ms`;
+      curtain.classList.add('is-playing');
+      this.blackoutTimer = setTimeout(finish, total + 20);
+    } else {
+      curtain.style.opacity = '1';
+      this.blackoutTimer = setTimeout(finish, total);
+    }
+  }
+
   /* ---------- 快捷键 ---------- */
   private handleKeydown(e: KeyboardEvent): void {
     const target = e.target as HTMLElement | null;
@@ -941,7 +1319,11 @@ export class App implements ModalHost {
       const view = this.currentViews[num - 1];
       if (view && view.enabled) {
         e.preventDefault();
-        this.logRenderer?.completeAll();
+        if (this.logRenderer?.isTyping() || this.choicesAwaitingText) {
+          // 打字进行中按数字键：只补全当前文本并揭示选项，不直接误触发剧情选择
+          this.logRenderer?.completeAll();
+          return;
+        }
         if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
         const btn = this.choiceHost?.querySelector<HTMLElement>(`[data-choice-id="${view.choice.id}"]`);
         this.performChoice(view.choice.id, btn ?? null);
@@ -972,6 +1354,43 @@ export class App implements ModalHost {
       );
     }
     build(modal, () => this.closeModal());
+  }
+
+  openCodex(entryId?: string): void {
+    this.entityDetail?.close();
+    // 打开图鉴即清除浮层提示（玩家已在查看图鉴，无需在面板上方继续飘提示）
+    this.codexToast?.clear();
+    openCodexModal(this, this.engine, this.engine.reg, entryId, () => {
+      this.closeModal();
+      this.syncCodexEntry();
+    });
+  }
+
+  /** 同步 PC / 移动端图鉴入口：解锁 >=1 条才显示，未读数使用等宽数字（暖沙金） */
+  private syncCodexEntry(): void {
+    const state = this.engine.store.getState();
+    const total = Object.keys(state.codex?.entries ?? {}).length;
+    const unread = getCodexUnreadCount(state.codex);
+
+    const pcBtn = document.getElementById('btn-top-codex');
+    if (pcBtn) {
+      pcBtn.hidden = total === 0;
+      const countEl = document.getElementById('btn-top-codex-count');
+      if (countEl) {
+        countEl.hidden = unread === 0;
+        countEl.textContent = String(unread);
+      }
+    }
+
+    const mBtn = document.querySelector<HTMLElement>('.m-menu-codex');
+    if (mBtn) {
+      mBtn.hidden = total === 0;
+      const cnt = mBtn.querySelector<HTMLElement>('[data-codex-count]');
+      if (cnt) {
+        cnt.hidden = unread === 0;
+        cnt.textContent = String(unread);
+      }
+    }
   }
 
   closeModal(): void {

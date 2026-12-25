@@ -8,7 +8,21 @@ import type { ContentRegistry } from './Registry';
  */
 export function deriveEffectBadges(effects: readonly Effect[], reg: ContentRegistry): BadgeView[] {
   const badges: BadgeView[] = [];
+  const expanded: Effect[] = [];
   for (const e of effects) {
+    if (e.type === 'useItem') {
+      const item = reg.items.tryGet(e.itemId);
+      if (item?.useEffects) {
+        for (const sub of item.useEffects) {
+          if (sub.type === 'removeItem' && sub.itemId === e.itemId) continue;
+          expanded.push(sub);
+        }
+        continue;
+      }
+    }
+    expanded.push(e);
+  }
+  for (const e of expanded) {
     if (e.type === 'modifyStat') {
       const def = reg.stats.tryGet(e.target);
       const name = def ? reg.t(def.nameKey) : e.target;
@@ -27,30 +41,30 @@ export function deriveEffectBadges(effects: readonly Effect[], reg: ContentRegis
       badges.push({
         text:
           delta > 0
-            ? reg.t('badge.stat_up', { name, delta })
-            : reg.t('badge.stat_down', { name, delta }),
+            ? reg.t('ui.badge.stat_up', { name, delta })
+            : reg.t('ui.badge.stat_down', { name, delta }),
         tone,
       });
     } else if (e.type === 'addItem') {
       const item = reg.items.tryGet(e.itemId);
       badges.push({
-        text: reg.t('badge.item_add', { name: item ? reg.t(item.nameKey) : e.itemId, count: e.count ?? 1 }),
+        text: reg.t('ui.badge.item_add', { name: item ? reg.t(item.nameKey) : e.itemId, count: e.count ?? 1 }),
         tone: 'safe',
       });
     } else if (e.type === 'removeItem') {
       const item = reg.items.tryGet(e.itemId);
       badges.push({
-        text: reg.t('badge.item_remove', { name: item ? reg.t(item.nameKey) : e.itemId, count: e.count ?? 1 }),
+        text: reg.t('ui.badge.item_remove', { name: item ? reg.t(item.nameKey) : e.itemId, count: e.count ?? 1 }),
         tone: 'warn',
       });
     } else if (e.type === 'addTag') {
       const tag = reg.tags.tryGet(e.tagId);
       badges.push({
-        text: reg.t('badge.tag_add', { name: tag ? reg.t(tag.nameKey) : e.tagId }),
+        text: reg.t('ui.badge.tag_add', { name: tag ? reg.t(tag.nameKey) : e.tagId }),
         tone: tag?.tone ?? 'arcane',
       });
     } else if (e.type === 'advanceTime') {
-      badges.push({ text: reg.t('badge.time', { minutes: e.minutes }), tone: 'neutral' });
+      badges.push({ text: reg.t('ui.badge.time', { minutes: e.minutes }), tone: 'neutral' });
     }
   }
   return badges;

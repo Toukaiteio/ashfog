@@ -1,4 +1,7 @@
 export * from './types';
+export * from './defaults';
+export * from './npc';
+export * from './i18n';
 export * from './schemas';
 export * from './EventBus';
 export * from './StateStore';
@@ -13,3 +16,6 @@ export * from './SettingsManager';
 export * from './GameEngine';
 export * from './version';
 export * from './effectBadges';
+export * from './text/richTextParser';
+export * from './glossary';
+export * from './achievements';

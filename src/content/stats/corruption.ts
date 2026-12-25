@@ -11,6 +11,7 @@ const stat: StatDef = {
   polarity: 'negative',
   tone: 'danger',
   icon: 'skull',
+  group: 'core',
   order: 3,
 };
 

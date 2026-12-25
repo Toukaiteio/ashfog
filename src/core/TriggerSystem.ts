@@ -4,6 +4,7 @@ import type { ContentRegistry } from './Registry';
 import type { StateStore } from './StateStore';
 import type { EventPayloadMap, EventType, TriggerDef } from './types';
 import { evaluateCondition } from './ConditionEvaluator';
+import { isNpcPermanentlyRemoved } from './npc/state';
 
 const MAX_CHAIN_DEPTH = 8;
 
@@ -53,8 +54,11 @@ export class TriggerSystem {
     const state = this.store.getState();
     if (def.once && state.triggeredOnce.includes(def.id)) return;
     if (this.depth >= MAX_CHAIN_DEPTH) return;
+    // 全局永久离场规则：绑定 NPC 的触发器或携带该 NPC 增益/掉落的效果在该 NPC 永久离场后永久跳过
+    if (def.npcId && isNpcPermanentlyRemoved(state, def.npcId)) return;
+    if (def.effects.some((e) => ('npcId' in e && typeof e.npcId === 'string' && isNpcPermanentlyRemoved(state, e.npcId)))) return;
 
-    const ctx = { state: state as never, event: { type: eventType, payload } };
+    const ctx = { state: state as never, reg: this.reg, event: { type: eventType, payload } };
     if (def.condition && !evaluateCondition(def.condition, ctx)) return;
 
     this.depth++;

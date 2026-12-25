@@ -3,7 +3,6 @@ import { join, extname } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { createContentRegistry } from '../src/content';
 import { ConditionSchema, EffectSchema, EventNodeSchema } from '../src/core/schemas';
-import zhCN from '../src/content/locales/zh-CN.json';
 import { ICON_NAMES, iconMarkup } from '../src/ui/components/Icon';
 
 function walk(dir: string): string[] {
@@ -38,8 +37,9 @@ describe('世界观与视觉硬约束扫描', () => {
       }
       if (emojiRe.test(text)) offenders.push(`${f}: 含 Emoji 字符`);
     }
-    // 顺带确认 zhCN 键值非空且全部经过 Zod schema 校验
-    expect(Object.keys(zhCN).length).toBeGreaterThan(100);
+    // 顺带确认聚合后的 zh-CN 词条数量充足且全部经过 Zod schema 校验
+    const reg = createContentRegistry('zh-CN');
+    expect(Object.keys(reg.i18n.getMessages('zh-CN')).length).toBeGreaterThan(100);
     expect(offenders).toEqual([]);
   });
 
@@ -69,10 +69,19 @@ describe('世界观与视觉硬约束扫描', () => {
 
   it('Registry 加载的内容通过 Zod 严格校验并含齐全注册项', () => {
     const reg = createContentRegistry('zh-CN');
-    expect(reg.stats.all().length).toBeGreaterThanOrEqual(4);
+    expect(reg.stats.all().length).toBeGreaterThanOrEqual(7);
+    expect(reg.coreStats()).toHaveLength(4);
+    expect(reg.survivalStats().map((s) => s.id)).toEqual(['hunger', 'thirst', 'nutrition']);
     expect(reg.items.all().length).toBeGreaterThanOrEqual(5);
     expect(reg.tags.all().length).toBeGreaterThanOrEqual(2);
-    expect(reg.nodes.all().filter((n) => n.phase === 'prologue')).toHaveLength(4);
+    expect(reg.nodes.all().filter((n) => n.phase === 'prologue')).toHaveLength(9);
+    expect(reg.npcs.get('noah')).toMatchObject({
+      id: 'noah',
+      name: '诺亚',
+      gender: 'male',
+      romanceable: true,
+      initialAffection: 15,
+    });
 
     for (const n of reg.nodes.all()) expect(() => EventNodeSchema.parse(n)).not.toThrow();
     for (const t of reg.triggers.all()) {

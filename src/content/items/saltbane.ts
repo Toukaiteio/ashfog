@@ -10,7 +10,7 @@ const item: ItemDef = {
   useEffects: [
       { type: 'removeItem', itemId: 'saltbane', count: 1 },
       { type: 'modifyStat', target: 'corruption', delta: -12 },
-      { type: 'emitLog', key: 'log.item_salt_use', style: 'safe' },
+      { type: 'emitLog', key: 'item.log.salt_use', style: 'safe' },
     ],
   tone: 'safe',
   slotTone: 'safe',

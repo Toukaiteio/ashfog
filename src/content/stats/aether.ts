@@ -11,6 +11,7 @@ const stat: StatDef = {
   polarity: 'positive',
   tone: 'arcane',
   icon: 'sparkle',
+  group: 'core',
   order: 2,
 };
 

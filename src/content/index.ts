@@ -1,14 +1,21 @@
 import { ContentRegistry } from '../core/Registry';
+import { I18n } from '../core/i18n';
 import { validateContentIntegrity } from './validate';
 import { INITIAL_LOADOUT } from './config/initialLoadout';
+import { registerBundledLocales } from './locales';
 import {
   EventNodeSchema,
   ItemDefSchema,
+  NpcDefinitionSchema,
+  ScavengePoolDefSchema,
   StatDefSchema,
   TagDefSchema,
   TriggerDefSchema,
 } from '../core/schemas';
-import type { EventNode, ItemDef, StatDef, TagDef, TriggerDef } from '../core/types';
+import type { EventNode, ItemDef, ScavengePoolDef, StatDef, TagDef, TriggerDef } from '../core/types';
+import type { NpcDefinition } from '../core/npc/types';
+import { GlossaryEntrySchema } from '../core/glossary';
+import { AchievementDefinitionSchema, type AchievementDefinition } from '../core/achievements';
 
 /**
  * 自动发现注册：只需在对应目录新增一个文件并 export default 数据对象，
@@ -22,16 +29,15 @@ const nodeModules = {
   ...import.meta.glob('./nodes/*.ts', { eager: true, import: 'default' }),
 };
 const triggerModules = import.meta.glob('./triggers/*.ts', { eager: true, import: 'default' });
-const localeModules = import.meta.glob('./locales/*.json', { eager: true, import: 'default' });
+const npcModules = import.meta.glob('./npcs/*.ts', { eager: true, import: 'default' });
+const glossaryModules = import.meta.glob('./glossary/*.ts', { eager: true, import: 'default' });
+const achievementModules = import.meta.glob('./achievements/*.ts', { eager: true, import: 'default' });
+const scavengeModules = import.meta.glob('./scavenge/*.ts', { eager: true, import: 'default' });
 
 export function createContentRegistry(locale = 'zh-CN'): ContentRegistry {
-  const reg = new ContentRegistry();
+  const reg = new ContentRegistry(new I18n({ defaultLocale: locale, fallbackLocale: 'zh-CN' }));
   reg.initialInventory = { ...INITIAL_LOADOUT };
-
-  for (const [path, dict] of Object.entries(localeModules)) {
-    const loc = path.split('/').pop()!.replace('.json', '');
-    reg.registerLocale(loc, dict as Record<string, string>);
-  }
+  registerBundledLocales(reg.i18n);
 
   for (const raw of Object.values(statModules)) {
     const def: StatDef = StatDefSchema.parse(raw);
@@ -52,6 +58,22 @@ export function createContentRegistry(locale = 'zh-CN'): ContentRegistry {
   for (const raw of Object.values(triggerModules)) {
     const def: TriggerDef = TriggerDefSchema.parse(raw);
     reg.triggers.register(def);
+  }
+  for (const raw of Object.values(npcModules)) {
+    const def: NpcDefinition = NpcDefinitionSchema.parse(raw);
+    reg.npcs.register(def);
+  }
+  for (const raw of Object.values(glossaryModules)) {
+    const def = GlossaryEntrySchema.parse(raw);
+    reg.glossary.register(def);
+  }
+  for (const raw of Object.values(achievementModules)) {
+    const def: AchievementDefinition = AchievementDefinitionSchema.parse(raw);
+    reg.achievements.register(def);
+  }
+  for (const raw of Object.values(scavengeModules)) {
+    const def: ScavengePoolDef = ScavengePoolDefSchema.parse(raw);
+    reg.scavengePools.register(def);
   }
 
   validateContentIntegrity(reg, locale);

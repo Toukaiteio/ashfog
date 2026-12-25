@@ -10,6 +10,7 @@ import {
   SettingsManager,
 } from './core';
 import { App } from './ui/App';
+import { primeRefreshRateDetection } from './ui/LogRenderer';
 
 const storage = new LocalStorageAdapter('ashfog');
 const reg = createContentRegistry('zh-CN');
@@ -25,6 +26,7 @@ if (!root) throw new Error('找不到挂载点 #app');
 
 const app = new App(root, engine, settings, sound);
 app.mount();
+primeRefreshRateDetection();
 
 // 暴露调试句柄，方便开发期在控制台验证 EventBus / Command / 存档
 Object.assign(window, { __ASHFOG__: { engine, app, settings } });

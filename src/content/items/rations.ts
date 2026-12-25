@@ -10,7 +10,7 @@ const item: ItemDef = {
   useEffects: [
       { type: 'removeItem', itemId: 'rations', count: 1 },
       { type: 'modifyStat', target: 'hp', delta: 10 },
-      { type: 'emitLog', key: 'log.item_food_use', style: 'safe' },
+      { type: 'emitLog', key: 'item.log.food_use', style: 'safe' },
     ],
   tone: 'neutral',
   slotTone: 'safe',

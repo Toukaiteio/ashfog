@@ -10,7 +10,7 @@ const item: ItemDef = {
   useEffects: [
       { type: 'removeItem', itemId: 'ember_stone', count: 1 },
       { type: 'modifyStat', target: 'corruption', delta: -4 },
-      { type: 'emitLog', key: 'log.item_ember_use', style: 'safe' },
+      { type: 'emitLog', key: 'item.log.ember_use', style: 'safe' },
     ],
   tone: 'warn',
   slotTone: 'warn',

@@ -1,12 +1,15 @@
 import type { GameEngine } from '../core/GameEngine';
 import type { SettingsManager } from '../core/SettingsManager';
 import type { GameState } from '../core/types';
+import type { HudModule } from '../core/defaults';
 import { evaluateCondition } from '../core/ConditionEvaluator';
 import { escapeHtml, openSavesModal, openSettingsModal } from './Modals';
 import type { ModalHost } from './Modals';
 import { runTitleTransition } from './TitleAtmosphere';
 import { PACK_SLOTS, occupiedPackSlots } from './packConfig';
 import { iconMarkup } from './components/Icon';
+import { renderNpcRowsHtml } from './npcView';
+import { renderInlineRichHtml } from './richInlineHtml';
 
 interface StripStatRefs {
   root: HTMLElement;
@@ -33,6 +36,11 @@ export class MobileHud {
   private docClickHandler: ((e: MouseEvent) => void) | null = null;
   private infoText = '';
   private statRefs = new Map<string, StripStatRefs>();
+  private hudInitialized = false;
+  private lastUnlockedHud: Partial<Record<HudModule, boolean>> = {};
+  private seenAreaModules = new Set<HudModule>(['objective', 'npc', 'map', 'environment']);
+  private seenPackModules = new Set<HudModule>();
+  private glowTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
   constructor(
     private readonly engine: GameEngine,
@@ -47,6 +55,12 @@ export class MobileHud {
     this.menuOpen = false;
     this.infoText = '';
     this.statRefs.clear();
+    this.hudInitialized = false;
+    this.lastUnlockedHud = {};
+    this.seenAreaModules = new Set<HudModule>();
+    this.seenPackModules = new Set<HudModule>();
+    for (const t of this.glowTimers.values()) clearTimeout(t);
+    this.glowTimers.clear();
   }
 
   bind(shell: HTMLElement): void {
@@ -56,6 +70,10 @@ export class MobileHud {
       this.toggleMenu();
     });
 
+    shell.querySelector('[data-m-act="codex"]')?.addEventListener('click', () => {
+      this.closeMenu();
+      this.modalHost.openCodex?.();
+    });
     shell.querySelector('[data-m-act="save"]')?.addEventListener('click', () => {
       const reg = this.engine.reg;
       this.engine.dispatch({ type: 'SAVE_SLOT', slotId: 'manual_1' });
@@ -118,9 +136,114 @@ export class MobileHud {
   }
 
   refresh(state: GameState, initial = false): void {
-    this.renderStrip(state.stats, initial);
+    this.renderStrip(state.stats, initial, state.unlockedHud.vitals);
+    this.renderSurvivalStrip(state.stats, state.unlockedHud.survival);
     this.renderTabbar(state);
+    this.syncMobileChrome(state, initial);
     if (this.activeView !== 'action') this.renderPanel(this.activeView, state);
+  }
+
+  private clearTabGlow(view: MobileView): void {
+    const btn = document.querySelector<HTMLElement>(`.m-tab-btn[data-m-view="${view}"]`);
+    btn?.classList.remove('is-notice');
+    const prev = this.glowTimers.get(`tab:${view}`);
+    if (prev) {
+      clearTimeout(prev);
+      this.glowTimers.delete(`tab:${view}`);
+    }
+  }
+
+  /** 同步移动端顶部属性条与底部 Tab 栏可见性、列数与新解锁提示 */
+  private syncMobileChrome(state: GameState, initial: boolean): void {
+    const u = state.unlockedHud;
+    const stripWrap = document.querySelector<HTMLElement>('.m-strip-wrap');
+    const hasTopStats = u.vitals || u.survival;
+    if (stripWrap) stripWrap.hidden = !hasTopStats;
+
+    const tabbar = document.querySelector<HTMLElement>('.m-tabbar');
+    const packUnlocked = u.inventory;
+    const areaUnlocked = u.objective || u.npc || u.map;
+    const showTabbar = packUnlocked || areaUnlocked;
+
+    if (tabbar) {
+      tabbar.hidden = !showTabbar;
+      // 动态列数：仅 行动|区域 -> 2 列；同时解锁背包 -> 3 列
+      tabbar.classList.toggle('is-2col', !packUnlocked);
+      tabbar.classList.toggle('is-3col', packUnlocked);
+    }
+
+    const packBtn = document.querySelector<HTMLElement>('.m-tab-btn[data-m-view="pack"]');
+    const areaBtn = document.querySelector<HTMLElement>('.m-tab-btn[data-m-view="area"]');
+    const actionBtn = document.querySelector<HTMLElement>('.m-tab-btn[data-m-view="action"]');
+    if (packBtn) packBtn.hidden = !packUnlocked;
+    if (areaBtn) areaBtn.hidden = !areaUnlocked;
+    if (actionBtn) actionBtn.hidden = false;
+
+    // 若当前所在面板被收起了，自动退回行动视图
+    if (!showTabbar || (this.activeView === 'pack' && !packUnlocked) || (this.activeView === 'area' && !areaUnlocked)) {
+      if (this.activeView !== 'action') this.setView('action', false);
+      else this.syncViews(false);
+    }
+
+    // 新解锁模块在未打开的 Tab 中：给予克制的边缘呼吸高亮，点开即消
+    if (this.hudInitialized && !initial) {
+      const areaNewModules: HudModule[] = ['objective', 'npc', 'map', 'environment'];
+      const hasNewArea = areaNewModules.some((m) => u[m] && !this.lastUnlockedHud[m] && !this.seenAreaModules.has(m));
+      if (hasNewArea && this.activeView !== 'area' && areaBtn) {
+        this.markTabNotice('area', areaBtn);
+      }
+      if (u.inventory && !this.lastUnlockedHud.inventory && !this.seenPackModules.has('inventory') && this.activeView !== 'pack' && packBtn) {
+        this.markTabNotice('pack', packBtn);
+      }
+    }
+
+    // 首次初始化时若正在行动视图，记录区域/背包当前已解锁状态为已读
+    if (this.activeView === 'action') {
+      // 保留最后解锁时间戳供下次对比
+    }
+    // 新解锁模块的入场动效必须在记录 lastUnlockedHud 之前判断（先比对再覆写，否则永远检测不到"新解锁"）
+    if (!initial && this.hudInitialized) {
+      const isNew = (m: HudModule) => u[m] && !this.lastUnlockedHud[m];
+      if (isNew('survival')) this.playChromeReveal(this.survivalHost(), 'survival');
+      if (isNew('vitals')) this.playChromeReveal(document.getElementById('m-stat-strip'), 'vitals');
+      if (isNew('time')) this.playChromeReveal(document.getElementById('top-time'), 'time');
+      if (isNew('environment')) this.playChromeReveal(document.getElementById('top-env'), 'top-env');
+    }
+    for (const m of Object.keys(u) as HudModule[]) {
+      this.lastUnlockedHud[m] = u[m];
+    }
+
+    this.hudInitialized = true;
+  }
+
+  private survivalHost(): HTMLElement | null {
+    return document.getElementById('m-survival-strip');
+  }
+
+  private playChromeReveal(el: HTMLElement | null, key: string): void {
+    if (!el || !this.motionAllowed()) return;
+    el.classList.remove('hud-mod-enter', 'hud-mod-glow');
+    void el.offsetWidth;
+    el.classList.add('hud-mod-enter', 'hud-mod-glow');
+    const tKey = `chrome:${key}`;
+    const prev = this.glowTimers.get(tKey);
+    if (prev) clearTimeout(prev);
+    this.glowTimers.set(tKey, setTimeout(() => {
+      this.glowTimers.delete(tKey);
+      el.classList.remove('hud-mod-enter', 'hud-mod-glow');
+    }, 1280));
+  }
+
+  private markTabNotice(view: 'area' | 'pack', btn: HTMLElement): void {
+    const prev = this.glowTimers.get(`tab:${view}`);
+    if (prev) {
+      clearTimeout(prev);
+      this.glowTimers.delete(`tab:${view}`);
+    }
+    // 只在未打开该 Tab 且尚无提示时添加；呼吸动画播完自动停留在轻量边框，玩家点开即由 clearTabGlow 消除
+    btn.classList.remove('is-notice');
+    void btn.offsetWidth;
+    btn.classList.add('is-notice');
   }
 
   /* ---------- 底部 4 格视图切换条的实时摘要 ---------- */
@@ -133,7 +256,12 @@ export class MobileHud {
 
     const safetyMeta = document.getElementById('m-tab-safety');
     if (safetyMeta) {
-      const safety = world?.intel.find((t) => t.keyKey === 'intel.key.safety') ?? world?.intel[0];
+      if (!state.unlockedHud.environment) {
+        safetyMeta.hidden = true;
+        return;
+      }
+      safetyMeta.hidden = false;
+      const safety = world?.intel.find((t) => t.keyKey === 'world.intel.key.safety') ?? world?.intel[0];
       if (safety) {
         const val = safety.cardValueKey
           ? reg.t(safety.cardValueKey)
@@ -149,16 +277,19 @@ export class MobileHud {
     }
   }
 
-  /* ---------- 4 列紧凑属性带（图标替代文字 + 数值） ---------- */
-  private renderStrip(stats: Record<string, number>, initial: boolean): void {
+  /* ---------- 4 列紧凑属性带（仅核心属性，图标替代文字 + 数值） ---------- */
+  private renderStrip(stats: Record<string, number>, initial: boolean, vitalsUnlocked = true): void {
     const reg = this.engine.reg;
     const host = document.getElementById('m-stat-strip');
     if (!host) return;
+    host.hidden = !vitalsUnlocked;
+    if (!vitalsUnlocked) return;
+    const coreDefs = reg.coreStats();
 
     if (this.statRefs.size === 0 || !host.firstElementChild) {
       this.statRefs.clear();
       host.innerHTML = '';
-      for (const def of reg.orderedStats()) {
+      for (const def of coreDefs) {
         const val = stats[def.id] ?? def.initial;
         const el = document.createElement('button');
         el.type = 'button';
@@ -191,7 +322,7 @@ export class MobileHud {
       return;
     }
 
-    for (const def of reg.orderedStats()) {
+    for (const def of coreDefs) {
       const refs = this.statRefs.get(def.id);
       if (!refs) continue;
       const next = stats[def.id] ?? def.initial;
@@ -224,6 +355,91 @@ export class MobileHud {
         refs.ghostFill.style.width = `${pct}%`;
       }, 180);
 
+      this.animateNumber(refs.valText, prev, next);
+      this.spawnFloat(refs.root, delta, def.tone, isHarm);
+    }
+  }
+
+  /* ---------- 生存指标细条带（仅 survival 模块解锁后显示，无图标，支持残影与浮标） ---------- */
+  private survivalRefs = new Map<string, { root: HTMLElement; valText: HTMLElement; mainFill: HTMLElement; ghostFill: HTMLElement; value: number; ghostTimer: ReturnType<typeof setTimeout> | null }>();
+
+  private renderSurvivalStrip(stats: Record<string, number>, unlocked: boolean): void {
+    const host = document.getElementById('m-survival-strip');
+    if (!host) return;
+    if (!unlocked) {
+      host.hidden = true;
+      host.innerHTML = '';
+      host.dataset.sig = '';
+      this.survivalRefs.clear();
+      return;
+    }
+    host.hidden = false;
+    const reg = this.engine.reg;
+    const defs = reg.survivalStats();
+    const needBuild = this.survivalRefs.size !== defs.length || host.dataset.sig === '' || !host.firstElementChild;
+    if (needBuild) {
+      host.innerHTML = '';
+      this.survivalRefs.clear();
+      for (const def of defs) {
+        const val = stats[def.id] ?? def.initial;
+        const pct = Math.max(0, Math.min(100, ((val - def.min) / (def.max - def.min || 1)) * 100));
+        const cell = document.createElement('div');
+        cell.className = 'm-survival-cell';
+        cell.dataset.statId = def.id;
+        cell.innerHTML = `
+          <div class="m-survival-main">
+            <span class="m-survival-name">${escapeHtml(reg.t(def.nameKey))}</span>
+            <span class="m-survival-val"><span class="stat-num-text" data-val="${val}">${val}</span></span>
+          </div>
+          <div class="m-survival-bar"><span class="stat-ghost" data-tone="${def.tone}" style="width:${pct}%"></span><span class="m-survival-fill" data-tone="${def.tone}" style="width:${pct}%"></span></div>
+          <span class="stat-float-slot"></span>
+        `;
+        this.survivalRefs.set(def.id, {
+          root: cell,
+          valText: cell.querySelector('.stat-num-text') as HTMLElement,
+          mainFill: cell.querySelector('.m-survival-fill') as HTMLElement,
+          ghostFill: cell.querySelector('.stat-ghost') as HTMLElement,
+          value: val,
+          ghostTimer: null,
+        });
+        host.appendChild(cell);
+      }
+      host.dataset.sig = 'mounted';
+      return;
+    }
+
+    for (const def of defs) {
+      const refs = this.survivalRefs.get(def.id);
+      if (!refs) continue;
+      const next = stats[def.id] ?? def.initial;
+      const prev = refs.value;
+      if (next === prev) continue;
+      refs.value = next;
+      const pct = Math.max(0, Math.min(100, ((next - def.min) / (def.max - def.min || 1)) * 100));
+      const prevPct = Math.max(0, Math.min(100, ((prev - def.min) / (def.max - def.min || 1)) * 100));
+      const delta = next - prev;
+      const isHarm = def.polarity === 'positive' && delta < 0;
+
+      if (!this.motionAllowed()) {
+        refs.mainFill.style.transition = 'none';
+        refs.ghostFill.style.transition = 'none';
+        refs.mainFill.style.width = `${pct}%`;
+        refs.ghostFill.style.width = `${pct}%`;
+        refs.valText.textContent = String(next);
+        refs.valText.dataset.val = String(next);
+        continue;
+      }
+
+      refs.mainFill.style.transition = 'none';
+      refs.mainFill.style.width = `${pct}%`;
+      if (refs.ghostTimer) clearTimeout(refs.ghostTimer);
+      refs.ghostFill.style.transition = 'none';
+      refs.ghostFill.style.width = `${prevPct}%`;
+      void refs.ghostFill.offsetWidth;
+      refs.ghostTimer = setTimeout(() => {
+        refs.ghostFill.style.transition = `width 380ms ${EASE}`;
+        refs.ghostFill.style.width = `${pct}%`;
+      }, 180);
       this.animateNumber(refs.valText, prev, next);
       this.spawnFloat(refs.root, delta, def.tone, isHarm);
     }
@@ -310,6 +526,13 @@ export class MobileHud {
   private setView(view: MobileView, animate = true): void {
     if (this.activeView === view) return;
     this.activeView = view;
+    if (view === 'area') {
+      this.seenAreaModules = new Set<HudModule>();
+      this.clearTabGlow('area');
+    } else if (view === 'pack') {
+      this.seenPackModules = new Set<HudModule>();
+      this.clearTabGlow('pack');
+    }
     this.hideInfo();
     this.closeMenu();
     this.syncViews(animate);
@@ -332,10 +555,13 @@ export class MobileHud {
       if (show) this.playViewEnter(center, animate);
     }
 
+    const u = this.engine.store.getState().unlockedHud;
     (['pack', 'area'] as const).forEach((view) => {
       const panel = document.getElementById(`m-panel-${view}`);
       if (!panel) return;
-      const show = this.activeView === view;
+      const allowed = view === 'pack' ? u.inventory : (u.objective || u.npc || u.map);
+      const show = this.activeView === view && allowed;
+      if (!allowed) panel.hidden = true;
       panel.hidden = !show;
       if (show) {
         this.renderPanel(view, this.engine.store.getState());
@@ -391,42 +617,63 @@ export class MobileHud {
     const node = this.engine.currentNode();
     const w = node.world;
 
-    const intel = (w?.intel ?? [])
-      .map((t) => {
-        const label = t.cardLabelKey ? reg.t(t.cardLabelKey) : t.keyKey ? reg.t(t.keyKey) : reg.t(t.labelKey);
-        const value = t.cardValueKey ? reg.t(t.cardValueKey) : t.valueKey ? reg.t(t.valueKey) : '';
-        return `<div class="intel-card"><span class="intel-card-label">${escapeHtml(label)}</span><span class="intel-card-val tone-${t.tone ?? 'neutral'}">${escapeHtml(value)}</span></div>`;
-      })
-      .join('');
-    const objs = (w?.objectives ?? []).map((k) => `<li>${escapeHtml(reg.t(k))}</li>`).join('');
+    const u = state.unlockedHud;
+    const intel = u.environment
+      ? (w?.intel ?? [])
+          .map((t) => {
+            const label = t.cardLabelKey ? reg.t(t.cardLabelKey) : t.keyKey ? reg.t(t.keyKey) : reg.t(t.labelKey);
+            const value = t.cardValueKey ? reg.t(t.cardValueKey) : t.valueKey ? reg.t(t.valueKey) : '';
+            return `<div class="intel-card"><span class="intel-card-label">${escapeHtml(label)}</span><span class="intel-card-val tone-${t.tone ?? 'neutral'}">${escapeHtml(value)}</span></div>`;
+          })
+          .join('')
+      : '';
+    const intelSection = u.environment && intel
+      ? `<section class="m-panel-section" data-hud-module="environment">
+          <h2 class="m-view-caption">${escapeHtml(reg.t('ui.hud.panel_world'))}</h2>
+          <div class="intel-cards">${intel}</div>
+        </section>`
+      : '';
+    const objKeys = state.objectiveKey ? [state.objectiveKey] : (w?.objectives ?? []);
+    const objs = objKeys.map((k) => `<li>${escapeHtml(reg.t(k))}</li>`).join('');
+    const objSection = u.objective && objs
+      ? `<section class="m-panel-section" data-hud-module="objective">
+          <h2 class="m-view-caption">${escapeHtml(reg.t('ui.hud.panel_objectives'))}</h2>
+          <ul class="objective-list">${objs}</ul>
+        </section>`
+      : '';
+    const npcRows = u.npc ? renderNpcRowsHtml(reg, state) : '';
+    const npcSection = npcRows
+      ? `<section class="m-panel-section" data-hud-module="npc">
+          <h2 class="m-view-caption">${escapeHtml(reg.t('ui.hud.panel_npcs'))}</h2>
+          <div class="npc-list">${npcRows}</div>
+        </section>`
+      : '';
+    const mapSection = u.map
+      ? `<section class="m-panel-section" data-hud-module="map">
+          <h2 class="m-view-caption">${escapeHtml(reg.t('ui.hud.panel_exits'))}</h2>
+          <div class="exit-list" id="m-exit-list"></div>
+        </section>`
+      : '';
 
-    host.innerHTML = `
-      <section class="m-panel-section">
-        <h2 class="m-view-caption">${escapeHtml(reg.t('ui.hud.panel_world'))}</h2>
-        <div class="intel-cards">${intel}</div>
-      </section>
-      <section class="m-panel-section">
-        <h2 class="m-view-caption">${escapeHtml(reg.t('ui.hud.panel_objectives'))}</h2>
-        <ul class="objective-list">${objs}</ul>
-      </section>
-      <section class="m-panel-section">
-        <h2 class="m-view-caption">${escapeHtml(reg.t('ui.hud.panel_exits'))}</h2>
-        <div class="exit-list" id="m-exit-list"></div>
-      </section>
-    `;
+    host.innerHTML = `${intelSection}${objSection}${npcSection}${mapSection}`;
 
     const listHost = host.querySelector<HTMLElement>('#m-exit-list');
     if (!listHost || !w) return;
     for (const ex of w.exits) {
-      const condOk = ex.condition ? evaluateCondition(ex.condition, { state }) : true;
-      const label = reg.t(ex.labelKey);
-      const travelable = state.phase === 'world' && !!ex.targetNodeId && ex.targetNodeId !== node.id && condOk;
+      const condOk = ex.condition ? evaluateCondition(ex.condition, { state, reg: this.engine.reg }) : true;
+      const labelHtml = ex.richLabelKey ? renderInlineRichHtml(reg, reg.t(ex.richLabelKey)) : escapeHtml(reg.t(ex.labelKey));
+      const travelable =
+        (state.unlockedHud.map || state.phase === 'world') &&
+        !!ex.targetNodeId &&
+        ex.targetNodeId !== node.id &&
+        condOk &&
+        this.engine.travelableExits(node).some((e) => e === ex);
       if (travelable && ex.targetNodeId) {
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'exit-row is-travel';
-        const statusText = ex.statusKey ? reg.t(ex.statusKey) : reg.t('exitStatus.open');
-        btn.innerHTML = `<span class="exit-name">${escapeHtml(label)}</span><span class="exit-tag tag-open">${iconMarkup({ name: 'arrow-right', size: 12 })}<span>${escapeHtml(statusText)}</span></span>`;
+        const statusText = ex.statusKey ? reg.t(ex.statusKey) : reg.t('world.exitStatus.open');
+        btn.innerHTML = `<span class="exit-name">${labelHtml}</span><span class="exit-tag tag-open">${iconMarkup({ name: 'arrow-right', size: 12 })}<span>${escapeHtml(statusText)}</span></span>`;
         btn.addEventListener('click', () => {
           this.engine.dispatch({ type: 'TRAVEL', nodeId: ex.targetNodeId! });
           this.setView('action');
@@ -436,8 +683,9 @@ export class MobileHud {
         const row = document.createElement('div');
         row.className = 'exit-row is-locked';
         row.setAttribute('aria-disabled', 'true');
-        const lockedText = ex.statusKey && ex.statusKey !== 'exitStatus.open' ? reg.t(ex.statusKey) : reg.t('exitStatus.fog_blocked');
-        row.innerHTML = `<span class="exit-name">${escapeHtml(label)}</span><span class="exit-tag">${iconMarkup({ name: 'lock', size: 12 })}<span>${escapeHtml(lockedText)}</span></span>`;
+        const lockedText = ex.statusKey ? reg.t(ex.statusKey) : reg.t('world.exitStatus.fog_blocked');
+        const openStatus = ex.statusKey === 'world.exitStatus.open';
+        row.innerHTML = `<span class="exit-name">${labelHtml}</span><span class="exit-tag${openStatus ? ' tag-open' : ''}">${iconMarkup({ name: openStatus ? 'arrow-right' : 'lock', size: 12 })}<span>${escapeHtml(lockedText)}</span></span>`;
         listHost.appendChild(row);
       }
     }

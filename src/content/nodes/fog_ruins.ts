@@ -2,41 +2,41 @@ import type { EventNode } from '../../core/types';
 
 const node: EventNode = {
   id: 'world.fog_ruins',
-  titleKey: 'node.world_ruins.title',
+  titleKey: 'wasteland.node.world_ruins.title',
   phase: 'world',
   world: {
-    locationKey: 'loc.ruins',
+    locationKey: 'world.loc.ruins',
     env: [
-      { labelKey: 'env.fog_high', keyKey: 'env.key.fog', valueKey: 'env.val.fog_high', icon: 'cloud-fog', tone: 'danger' },
-      { labelKey: 'env.ruins_shelter', keyKey: 'env.key.shelter', valueKey: 'env.val.shelter', icon: 'shield', tone: 'safe' },
+      { labelKey: 'world.env.fog_high', keyKey: 'world.env.key.fog', valueKey: 'world.env.val.fog_high', icon: 'cloud-fog', tone: 'danger' },
+      { labelKey: 'world.env.ruins_shelter', keyKey: 'world.env.key.shelter', valueKey: 'world.env.val.shelter', icon: 'shield', tone: 'safe' },
     ],
     intel: [
-      { labelKey: 'intel.safety_low', keyKey: 'intel.key.safety', valueKey: 'intel.val.low', cardLabelKey: 'intel.card.safety', cardValueKey: 'intel.val.low', tone: 'danger' },
-      { labelKey: 'intel.scavenge_high', keyKey: 'intel.key.scavenge', valueKey: 'intel.val.scavenge_high', cardLabelKey: 'intel.card.scavenge', cardValueKey: 'intel.val.scavenge_high', tone: 'arcane' },
-      { labelKey: 'intel.ward_0', keyKey: 'intel.key.ward', valueKey: 'intel.val.ward_none', cardLabelKey: 'intel.card.ward', cardValueKey: 'intel.cardval.ward_none', tone: 'danger' },
+      { labelKey: 'world.intel.safety_low', keyKey: 'world.intel.key.safety', valueKey: 'world.intel.val.low', cardLabelKey: 'world.intel.card.safety', cardValueKey: 'world.intel.val.low', tone: 'danger' },
+      { labelKey: 'world.intel.scavenge_high', keyKey: 'world.intel.key.scavenge', valueKey: 'world.intel.val.scavenge_high', cardLabelKey: 'world.intel.card.scavenge', cardValueKey: 'world.intel.val.scavenge_high', tone: 'arcane' },
+      { labelKey: 'world.intel.ward_0', keyKey: 'world.intel.key.ward', valueKey: 'world.intel.val.ward_none', cardLabelKey: 'world.intel.card.ward', cardValueKey: 'world.intel.cardval.ward_none', tone: 'danger' },
     ],
-    objectives: ['obj.search_ruins', 'obj.keep_corruption_low'],
+    objectives: ['world.obj.search_ruins', 'world.obj.keep_corruption_low'],
     exits: [
-      { labelKey: 'exit.wasteland', targetNodeId: 'world.sandbox_hub' },
-      { labelKey: 'exit.watchtower', statusKey: 'exitStatus.fog_blocked' },
+      { labelKey: 'world.exit.wasteland', targetNodeId: 'world.sandbox_hub' },
+      { labelKey: 'world.exit.watchtower', statusKey: 'world.exitStatus.fog_blocked' },
     ],
   },
-  textKeys: ['node.world_ruins.p1', 'node.world_ruins.p2'],
+  textKeys: ['wasteland.node.world_ruins.p1', 'wasteland.node.world_ruins.p2'],
   choices: [
     {
       id: 'ruins_search',
-      labelKey: 'node.world_ruins.c_search',
+      labelKey: 'wasteland.node.world_ruins.c_search',
       risk: 'warn',
       effects: [
         { type: 'advanceTime', minutes: 20 },
         { type: 'modifyStat', target: 'corruption', delta: 6 },
         { type: 'addItem', itemId: 'relic_shard', count: 1 },
-        { type: 'emitLog', key: 'log.ruins_found', style: 'relic' },
+        { type: 'emitLog', key: 'wasteland.log.ruins_found', style: 'relic' },
       ],
     },
     {
       id: 'ruins_back',
-      labelKey: 'node.world_ruins.c_back',
+      labelKey: 'wasteland.node.world_ruins.c_back',
       risk: 'neutral',
       effects: [{ type: 'gotoNode', nodeId: 'world.sandbox_hub' }],
     },

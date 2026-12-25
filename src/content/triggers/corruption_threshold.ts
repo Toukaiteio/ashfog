@@ -11,8 +11,8 @@ const trigger: TriggerDef = {
   },
   priority: -100,
   effects: [
-    { type: 'setFlag', key: 'fog_threshold_warned', value: true },
-    { type: 'emitLog', key: 'log.trigger_corruption_40', style: 'critical' },
+    { type: 'setFlag', key: 'fog_threshold_warned', value: true, scope: 'world' },
+    { type: 'emitLog', key: 'ui.log.trigger_corruption_40', style: 'critical' },
     { type: 'feedback', kind: 'shake' },
     { type: 'feedback', kind: 'flash', tone: 'danger' },
   ],

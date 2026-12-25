@@ -1,10 +1,15 @@
+import { I18n, type I18nParams, type LocaleMessages } from './i18n';
 import type {
   EventNode,
   ItemDef,
+  ScavengePoolDef,
   StatDef,
   TagDef,
   TriggerDef,
 } from './types';
+import type { NpcDefinition } from './npc/types';
+import type { GlossaryEntry } from './glossary';
+import type { AchievementDefinition } from './achievements';
 
 export class Registry<T extends { id: string }> {
   private map = new Map<string, T>();
@@ -41,31 +46,41 @@ export class Registry<T extends { id: string }> {
   }
 }
 
-export type LocaleDict = Record<string, string>;
-
 export class ContentRegistry {
   readonly stats = new Registry<StatDef>('stat');
   readonly items = new Registry<ItemDef>('item');
   readonly tags = new Registry<TagDef>('tag');
   readonly nodes = new Registry<EventNode>('node');
   readonly triggers = new Registry<TriggerDef>('trigger');
-  private locales: Record<string, LocaleDict> = {};
-  readonly startNodeId = 'prologue.01_ember_dying';
+  readonly npcs = new Registry<NpcDefinition>('npc');
+  readonly glossary = new Registry<GlossaryEntry>('glossary');
+  readonly achievements = new Registry<AchievementDefinition>('achievement');
+  readonly scavengePools = new Registry<ScavengePoolDef>('scavengePool');
+  readonly i18n: I18n;
+  readonly startNodeId = 'prologue_departure';
   initialInventory: Record<string, number> = {};
 
-  registerLocale(locale: string, dict: LocaleDict): void {
-    this.locales[locale] = { ...(this.locales[locale] ?? {}), ...dict };
+  constructor(i18n: I18n = new I18n()) {
+    this.i18n = i18n;
   }
 
-  t(key: string, params?: Record<string, string | number>, locale = 'zh-CN'): string {
-    const raw = this.locales[locale]?.[key] ?? this.locales['zh-CN']?.[key] ?? key;
-    if (!params) return raw;
-    return raw.replace(/\{(\w+)\}/g, (_, name: string) =>
-      params[name] !== undefined ? String(params[name]) : `{${name}}`,
-    );
+  registerLocale(locale: string, dict: LocaleMessages, source?: string): void {
+    this.i18n.registerLocale(locale, dict, source);
+  }
+
+  t(key: string, params?: I18nParams, locale?: string): string {
+    return this.i18n.t(key, params, locale);
   }
 
   orderedStats(): StatDef[] {
     return this.stats.all().sort((a, b) => a.order - b.order);
+  }
+
+  coreStats(): StatDef[] {
+    return this.orderedStats().filter((s) => s.group !== 'survival');
+  }
+
+  survivalStats(): StatDef[] {
+    return this.orderedStats().filter((s) => s.group === 'survival');
   }
 }

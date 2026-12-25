@@ -1,5 +1,6 @@
 import type { ContentRegistry } from '../core/Registry';
 import type { Condition, Effect } from '../core/types';
+import { richTextToPlain } from '../core/text/richTextParser';
 
 /**
  * 内容引用完整性检查：在启动/自检阶段一次性捕获“引用了不存在的 ID 或漏写 i18n key”的错误，
@@ -7,8 +8,10 @@ import type { Condition, Effect } from '../core/types';
  */
 export function validateContentIntegrity(reg: ContentRegistry, locale = 'zh-CN'): void {
   const errors: string[] = [];
-  const dict = (reg as unknown as { locales: Record<string, Record<string, string>> }).locales[locale] ?? {};
-  const hasKey = (key: string) => typeof dict[key] === 'string' && dict[key].length > 0;
+  const hasKey = (key: string) => {
+    const value = reg.i18n.get(locale, key);
+    return typeof value === 'string' && value.length > 0;
+  };
 
   for (const s of reg.stats.all()) {
     if (!hasKey(s.nameKey)) errors.push(`属性 ${s.id} 缺少文案 ${s.nameKey}`);
@@ -21,13 +24,34 @@ export function validateContentIntegrity(reg: ContentRegistry, locale = 'zh-CN')
     item.useEffects?.forEach((e, idx) => {
       if (e.type === 'modifyStat' && !reg.stats.has(e.target)) errors.push(`道具 ${item.id} 使用效果引用未知属性 ${e.target}`);
       if ((e.type === 'addItem' || e.type === 'removeItem') && !reg.items.has(e.itemId)) errors.push(`道具 ${item.id} 使用效果引用未知道具 ${e.itemId}`);
-      if (e.type === 'emitLog' && !hasKey(e.key)) errors.push(`道具 ${item.id} 使用效果缺少日志文案 ${e.key}`);
+      if (e.type === 'emitLog') {
+        const keys = e.keys ?? (e.key ? [e.key] : []);
+        if (keys.length === 0) errors.push(`道具 ${item.id} 使用效果缺少日志文案`);
+        for (const k of keys) if (!hasKey(k)) errors.push(`道具 ${item.id} 使用效果缺少日志文案 ${k}`);
+      }
       void idx;
     });
   }
   for (const tag of reg.tags.all()) {
     if (!hasKey(tag.nameKey)) errors.push(`词条 ${tag.id} 缺少文案 ${tag.nameKey}`);
     if (!hasKey(tag.descKey)) errors.push(`词条 ${tag.id} 缺少文案 ${tag.descKey}`);
+  }
+  for (const g of reg.glossary.all()) {
+    if (!hasKey(g.titleKey)) errors.push(`词条目 ${g.id} 缺少标题文案 ${g.titleKey}`);
+    if (!hasKey(g.baseDescriptionKey)) errors.push(`词条目 ${g.id} 缺少基础描述文案 ${g.baseDescriptionKey}`);
+    for (const st of g.stages ?? []) {
+      if (!hasKey(st.textKey)) errors.push(`词条目 ${g.id} 阶段 ${st.id} 缺少文案 ${st.textKey}`);
+    }
+    if (g.linkedNpcId && !reg.npcs.has(g.linkedNpcId)) errors.push(`词条目 ${g.id} 关联未知 NPC ${g.linkedNpcId}`);
+    if (g.linkedItemId && !reg.items.has(g.linkedItemId)) errors.push(`词条目 ${g.id} 关联未知道具 ${g.linkedItemId}`);
+  }
+  for (const t of ['loc', 'npc', 'goal', 'term', 'item']) {
+    if (!hasKey(`glossary.type.${t}`)) errors.push(`缺少词条类型标签 glossary.type.${t}`);
+  }
+
+  for (const npc of reg.npcs.all()) {
+    if (!npc.name.trim()) errors.push(`NPC ${npc.id} 缺少名字`);
+    if (!hasKey(npc.descriptionKey)) errors.push(`NPC ${npc.id} 缺少描述文案 ${npc.descriptionKey}`);
   }
 
   const checkCond = (cond: Condition, where: string): void => {
@@ -37,6 +61,11 @@ export function validateContentIntegrity(reg: ContentRegistry, locale = 'zh-CN')
     if ('stat' in cond && !reg.stats.has(cond.stat)) errors.push(`${where} 条件引用未知属性 ${cond.stat}`);
     if ('hasTag' in cond && !reg.tags.has(cond.hasTag)) errors.push(`${where} 条件引用未知词条 ${cond.hasTag}`);
     if ('hasItem' in cond && !reg.items.has(cond.hasItem)) errors.push(`${where} 条件引用未知道具 ${cond.hasItem}`);
+    if ('npcAffection' in cond && !reg.npcs.has(cond.npcAffection)) errors.push(`${where} 条件引用未知 NPC ${cond.npcAffection}`);
+    if ('npcRomanceable' in cond && !reg.npcs.has(cond.npcRomanceable)) errors.push(`${where} 条件引用未知 NPC ${cond.npcRomanceable}`);
+    if ('npcStatus' in cond && !reg.npcs.has(cond.npcStatus)) errors.push(`${where} 条件引用未知 NPC ${cond.npcStatus}`);
+    if ('npcRemoved' in cond && !reg.npcs.has(cond.npcRemoved)) errors.push(`${where} 条件引用未知 NPC ${cond.npcRemoved}`);
+    if ('isCompanion' in cond && !reg.npcs.has(cond.isCompanion)) errors.push(`${where} 条件引用未知 NPC ${cond.isCompanion}`);
   };
 
   const checkEffect = (eff: Effect, where: string): void => {
@@ -52,8 +81,41 @@ export function validateContentIntegrity(reg: ContentRegistry, locale = 'zh-CN')
     if (eff.type === 'gotoNode' && !reg.nodes.has(eff.nodeId)) {
       errors.push(`${where} 效果跳转未知节点 ${eff.nodeId}`);
     }
-    if (eff.type === 'emitLog' && !hasKey(eff.key)) {
-      errors.push(`${where} 日志缺少文案 ${eff.key}`);
+    if (eff.type === 'emitLog') {
+      const keys = eff.keys ?? (eff.key ? [eff.key] : []);
+      if (keys.length === 0) errors.push(`${where} 日志缺少文案`);
+      for (const k of keys) if (!hasKey(k)) errors.push(`${where} 日志缺少文案 ${k}`);
+    }
+    if (eff.type === 'setObjective' && !hasKey(eff.textKey)) {
+      errors.push(`${where} 目标文案不存在：${eff.textKey}`);
+    }
+    if ((eff.type === 'unlockGlossary' || eff.type === 'unlockGlossaryStage') && !reg.glossary.has(eff.entryId)) {
+      errors.push(`${where} 图鉴效果引用未注册词条 ${eff.entryId}`);
+    }
+    if (eff.type === 'unlockGlossaryStage') {
+      const g = reg.glossary.get(eff.entryId);
+      if (!(g.stages ?? []).some((st) => st.id === eff.stageId)) {
+        errors.push(`${where} 图鉴效果引用未知阶段 ${eff.entryId}#${eff.stageId}`);
+      }
+    }
+    if (eff.type === 'useItem' && !reg.items.has(eff.itemId)) {
+      errors.push(`${where} 效果使用未知道具 ${eff.itemId}`);
+    }
+    if (eff.type === 'unlockHudModules' && eff.modules.length === 0) {
+      errors.push(`${where} unlockHudModules 模块列表为空`);
+    }
+    if (
+      (eff.type === 'modifyNpcAffection' ||
+        eff.type === 'setNpcMet' ||
+        eff.type === 'setNpcStatus' ||
+        eff.type === 'setNpcCompanion' ||
+        eff.type === 'removeNpcPermanently') &&
+      !reg.npcs.has(eff.npcId)
+    ) {
+      errors.push(`${where} 效果引用未知 NPC ${eff.npcId}`);
+    }
+    if (eff.type === 'unlockAchievement' && !reg.achievements.has(eff.id)) {
+      errors.push(`${where} 效果引用未注册成就 ${eff.id}`);
     }
   };
 
@@ -76,6 +138,15 @@ export function validateContentIntegrity(reg: ContentRegistry, locale = 'zh-CN')
         if (!hasKey(ex.labelKey)) errors.push(`节点 ${node.id} 出口缺少文案 ${ex.labelKey}`);
         if (ex.statusKey && !hasKey(ex.statusKey)) errors.push(`节点 ${node.id} 出口缺少状态文案 ${ex.statusKey}`);
         if (ex.lockedLabelKey && !hasKey(ex.lockedLabelKey)) errors.push(`节点 ${node.id} 出口缺少锁定文案 ${ex.lockedLabelKey}`);
+        if (ex.onEnterEventId && ex.targetNodeId && !reg.nodes.has(ex.targetNodeId)) {
+          errors.push(`节点 ${node.id} 出口地图事件 ${ex.onEnterEventId} 目标节点不存在 ${ex.targetNodeId}`);
+        }
+        if (ex.richLabelKey) {
+          if (!hasKey(ex.richLabelKey)) errors.push(`节点 ${node.id} 出口缺少富文本标签 ${ex.richLabelKey}`);
+          else if (richTextToPlain(reg.t(ex.richLabelKey)) !== reg.t(ex.labelKey)) {
+            errors.push(`节点 ${node.id} 出口富文本标签去标记后与原标签不一致：${ex.richLabelKey}`);
+          }
+        }
         if (ex.targetNodeId && !reg.nodes.has(ex.targetNodeId)) errors.push(`节点 ${node.id} 出口目标节点不存在 ${ex.targetNodeId}`);
       }
     }
@@ -84,11 +155,24 @@ export function validateContentIntegrity(reg: ContentRegistry, locale = 'zh-CN')
       if (!hasKey(ct.key)) errors.push(`节点 ${node.id} 条件正文缺少 ${ct.key}`);
       checkCond(ct.condition, `${node.id}.conditionalText`);
     }
+    for (const tv of node.textVariants ?? []) {
+      for (const k of tv.textKeys) if (!hasKey(k)) errors.push(`节点 ${node.id} 分支正文缺少 ${k}`);
+      checkCond(tv.condition, `${node.id}.textVariants`);
+    }
+    node.onEnterEffects?.forEach((e) => checkEffect(e, `${node.id}.onEnter`));
+    if (node.guidanceKey && !hasKey(node.guidanceKey)) errors.push(`节点 ${node.id} 缺少引导提示文案 ${node.guidanceKey}`);
+    if (node.guidanceMobileKey && !hasKey(node.guidanceMobileKey)) errors.push(`节点 ${node.id} 缺少移动端引导提示文案 ${node.guidanceMobileKey}`);
+    if (node.naming) {
+      if (!hasKey(node.naming.placeholderKey)) errors.push(`节点 ${node.id} 命名输入缺少占位文案 ${node.naming.placeholderKey}`);
+      if (!hasKey(node.naming.confirmKey)) errors.push(`节点 ${node.id} 命名输入缺少确认文案 ${node.naming.confirmKey}`);
+      if (!reg.nodes.has(node.naming.nextNodeId)) errors.push(`节点 ${node.id} 命名交互跳转未知节点 ${node.naming.nextNodeId}`);
+    }
     const choiceIds = new Set<string>();
     for (const c of node.choices) {
       if (choiceIds.has(c.id)) errors.push(`节点 ${node.id} 存在重复选项 id ${c.id}`);
       choiceIds.add(c.id);
       if (!hasKey(c.labelKey)) errors.push(`节点 ${node.id} 选项缺少文案 ${c.labelKey}`);
+      if (c.warningKey && !hasKey(c.warningKey)) errors.push(`节点 ${node.id} 选项缺少警告文案 ${c.warningKey}`);
       if (c.condition) checkCond(c.condition, `${node.id}.${c.id}`);
       c.effects.forEach((e) => checkEffect(e, `${node.id}.${c.id}`));
     }
@@ -97,6 +181,19 @@ export function validateContentIntegrity(reg: ContentRegistry, locale = 'zh-CN')
   for (const tr of reg.triggers.all()) {
     if (tr.condition) checkCond(tr.condition, tr.id);
     tr.effects.forEach((e) => checkEffect(e, tr.id));
+  }
+
+  for (const ach of reg.achievements.all()) {
+    if (!hasKey(ach.titleKey)) errors.push(`成就 ${ach.id} 缺少标题文案 ${ach.titleKey}`);
+    if (!hasKey(ach.descriptionKey)) errors.push(`成就 ${ach.id} 缺少描述文案 ${ach.descriptionKey}`);
+  }
+
+  for (const pool of reg.scavengePools.all()) {
+    for (const entry of pool.entries) {
+      if (!reg.items.has(entry.itemId)) errors.push(`搜刮池 ${pool.id} 引用未知道具 ${entry.itemId}`);
+      if (entry.npcId && !reg.npcs.has(entry.npcId)) errors.push(`搜刮池 ${pool.id} 引用未知 NPC ${entry.npcId}`);
+      if (entry.condition) checkCond(entry.condition, `${pool.id}.${entry.itemId}`);
+    }
   }
 
   if (errors.length > 0) {

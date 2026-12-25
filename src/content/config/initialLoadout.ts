@@ -1,12 +1,8 @@
 import type { StatDef } from '../../core/types';
 
 /**
- * 初始行囊配置（独立于属性表，方便后续按出身/难度派生多份配置）。
+ * 初始行囊：序章从空行囊开局，车票与面包由剧情阶段逐步发放。
  */
-export const INITIAL_LOADOUT: Record<string, number> = {
-  ember_stone: 1,
-  rations: 2,
-  moss_water: 1,
-};
+export const INITIAL_LOADOUT: Record<string, number> = {};
 
 export type { StatDef };

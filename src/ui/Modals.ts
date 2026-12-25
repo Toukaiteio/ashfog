@@ -8,6 +8,7 @@ export interface ModalHost {
   openModal(build: (body: HTMLElement, close: () => void) => void): void;
   closeModal(): void;
   notify(text: string, isError?: boolean): void;
+  openCodex?(entryId?: string): void;
 }
 
 /**

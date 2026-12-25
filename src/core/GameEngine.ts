@@ -1,4 +1,4 @@
-import type { Command, EventNode, GameState, LogEntry, LogStyle } from './types';
+import type { Command, EventChoice, EventNode, GameState, LogEntry, LogStyle, ScavengePoolEntry } from './types';
 import { CommandBus } from './CommandBus';
 import { EventBus } from './EventBus';
 import { StateStore } from './StateStore';
@@ -9,6 +9,10 @@ import { RNG } from './RNG';
 import { SaveManager } from './SaveManager';
 import { evaluateCondition, explainCondition } from './ConditionEvaluator';
 import { CURRENT_SCHEMA_VERSION } from './version';
+import { createLockedHudMap, DEFAULT_PLAYER_GENDER, DEFAULT_PLAYER_NAME, PLAYER_NAME_MAX_LENGTH } from './defaults';
+import { ensureAllNpcRuntimes, isNpcPermanentlyRemoved } from './npc/state';
+import { parseRichText, tokensToPlainText } from './text/richTextParser';
+import { createEmptyCodex } from './glossary';
 
 function createEmptyState(seed: number): GameState {
   return {
@@ -18,6 +22,12 @@ function createEmptyState(seed: number): GameState {
     phase: 'prologue',
     locationId: '',
     time: 0,
+    player: { name: DEFAULT_PLAYER_NAME, gender: DEFAULT_PLAYER_GENDER, flags: {} },
+    unlockedHud: createLockedHudMap(),
+    objectiveKey: null,
+    npcs: {},
+    codex: createEmptyCodex(),
+    achievements: {},
     stats: {},
     inventory: {},
     tags: [],
@@ -49,13 +59,15 @@ export class GameEngine {
     readonly saves: SaveManager,
   ) {
     this.store = new StateStore(createEmptyState(1));
+    // 全局上下文注入：文本中的 {playerName} 会自动取当前主角名，显式 params 仍优先
+    this.reg.i18n.setContextResolver(() => ({ playerName: this.store.getState().player.name }));
     this.rng = new RNG(1);
     this.effects = new EffectDispatcher({
       store: this.store,
       bus: this.bus,
       reg: this.reg,
       rng: this.rng,
-      appendLog: (key, style, params) => this.appendLog(key, style, params),
+      appendLog: (key, style, params, beatStart) => this.appendLog(key, style, params, beatStart),
     });
     this.triggers = new TriggerSystem(this.bus, this.store, this.reg, this.effects);
     this.registerCommands();
@@ -74,14 +86,32 @@ export class GameEngine {
       this.store.mutate((s) => {
         if (!s.visitedNodes.includes(nodeId)) s.visitedNodes.push(nodeId);
       });
-      for (const key of node.textKeys) {
+      const variant = node.textVariants?.find((v) =>
+        evaluateCondition(v.condition, { state: this.store.getState(), reg: this.reg }),
+      );
+      for (const key of variant ? variant.textKeys : node.textKeys) {
         this.appendLog(key, node.phase === 'prologue' ? 'narrative' : 'system');
       }
       for (const ct of node.conditionalText ?? []) {
-        if (evaluateCondition(ct.condition, { state: this.store.getState() })) {
+        if (evaluateCondition(ct.condition, { state: this.store.getState(), reg: this.reg })) {
           this.appendLog(ct.key, 'warn');
         }
       }
+      if (node.onEnterEffects?.length) {
+        this.effects.dispatch(node.onEnterEffects);
+      }
+    });
+
+    this.bus.on('HUD_MODULES_UNLOCKED', () => {
+      this.scheduleAutoSave();
+    });
+
+    // 地图节点移动事件：点击可通行周边区域或外部派发 MAP_NODE_TRAVEL 均经由此处统一加载目标剧情节点
+    this.bus.on('MAP_NODE_TRAVEL', ({ targetNodeId }) => {
+      if (!this.reg.nodes.has(targetNodeId)) return;
+      if (this.store.getState().locationId === targetNodeId) return;
+      this.effects.dispatch([{ type: 'gotoNode', nodeId: targetNodeId }]);
+      this.scheduleAutoSave();
     });
 
     this.bus.on('CORRUPTION_CHANGED', ({ delta }) => {
@@ -95,7 +125,7 @@ export class GameEngine {
       if (!def) return;
       const style: LogStyle =
         def.tone === 'danger' ? 'danger' : def.tone === 'arcane' ? 'relic' : def.tone === 'safe' ? 'safe' : 'warn';
-      this.appendLog('log.tag_acquired', style, { name: this.reg.t(def.nameKey) });
+      this.appendLog('ui.log.tag_acquired', style, { name: this.reg.t(def.nameKey) });
       this.bus.emit('FEEDBACK_POP', {});
     });
 
@@ -122,7 +152,9 @@ export class GameEngine {
     const state = this.store.getState();
     const result: Array<{ choice: EventNode['choices'][number]; enabled: boolean; lockReason: string | null }> = [];
     for (const choice of node.choices) {
-      const enabled = choice.condition ? evaluateCondition(choice.condition, { state }) : true;
+      // 永久离场 NPC 相关的同伴邀请/好感互动等选项直接跳过
+      if (this.choiceBlockedByRemovedNpc(choice)) continue;
+      const enabled = choice.condition ? evaluateCondition(choice.condition, { state, reg: this.reg }) : true;
       if (!enabled && !choice.showWhenLocked) continue;
       const lockReason = enabled || !choice.condition ? null : explainCondition(choice.condition, state, this.reg);
       result.push({ choice, enabled, lockReason });
@@ -134,8 +166,12 @@ export class GameEngine {
     return this.commands.dispatch(command);
   }
 
-  appendLog(key: string, style: LogStyle = 'narrative', params?: Record<string, string | number>): LogEntry {
+  appendLog(key: string, style: LogStyle = 'narrative', params?: Record<string, string | number>, beatStart = false): LogEntry {
     let entry!: LogEntry;
+    const rawText = this.reg.t(key, params);
+    // 先完成 i18n 插值（{playerName} 等），再做 RichText 解析；存档 text 字段保持纯文本
+    const richText = rawText.includes('[[') ? rawText : undefined;
+    const plainText = richText ? tokensToPlainText(parseRichText(richText)) : rawText;
     this.store.mutate((s) => {
       s.logSeq += 1;
       entry = {
@@ -144,7 +180,9 @@ export class GameEngine {
         style,
         key,
         params,
-        text: this.reg.t(key, params),
+        text: plainText,
+        ...(richText ? { richText } : {}),
+        ...(beatStart ? { beatStart: true } : {}),
         at: s.time,
       };
       s.log.push(entry);
@@ -175,18 +213,34 @@ export class GameEngine {
       const state = this.saves.importToSlot(cmd.raw, cmd.slotId, cmd.format ?? 'auto');
       this.loadState(state, cmd.slotId);
     });
-    this.commands.register('TRAVEL', (cmd) => {
-      if (!this.reg.nodes.has(cmd.nodeId)) return false;
-      this.effects.dispatch([{ type: 'gotoNode', nodeId: cmd.nodeId }]);
-      this.scheduleAutoSave();
-      return true;
-    });
+    this.commands.register('TRAVEL', (cmd) => this.travelTo(cmd.nodeId));
     this.commands.register('USE_ITEM', (cmd) => {
       const item = this.reg.items.tryGet(cmd.itemId);
       if (!item || !item.useEffects || item.useEffects.length === 0) return false;
+      const count = cmd.count ?? 1;
       if ((this.store.getState().inventory[cmd.itemId] ?? 0) <= 0) return false;
-      this.effects.dispatch(item.useEffects);
+      this.effects.dispatch([{ type: 'useItem', itemId: cmd.itemId, count }]);
       this.scheduleAutoSave();
+      return true;
+    });
+    this.commands.register('SUBMIT_NAME', (cmd) => this.submitName(cmd.name));
+    this.commands.register('MARK_CODEX_READ', (cmd) => {
+      const entry = this.store.getState().codex?.entries[cmd.entryId];
+      if (!entry || !entry.unread) return false;
+      this.store.mutate((s) => {
+        if (s.codex?.entries[cmd.entryId]) s.codex.entries[cmd.entryId].unread = false;
+      });
+      this.bus.emit('CODEX_READ', { entryId: cmd.entryId });
+      return true;
+    });
+    this.commands.register('MARK_ALL_CODEX_READ', () => {
+      const hasUnread = Object.values(this.store.getState().codex?.entries ?? {}).some((e) => e.unread);
+      if (!hasUnread) return false;
+      this.store.mutate((s) => {
+        if (!s.codex) return;
+        for (const entry of Object.values(s.codex.entries)) entry.unread = false;
+      });
+      this.bus.emit('CODEX_READ', { entryId: '*' });
       return true;
     });
     this.commands.register('CONTINUE_GAME', () => {
@@ -204,6 +258,7 @@ export class GameEngine {
       state.stats[stat.id] = stat.initial;
     }
     state.inventory = { ...this.reg.initialInventory };
+    ensureAllNpcRuntimes(state.npcs, this.reg.npcs.all());
     state.rngState = actualSeed;
     this.rng.setState(actualSeed);
     this.store.replace(state);
@@ -215,9 +270,9 @@ export class GameEngine {
   private choose(choiceId: string): boolean {
     const node = this.currentNode();
     const found = node.choices.find((c) => c.id === choiceId);
-    if (!found) return false;
+    if (!found || this.choiceBlockedByRemovedNpc(found)) return false;
     const state = this.store.getState();
-    const enabled = found.condition ? evaluateCondition(found.condition, { state }) : true;
+    const enabled = found.condition ? evaluateCondition(found.condition, { state, reg: this.reg }) : true;
     if (!enabled) {
       this.bus.emit('FEEDBACK_FLASH', { tone: 'warn' });
       return false;
@@ -229,23 +284,117 @@ export class GameEngine {
         (e.type === 'modifyStat' && ((e.target === 'corruption' && (e.delta ?? 0) >= 5) || (e.target === 'hp' && (e.delta ?? 0) < 0))) ||
         e.type === 'addTag',
     );
-    if (found.risk === 'danger' || hasHeavyCost) {
+    const hasExplicitFeedback = found.effects.some((e) => e.type === 'feedback');
+    if (!hasExplicitFeedback && (found.risk === 'danger' || hasHeavyCost)) {
       this.bus.emit('FEEDBACK_SHAKE', {});
       this.bus.emit('FEEDBACK_FLASH', { tone: 'danger' });
     }
 
     this.bus.emit('CHOICE_SELECTED', { nodeId: node.id, choiceId: found.id, risk: found.risk });
-    this.appendLog('log.choice_taken', 'system', { text: this.reg.t(found.labelKey) });
+    if (found.echoLog !== false) {
+      this.appendLog('ui.log.choice_taken', 'system', { text: this.reg.t(found.labelKey) });
+    }
     this.effects.dispatch(found.effects);
     this.scheduleAutoSave();
     return true;
   }
 
+  /** 当前节点可通行的周边出口（校验 unlockedHud.map 或主世界阶段、条件满足且目标节点存在） */
+  travelableExits(node: EventNode = this.currentNode()) {
+    const state = this.store.getState();
+    const mapAllowed = state.unlockedHud.map || state.phase === 'world';
+    if (!mapAllowed || !node.world) return [];
+    return node.world.exits.filter((ex) => {
+      if (!ex.targetNodeId || ex.targetNodeId === node.id) return false;
+      if (!this.reg.nodes.has(ex.targetNodeId)) return false;
+      if (ex.condition && !evaluateCondition(ex.condition, { state, reg: this.reg })) return false;
+      return true;
+    });
+  }
+
+  private travelTo(nodeId: string): boolean {
+    const node = this.currentNode();
+    const exit = this.travelableExits(node).find((ex) => ex.targetNodeId === nodeId);
+    if (!exit || !exit.targetNodeId) return false;
+    const eventId = exit.onEnterEventId ?? exit.targetNodeId;
+    this.bus.emit('MAP_NODE_TRAVEL', { eventId, targetNodeId: exit.targetNodeId });
+    return true;
+  }
+
+  /** 判断选项是否为已永久离场 NPC 的同伴邀请/专属互动（纯 removeNpcPermanently 除外） */
+  private choiceBlockedByRemovedNpc(choice: EventChoice): boolean {
+    const s = this.store.getState();
+    return choice.effects.some(
+      (e) =>
+        (e.type === 'setNpcCompanion' ||
+          e.type === 'modifyNpcAffection' ||
+          e.type === 'setNpcMet' ||
+          e.type === 'setNpcStatus') &&
+        isNpcPermanentlyRemoved(s, e.npcId),
+    );
+  }
+
+  /** 读取指定搜刮池中当前可出现的条目（永久离场 NPC 关联物品与条件不满足项一律剔除） */
+  getScavengePoolEntries(poolId: string): ScavengePoolEntry[] {
+    const pool = this.reg.scavengePools.tryGet(poolId);
+    if (!pool) return [];
+    const s = this.store.getState();
+    return pool.entries.filter((entry) => {
+      const npcId = entry.npcId ?? (entry.itemId.startsWith('noah_') ? 'noah' : undefined);
+      if (npcId && isNpcPermanentlyRemoved(s, npcId)) return false;
+      if (entry.condition && !evaluateCondition(entry.condition, { state: s, reg: this.reg })) return false;
+      return true;
+    });
+  }
+
+  /** 从搜刮池按权重抽取一次物品（纯数据驱动；池为空或全部剔除时返回 null） */
+  rollScavengeDrop(poolId: string): string | null {
+    const entries = this.getScavengePoolEntries(poolId);
+    if (entries.length === 0) return null;
+    const total = entries.reduce((sum, e) => sum + (e.weight ?? 1), 0);
+    let roll = this.rng.next() * total;
+    for (const entry of entries) {
+      roll -= entry.weight ?? 1;
+      if (roll <= 0) return entry.itemId;
+    }
+    return entries[entries.length - 1].itemId;
+  }
+
+  private submitName(rawName: string): boolean {
+    const node = this.currentNode();
+    const naming = node.naming;
+    if (!naming) return false;
+
+    const min = naming.minLength ?? 1;
+    const max = Math.min(naming.maxLength ?? PLAYER_NAME_MAX_LENGTH, PLAYER_NAME_MAX_LENGTH);
+    const trimmed = rawName.trim();
+    const name = trimmed.length >= min && trimmed.length > 0 ? trimmed.slice(0, max) : DEFAULT_PLAYER_NAME;
+
+    this.effects.dispatch([
+      { type: 'setPlayerName', name },
+      { type: 'gotoNode', nodeId: naming.nextNodeId },
+    ]);
+    this.scheduleAutoSave();
+    return true;
+  }
+
   private loadState(state: GameState, slotId: string): void {
-    this.store.replace(structuredClone(state));
-    this.rng.setState(state.rngState);
+    const next = structuredClone(state);
+    next.npcs ??= {};
+    next.codex ??= createEmptyCodex();
+    next.codex.entries ??= {};
+    next.achievements ??= {};
+    const defaultHud = createLockedHudMap();
+    next.unlockedHud = { ...defaultHud, ...(next.unlockedHud ?? {}) };
+    next.objectiveKey ??= null;
+    for (const stat of this.reg.orderedStats()) {
+      if (typeof next.stats[stat.id] !== 'number') next.stats[stat.id] = stat.initial;
+    }
+    ensureAllNpcRuntimes(next.npcs, this.reg.npcs.all());
+    this.store.replace(next);
+    this.rng.setState(next.rngState);
     this.bus.emit('LOAD_COMPLETED', { slotId });
-    this.appendLog('log.loaded', 'system');
+    this.appendLog('ui.log.loaded', 'system');
   }
 
   private scheduleAutoSave(): void {
