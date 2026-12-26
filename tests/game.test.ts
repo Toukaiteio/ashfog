@@ -5,6 +5,7 @@ import {
   SaveManager,
   MemoryStorageAdapter,
   CURRENT_SCHEMA_VERSION,
+  SAVE_VERSION_TAG,
   deriveEffectBadges,
   evaluateCondition,
 } from '../src/core';
@@ -104,6 +105,19 @@ describe('序章沉浸流程（数据驱动端到端）', () => {
     expect(engine.store.getState().locationId).toBe('prologue_dorm_chat');
     expect(engine.store.getState().player.name).toBe('阿岚');
 
+    // 宿舍自由互动：若直接推进聊天，吃面包选项不再保留（但面包仍留在背包里）
+    {
+      const { engine: e2 } = makeEngine();
+      advanceToDormChat(e2, '阿岚', 7);
+      const views = e2.choiceViews();
+      expect(views.find((v) => v.choice.id === 'dorm_eat_bread')?.choice.advancesStory).toBeFalsy();
+      expect(views.find((v) => v.choice.id === 'dorm_chat_town')?.choice.advancesStory).toBe(true);
+      expect(e2.dispatch({ type: 'CHOOSE', choiceId: 'dorm_chat_town' })).toBe(true);
+      expect(e2.choiceViews().map((v) => v.choice.id)).toEqual(['dorm_chat_ask_lamp']);
+      expect(e2.choiceViews()[0].choice.advancesStory).toBe(true);
+      expect(e2.store.getState().inventory.warm_bread).toBe(1);
+    }
+
     // 宿舍自由互动：吃面包 -> 数值恢复、背包清空、选项隐藏；聊天两项涨好感且不重复
     engine.dispatch({ type: 'CHOOSE', choiceId: 'dorm_eat_bread' });
     const afterBread = engine.store.getState();
@@ -159,7 +173,7 @@ describe('序章沉浸流程（数据驱动端到端）', () => {
     expect(after.stats).toMatchObject({ hp: 85, corruption: 24, hunger: 68, thirst: 52, nutrition: 90 });
     expect(after.npcs.noah).toMatchObject({ isCompanion: false, status: 'missing' });
     expect(after.objectiveKey).toBe('world.obj.survive_in_fog');
-    expect(blackouts).toEqual([600]);
+    expect(blackouts).toEqual([2400]);
     expect(events.filter((e) => e === 'HUD:vitals,environment')).toHaveLength(1);
     expect(events).toContain('SHAKE');
     expect(events).toContain('FLASH:danger');
@@ -230,18 +244,20 @@ describe('序章沉浸流程（数据驱动端到端）', () => {
     expect(saveBadges.map((b) => b.tone)).toEqual(['danger', 'warn', 'warn']);
     expect(JSON.stringify(saveBadges)).not.toMatch(/诺亚|好感|同行|奖励|回报/);
 
-    const beforeNpc = JSON.stringify(engine.store.getState().npcs.noah);
     engine.dispatch({ type: 'CHOOSE', choiceId: 'awaken_save_noah' });
     const after = engine.store.getState();
     expect(after.stats).toMatchObject({ corruption: 34, hunger: 45, thirst: 34 });
     expect(after.player.flags.chose_save_noah).toBe(true);
-    expect(JSON.stringify(after.npcs.noah)).toBe(beforeNpc);
-    expect(after.npcs.noah.isCompanion).toBe(false);
-    expect(after.log.some((l) => l.key === 'ui.log.placeholder_save_noah')).toBe(true);
-    expect(after.log.at(-1)?.text).toBe('搜救诺亚事件尚未接入，当前框架演示完成。');
+    expect(after.player.flags.prologue_choice).toBe('rescue');
+    expect(after.npcs.noah).toMatchObject({ status: 'coma', isCompanion: false });
+    expect(after.npcs.noah.affection).toBe(42); // advanceToAwaken(cough +3, candy +2) = 27 + 15 = 42
+    expect(after.locationId).toBe('awaken_rescue_noah');
+    expect(after.log.some((l) => l.text.includes('尚未接入'))).toBe(false);
 
     const bagView = views.find((v) => v.choice.id === 'awaken_take_bag')!;
-    expect(deriveEffectBadges(bagView.choice.effects, reg).map((b) => b.text)).toEqual(['饱食 -3', '水分 -3']);
+    expect(deriveEffectBadges(bagView.choice.effects, reg).map((b) => b.text)).toEqual([
+      '饱食 -3', '水分 -3',
+    ]);
     const retreatView = views.find((v) => v.choice.id === 'awaken_retreat')!;
     expect(deriveEffectBadges(retreatView.choice.effects, reg).map((b) => b.text)).toEqual(['饱食 -5', '水分 -5']);
   });
@@ -336,36 +352,14 @@ describe('存档读写、迁移与导入导出', () => {
     });
   });
 
-  it('支持 schemaVersion 0 -> 1 -> 2 -> 3 迁移、JSON 与 Base64 导出导入', () => {
+  it('存档写入版本 tag 与当前 schemaVersion，JSON 与 Base64 导出导入往返一致', () => {
     const { engine, saves, storage } = makeEngine();
     engine.dispatch({ type: 'NEW_GAME', seed: 1 });
     engine.dispatch({ type: 'SAVE_SLOT', slotId: 'manual_1' });
 
-    const rawEnv = JSON.parse(storage.getItem('save:manual_1')!) as SaveEnvelope & { state: Record<string, unknown> };
-    const legacy = JSON.parse(JSON.stringify(rawEnv));
-    legacy.schemaVersion = 0;
-    delete legacy.state.flags;
-    delete legacy.state.triggeredOnce;
-    delete legacy.state.visitedNodes;
-    delete legacy.state.rngState;
-    delete legacy.state.player;
-    delete legacy.state.hudUnlocked;
-    delete legacy.state.npcs;
-    const legacyStats = legacy.state.stats as Record<string, number>;
-    delete legacyStats.hunger;
-    delete legacyStats.thirst;
-    delete legacyStats.nutrition;
-    storage.setItem('save:manual_1', JSON.stringify(legacy));
-
-    const migrated = saves.load('manual_1');
-    expect(migrated.schemaVersion).toBe(CURRENT_SCHEMA_VERSION);
-    expect(migrated.flags).toEqual({});
-    expect(typeof migrated.rngState).toBe('number');
-    expect(migrated.player).toEqual({ name: '旅人', gender: 'male', flags: {} });
-    // 0 号老档在阶段 3 默认未给 hudUnlocked，被 2->3 迁移补为 true，故全模块解锁
-    expect(Object.values(migrated.unlockedHud).every((v) => v === true)).toBe(true);
-    expect(migrated.stats).toMatchObject({ hunger: 85, thirst: 85, nutrition: 90 });
-    expect(migrated.npcs).toEqual({});
+    const rawEnv = JSON.parse(storage.getItem('save:manual_1')!) as SaveEnvelope;
+    expect(rawEnv.versionTag).toBe(SAVE_VERSION_TAG);
+    expect(rawEnv.schemaVersion).toBe(CURRENT_SCHEMA_VERSION);
 
     const jsonStr = saves.exportSlot('manual_1', 'json');
     const b64Str = saves.exportSlot('manual_1', 'base64');
@@ -375,100 +369,37 @@ describe('存档读写、迁移与导入导出', () => {
     expect(saves.exists('manual_2')).toBe(true);
     saves.importToSlot(jsonStr, 'manual_3', 'json');
     expect(saves.exists('manual_3')).toBe(true);
+    expect(saves.load('manual_2').locationId).toBe('prologue_departure');
+    expect(saves.load('manual_3').schemaVersion).toBe(CURRENT_SCHEMA_VERSION);
   });
 
-  it('schemaVersion 1 -> 3 迁移保留已有主角名并补齐生存/NPC 默认值', () => {
+  it('缺少版本 tag 或 tag 不匹配的旧存档不可用：列表与读档统一提示「因破坏性变动，存档不可用」', () => {
     const { engine, saves, storage } = makeEngine();
     engine.dispatch({ type: 'NEW_GAME', seed: 1 });
     engine.dispatch({ type: 'SAVE_SLOT', slotId: 'manual_1' });
-    const env = JSON.parse(storage.getItem('save:manual_1')!) as SaveEnvelope & { state: Record<string, unknown> };
+    const env = JSON.parse(storage.getItem('save:manual_1')!) as SaveEnvelope;
 
-    const v1Missing = JSON.parse(JSON.stringify(env));
-    v1Missing.schemaVersion = 1;
-    delete v1Missing.state.player;
-    delete v1Missing.state.hudUnlocked;
-    delete v1Missing.state.npcs;
-    const statsMissing = v1Missing.state.stats as Record<string, number>;
-    delete statsMissing.hunger;
-    delete statsMissing.thirst;
-    delete statsMissing.nutrition;
-    storage.setItem('save:manual_1', JSON.stringify(v1Missing));
-    const migratedMissing = saves.load('manual_1');
-    expect(migratedMissing.schemaVersion).toBe(CURRENT_SCHEMA_VERSION);
-    expect(migratedMissing.player).toEqual({ name: '旅人', gender: 'male', flags: {} });
-    expect(migratedMissing.stats).toMatchObject({ hunger: 85, thirst: 85, nutrition: 90 });
-
-    const v1Named = JSON.parse(JSON.stringify(env));
-    v1Named.schemaVersion = 1;
-    v1Named.state.player = { name: '阿岚' };
-    delete v1Named.state.hudUnlocked;
-    delete v1Named.state.npcs;
-    storage.setItem('save:manual_2', JSON.stringify(v1Named));
-    const migratedNamed = saves.load('manual_2');
-    expect(migratedNamed.schemaVersion).toBe(CURRENT_SCHEMA_VERSION);
-    expect(migratedNamed.player.name).toBe('阿岚');
-    expect(migratedNamed.player.gender).toBe('male');
-  });
-
-  it('schemaVersion 2 -> 3 迁移补齐生存指标与 HUD 状态，读档后自动水合 NPC 运行时', () => {
-    const { engine, saves, storage } = makeEngine();
-    engine.dispatch({ type: 'NEW_GAME', seed: 1 });
-    engine.dispatch({ type: 'SAVE_SLOT', slotId: 'manual_1' });
-    const env = JSON.parse(storage.getItem('save:manual_1')!) as SaveEnvelope & { state: Record<string, unknown> };
-
-    const v2 = JSON.parse(JSON.stringify(env));
-    v2.schemaVersion = 2;
-    v2.state.player = { name: '阿岚' };
-    const v2Stats = v2.state.stats as Record<string, number>;
-    delete v2Stats.hunger;
-    delete v2Stats.thirst;
-    delete v2Stats.nutrition;
-    delete v2.state.hudUnlocked;
-    delete v2.state.npcs;
-    storage.setItem('save:manual_1', JSON.stringify(v2));
-
-    const direct = saves.load('manual_1');
-    expect(direct.schemaVersion).toBe(CURRENT_SCHEMA_VERSION);
-    expect(direct.player).toEqual({ name: '阿岚', gender: 'male', flags: {} });
-    expect(Object.values(direct.unlockedHud).every((v) => v === true)).toBe(true);
-    expect(direct.stats).toMatchObject({ hunger: 85, thirst: 85, nutrition: 90 });
-    expect(direct.npcs).toEqual({});
-
-    engine.dispatch({ type: 'LOAD_SLOT', slotId: 'manual_1' });
-    expect(engine.store.getState().player.name).toBe('阿岚');
-    expect(engine.store.getState().npcs.noah).toMatchObject({
-      id: 'noah',
-      met: false,
-      affection: 15,
-      relationship: 'stranger',
-      isCompanion: false,
-      status: 'normal',
-    });
-  });
-
-  it('旧版序章节点存档迁移到定稿序章起点并重新进入沉浸模式', () => {
-    const { engine, saves, storage } = makeEngine();
-    engine.dispatch({ type: 'NEW_GAME', seed: 1 });
-    engine.dispatch({ type: 'SAVE_SLOT', slotId: 'manual_1' });
-    const env = JSON.parse(storage.getItem('save:manual_1')!) as SaveEnvelope & { state: Record<string, unknown> };
+    // 旧存档：缺少版本 tag（保留旧的 schemaVersion）
     const legacy = JSON.parse(JSON.stringify(env));
-    legacy.schemaVersion = 2;
-    legacy.state.locationId = 'prologue.02_beacon_breach';
-    legacy.state.phase = 'prologue';
-    legacy.state.player = { name: '阿岚' };
-    delete legacy.state.hudUnlocked;
-    delete legacy.state.npcs;
+    delete legacy.versionTag;
+    legacy.schemaVersion = 10;
     storage.setItem('save:manual_1', JSON.stringify(legacy));
 
-    const migrated = saves.load('manual_1');
-    expect(migrated.schemaVersion).toBe(CURRENT_SCHEMA_VERSION);
-    expect(migrated.locationId).toBe('prologue_departure');
-    expect(migrated.phase).toBe('prologue');
-    expect(Object.values(migrated.unlockedHud).every((v) => v === false)).toBe(true);
+    const info = saves.list().find((x) => x.slotId === 'manual_1')!;
+    expect(info.exists).toBe(true);
+    expect(info.incompatible).toBe(true);
+    expect(info.error).toBe('因破坏性变动，存档不可用');
+    expect(saves.latestSlot()).toBeNull();
+    expect(() => saves.load('manual_1')).toThrow('因破坏性变动，存档不可用');
+    expect(() => engine.dispatch({ type: 'LOAD_SLOT', slotId: 'manual_1' })).toThrow('因破坏性变动，存档不可用');
+    expect(() => saves.importToSlot(JSON.stringify(legacy), 'manual_2')).toThrow('因破坏性变动，存档不可用');
 
-    engine.dispatch({ type: 'LOAD_SLOT', slotId: 'manual_1' });
-    expect(engine.store.getState().locationId).toBe('prologue_departure');
-    expect(Object.values(engine.store.getState().unlockedHud).every((v) => v === false)).toBe(true);
+    // 版本 tag 不匹配（旧剧情版本）
+    const wrongTag = JSON.parse(JSON.stringify(env));
+    wrongTag.versionTag = 'prologue-v1';
+    storage.setItem('save:manual_2', JSON.stringify(wrongTag));
+    expect(saves.list().find((x) => x.slotId === 'manual_2')?.incompatible).toBe(true);
+    expect(() => saves.load('manual_2')).toThrow('因破坏性变动，存档不可用');
   });
 
   it('存档损坏或引用未知节点时给出受控错误而非崩溃', () => {
@@ -537,52 +468,5 @@ describe('NPC 条件求值（通过注册表查询定义）', () => {
     engine.effects.dispatch([{ type: 'setNpcStatus', npcId: 'noah', status: 'missing' }]);
     expect(engine.store.getState().npcs.noah.isCompanion).toBe(false);
     expect(evaluateCondition({ npcStatus: 'noah', equals: 'missing' }, { state: engine.store.getState(), reg })).toBe(true);
-  });
-});
-
-describe('schemaVersion 3 -> 4 模块级 HUD 解锁迁移', () => {
-  it('旧版 hudUnlocked: true 存档迁移为全部 8 个模块已解锁并可正常加载', () => {
-    const { engine, saves, storage } = makeEngine();
-    advanceToAwaken(engine, '阿岚', 77);
-    engine.dispatch({ type: 'SAVE_SLOT', slotId: 'manual_1' });
-
-    const env = JSON.parse(storage.getItem('save:manual_1')!) as SaveEnvelope & { state: Record<string, unknown> };
-    const v3 = JSON.parse(JSON.stringify(env));
-    v3.schemaVersion = 3;
-    const st = v3.state as Record<string, unknown>;
-    delete st.unlockedHud;
-    delete st.objectiveKey;
-    st.hudUnlocked = true;
-    storage.setItem('save:manual_1', JSON.stringify(v3));
-
-    const migrated = saves.load('manual_1');
-    expect(migrated.schemaVersion).toBe(CURRENT_SCHEMA_VERSION);
-    expect(migrated.schemaVersion).toBe(CURRENT_SCHEMA_VERSION);
-    expect(Object.values(migrated.unlockedHud).every((v) => v === true)).toBe(true);
-    expect('hudUnlocked' in migrated).toBe(false);
-
-    expect(() => engine.dispatch({ type: 'LOAD_SLOT', slotId: 'manual_1' })).not.toThrow();
-    expect(engine.store.getState().locationId).toBe('awaken_corridor');
-    expect(engine.store.getState().unlockedHud.vitals).toBe(true);
-  });
-
-  it('旧版 hudUnlocked: false 且位于宿舍的存档迁移为对应阶段模块解锁，不会全黑或报错', () => {
-    const { engine, saves, storage } = makeEngine();
-    advanceToDormChat(engine, '阿岚', 78);
-    engine.dispatch({ type: 'SAVE_SLOT', slotId: 'manual_1' });
-    const env = JSON.parse(storage.getItem('save:manual_1')!) as SaveEnvelope & { state: Record<string, unknown> };
-    const v3 = JSON.parse(JSON.stringify(env));
-    v3.schemaVersion = 3;
-    delete v3.state.unlockedHud;
-    delete v3.state.objectiveKey;
-    v3.state.hudUnlocked = false;
-    storage.setItem('save:manual_1', JSON.stringify(v3));
-
-    const migrated = saves.load('manual_1');
-    expect(migrated.unlockedHud).toMatchObject({
-      objective: true, inventory: true, time: true, npc: true, survival: true, map: false, vitals: false,
-    });
-    expect(() => engine.dispatch({ type: 'LOAD_SLOT', slotId: 'manual_1' })).not.toThrow();
-    expect(engine.store.getState().locationId).toBe('prologue_dorm_chat');
   });
 });

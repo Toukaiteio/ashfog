@@ -8,7 +8,6 @@ import {
   getCodexUnreadCount,
   getUnlockedStages,
 } from '../src/core';
-import type { SaveEnvelope } from '../src/core';
 
 function makeEngine() {
   const reg = createContentRegistry('zh-CN');
@@ -200,28 +199,20 @@ describe('JRPG 分阶段图鉴（Codex）核心与数据', () => {
     expect(codex.entries['term:magic_tower'].unlockedStages).toEqual(['collapsed']);
   });
 
-  it('schemaVersion 4 -> 5 -> 6 旧档自动补齐空 codex 与 achievements 并可直接加载，数据随存档往返一致', () => {
-    const { engine, saves, storage } = makeEngine();
+  it('图鉴与成就进度随存档往返一致', () => {
+    const { engine, saves } = makeEngine();
     engine.dispatch({ type: 'NEW_GAME', seed: 9 });
-    engine.effects.dispatch([{ type: 'unlockGlossary', entryId: 'loc:poplar_town' }]);
+    engine.effects.dispatch([
+      { type: 'unlockGlossary', entryId: 'loc:poplar_town' },
+      { type: 'unlockAchievement', id: 'pervert' },
+    ]);
     engine.dispatch({ type: 'SAVE_SLOT', slotId: 'manual_1' });
 
-    // 读写一致
     const loaded = saves.load('manual_1');
+    expect(loaded.schemaVersion).toBe(CURRENT_SCHEMA_VERSION);
     expect(loaded.codex.entries['loc:poplar_town']).toBeDefined();
-
-    // 构造 v4 存档（无 codex）
-    const env = JSON.parse(storage.getItem('save:manual_1')!) as SaveEnvelope & { state: Record<string, unknown> };
-    const v4 = JSON.parse(JSON.stringify(env));
-    v4.schemaVersion = 4;
-    delete v4.state.codex;
-    storage.setItem('save:manual_1', JSON.stringify(v4));
-
-    const migrated = saves.load('manual_1');
-    expect(migrated.schemaVersion).toBe(CURRENT_SCHEMA_VERSION);
-    expect(migrated.schemaVersion).toBe(6);
-    expect(migrated.codex).toEqual({ entries: {} });
-    expect(migrated.achievements).toEqual({});
+    expect(loaded.achievements.pervert).toBeDefined();
     expect(() => engine.dispatch({ type: 'LOAD_SLOT', slotId: 'manual_1' })).not.toThrow();
   });
+
 });

@@ -10,6 +10,9 @@ import type {
 import type { NpcDefinition } from './npc/types';
 import type { GlossaryEntry } from './glossary';
 import type { AchievementDefinition } from './achievements';
+import type { QuestDefinition } from './quests';
+import type { CombatEnemyDef } from './combat';
+import type { BuffDef } from './buffs';
 
 export class Registry<T extends { id: string }> {
   private map = new Map<string, T>();
@@ -55,6 +58,9 @@ export class ContentRegistry {
   readonly npcs = new Registry<NpcDefinition>('npc');
   readonly glossary = new Registry<GlossaryEntry>('glossary');
   readonly achievements = new Registry<AchievementDefinition>('achievement');
+  readonly quests = new Registry<QuestDefinition>('quest');
+  readonly enemies = new Registry<CombatEnemyDef>('enemy');
+  readonly buffs = new Registry<BuffDef>('buff');
   readonly scavengePools = new Registry<ScavengePoolDef>('scavengePool');
   readonly i18n: I18n;
   readonly startNodeId = 'prologue_departure';

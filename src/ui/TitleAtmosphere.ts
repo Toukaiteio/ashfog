@@ -117,14 +117,28 @@ function hexToRgb01(hex: string): [number, number, number] {
 
 export type AtmosphereMode = 'title' | 'game';
 
+const CONTEXT_LOST_GRACE_MS = 300;
+const MAX_CANVAS_REBUILDS_PER_CYCLE = 4;
+
 export class TitleAtmosphere {
   private canvas: HTMLCanvasElement | null = null;
   private gl: WebGLRenderingContext | null = null;
   private program: WebGLProgram | null = null;
+  private buffer: WebGLBuffer | null = null;
   private rafId: number | null = null;
+  /** 主开关：灰雾层处于已启动状态（区别于循环是否正在跑） */
   private running = false;
+  private contextLost = false;
+  private pausedByVisibility = false;
+  private globalListenersBound = false;
+  private rebuildTimer: ReturnType<typeof setTimeout> | null = null;
+  private graceTimer: ReturnType<typeof setTimeout> | null = null;
+  private canvasCleanup: (() => void) | null = null;
+  private rebuildAttempts = 0;
+
   private mode: AtmosphereMode = 'title';
-  private startTime = 0;
+  /** 累计动画时长（秒）：只在实际绘制时推进，切后台/恢复上下文不会导致时间跳变 */
+  private elapsedTime = 0;
   private lastFrameTime = 0;
 
   private mouseX = 0.5;
@@ -141,7 +155,21 @@ export class TitleAtmosphere {
     this.targetMouseY = 1 - e.clientY / Math.max(1, window.innerHeight);
   };
 
-  private readonly onResize = () => this.resize();
+  private readonly onResize = () => {
+    if (this.contextLost || this.gl?.isContextLost()) return;
+    this.resize();
+  };
+
+  private readonly onVisibilityChange = () => {
+    if (document.hidden) this.handleHidden();
+    else this.handleVisible();
+  };
+
+  private readonly onPageHide = () => this.handleHidden();
+
+  private readonly onPageShow = () => {
+    if (!document.hidden) this.handleVisible();
+  };
 
   private get renderScale(): number {
     return window.innerWidth < 768 ? 0.5 : 0.6;
@@ -154,66 +182,32 @@ export class TitleAtmosphere {
 
   /** 确保全局灰雾层已挂载并运行（幂等，不重建 canvas） */
   ensureStarted(): void {
-    if (this.running && this.canvas) return;
     if (!this.shouldAnimate()) {
       this.stop();
       return;
     }
 
-    const canvas = document.createElement('canvas');
-    canvas.className = 'title-ash-canvas';
-    canvas.setAttribute('aria-hidden', 'true');
-    const gl = canvas.getContext('webgl', {
-      alpha: false,
-      antialias: false,
-      depth: false,
-      stencil: false,
-      powerPreference: 'low-power',
-      preserveDrawingBuffer: false,
-    });
-    if (!gl) return;
+    this.bindGlobalListeners();
 
-    const program = this.createProgram(gl, VERT_SRC, FRAG_SRC);
-    if (!program) {
-      gl.getExtension('WEBGL_lose_context')?.loseContext();
+    if (this.running && this.canvas && this.gl) {
+      if (this.contextLost || this.gl.isContextLost()) {
+        this.handleContextLostNow();
+        this.checkContextAndResume();
+        return;
+      }
+      if (!this.program) {
+        if (!this.initGlResources()) {
+          this.replaceLostCanvas();
+          return;
+        }
+      }
+      this.resize();
+      this.showCanvas();
+      this.syncLoopState();
       return;
     }
 
-    this.canvas = canvas;
-    this.gl = gl;
-    this.program = program;
-    gl.useProgram(program);
-
-    const buffer = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-    gl.bufferData(
-      gl.ARRAY_BUFFER,
-      new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]),
-      gl.STATIC_DRAW,
-    );
-    const posLoc = gl.getAttribLocation(program, 'aPos');
-    gl.enableVertexAttribArray(posLoc);
-    gl.vertexAttribPointer(posLoc, 2, gl.FLOAT, false, 0, 0);
-
-    this.uniforms = {
-      uResolution: gl.getUniformLocation(program, 'uResolution'),
-      uTime: gl.getUniformLocation(program, 'uTime'),
-      uSpeed: gl.getUniformLocation(program, 'uSpeed'),
-      uIntensity: gl.getUniformLocation(program, 'uIntensity'),
-      uMouse: gl.getUniformLocation(program, 'uMouse'),
-      uMouseVel: gl.getUniformLocation(program, 'uMouseVel'),
-      uPaper: gl.getUniformLocation(program, 'uPaper'),
-      uFogLight: gl.getUniformLocation(program, 'uFogLight'),
-      uFogDark: gl.getUniformLocation(program, 'uFogDark'),
-    };
-
-    // 挂在 body 最底层，首页与游戏内共用同一层，转场期间不断流
-    document.body.prepend(canvas);
-    this.resize();
-    window.addEventListener('resize', this.onResize);
-    window.addEventListener('pointermove', this.onPointerMove, { passive: true });
-    this.running = true;
-    this.scheduleLoop();
+    this.mountFreshCanvas();
   }
 
   /** 兼容旧调用：忽略传入宿主，直接确保全局灰雾启动 */
@@ -226,27 +220,311 @@ export class TitleAtmosphere {
       this.stop();
       return;
     }
-    if (!this.running) this.ensureStarted();
-    else this.scheduleLoop();
+    if (!this.running || !this.canvas) this.ensureStarted();
+    else this.syncLoopState();
   }
 
+  /** 完整停止并销毁 GL 与画布（关闭动效或外部主动停止时调用） */
   stop(): void {
     this.running = false;
-    if (this.rafId !== null) {
-      cancelAnimationFrame(this.rafId);
-      this.rafId = null;
-    }
+    this.contextLost = false;
+    this.pausedByVisibility = false;
+    this.rebuildAttempts = 0;
+    this.clearTimers();
+    this.cancelLoop();
+    this.unbindGlobalListeners();
+    this.teardownCanvas(true);
+    this.gl = null;
+    this.uniforms = {};
+  }
+
+  /* ================= 全局生命周期监听 ================= */
+
+  private bindGlobalListeners(): void {
+    if (this.globalListenersBound) return;
+    this.globalListenersBound = true;
+    window.addEventListener('resize', this.onResize);
+    window.addEventListener('pointermove', this.onPointerMove, { passive: true });
+    window.addEventListener('pageshow', this.onPageShow);
+    window.addEventListener('pagehide', this.onPageHide);
+    document.addEventListener('visibilitychange', this.onVisibilityChange);
+  }
+
+  private unbindGlobalListeners(): void {
+    if (!this.globalListenersBound) return;
+    this.globalListenersBound = false;
     window.removeEventListener('resize', this.onResize);
     window.removeEventListener('pointermove', this.onPointerMove);
+    window.removeEventListener('pageshow', this.onPageShow);
+    window.removeEventListener('pagehide', this.onPageHide);
+    document.removeEventListener('visibilitychange', this.onVisibilityChange);
+  }
 
+  private handleHidden(): void {
+    this.pausedByVisibility = true;
+    this.cancelLoop();
+    this.clearTimers();
+  }
+
+  private handleVisible(): void {
+    if (!this.running || !this.shouldAnimate()) {
+      if (this.shouldAnimate() && !this.running) this.ensureStarted();
+      return;
+    }
+    this.pausedByVisibility = false;
+    this.lastFrameTime = performance.now();
+    this.rebuildAttempts = 0;
+    this.checkContextAndResume();
+  }
+
+  /* ================= 上下文丢失与恢复 ================= */
+
+  private bindCanvasListeners(canvas: HTMLCanvasElement): void {
+    const onLost = (e: Event) => {
+      // 必须 preventDefault，浏览器才允许后续 webglcontextrestored
+      e.preventDefault();
+      if (this.canvas !== canvas) return;
+      this.handleContextLostNow();
+    };
+    const onRestored = () => {
+      if (this.canvas !== canvas) return;
+      this.handleContextRestored(canvas);
+    };
+    canvas.addEventListener('webglcontextlost', onLost, false);
+    canvas.addEventListener('webglcontextrestored', onRestored, false);
+    this.canvasCleanup = () => {
+      canvas.removeEventListener('webglcontextlost', onLost, false);
+      canvas.removeEventListener('webglcontextrestored', onRestored, false);
+    };
+  }
+
+  private handleContextLostNow(): void {
+    this.contextLost = true;
+    this.cancelLoop();
+    this.hideCanvas();
+  }
+
+  private handleContextRestored(canvas: HTMLCanvasElement): void {
+    if (canvas !== this.canvas || !this.gl) return;
+    let gl: WebGLRenderingContext | null = null;
+    try {
+      gl = canvas.getContext('webgl', this.contextAttrs()) ?? this.gl;
+    } catch {
+      gl = this.gl;
+    }
+    this.gl = gl;
+    if (!gl || gl.isContextLost()) return;
+
+    // 上下文恢复后所有 GPU 资源失效，完整重建 Shader / Program / Buffer / Uniform / viewport
+    this.contextLost = false;
+    if (!this.initGlResources()) {
+      this.contextLost = true;
+      this.hideCanvas();
+      this.scheduleRebuildFallback();
+      return;
+    }
+
+    this.clearGraceTimer();
+    this.rebuildAttempts = 0;
+    this.lastFrameTime = performance.now();
+
+    if (!this.shouldAnimate()) {
+      this.stop();
+      return;
+    }
+
+    // 若正处于切后台状态，保持循环暂停与画布可见性延后到回前台再启动
+    if (!this.isPaused()) {
+      this.showCanvasSafely();
+      this.syncLoopState();
+    }
+  }
+
+  /** 回前台检查：上下文正常直接恢复；已丢失则宽限 300ms，仍未恢复则销毁旧 canvas 全新重建 */
+  private checkContextAndResume(): void {
+    this.clearGraceTimer();
+    if (!this.canvas || !this.gl) {
+      this.mountFreshCanvas();
+      return;
+    }
+
+    if (this.contextLost || this.gl.isContextLost()) {
+      this.contextLost = true;
+      this.handleContextLostNow();
+      this.scheduleRebuildFallback();
+      return;
+    }
+
+    if (!this.program && !this.initGlResources()) {
+      this.scheduleRebuildFallback();
+      return;
+    }
+
+    this.resize();
+    this.lastFrameTime = performance.now();
+    this.showCanvasSafely();
+    this.syncLoopState();
+  }
+
+  private scheduleRebuildFallback(): void {
+    this.clearGraceTimer();
+    this.graceTimer = setTimeout(() => {
+      this.graceTimer = null;
+      if (!this.canvas || (!this.contextLost && !this.gl?.isContextLost())) return;
+      if (document.hidden || !this.shouldAnimate()) return;
+      this.replaceLostCanvas();
+    }, CONTEXT_LOST_GRACE_MS);
+  }
+
+  /** 直接销毁旧 <canvas> DOM 节点，创建新 <canvas> 并完整重新初始化 WebGL 灰雾渲染器 */
+  private replaceLostCanvas(): void {
+    if (document.hidden || !this.shouldAnimate()) return;
+    this.rebuildAttempts += 1;
+    if (this.rebuildAttempts > MAX_CANVAS_REBUILDS_PER_CYCLE) {
+      // 极少数低端设备彻底无法重建：保持隐藏/移除画布，优雅降级为纯暗雾灰底色，不报错不刷屏
+      this.running = false;
+      this.teardownCanvas(true);
+      return;
+    }
+
+    const ok = this.mountFreshCanvas();
+    if (!ok && this.rebuildAttempts <= MAX_CANVAS_REBUILDS_PER_CYCLE) {
+      this.clearTimers();
+      this.rebuildTimer = setTimeout(() => {
+        this.rebuildTimer = null;
+        this.replaceLostCanvas();
+      }, 500);
+    }
+  }
+
+  /* ================= 画布与 GL 资源初始化 ================= */
+
+  private contextAttrs(): WebGLContextAttributes {
+    return {
+      alpha: false,
+      antialias: false,
+      depth: false,
+      stencil: false,
+      powerPreference: 'low-power',
+      preserveDrawingBuffer: false,
+    };
+  }
+
+  private mountFreshCanvas(): boolean {
+    this.clearTimers();
+    this.cancelLoop();
+    this.teardownCanvas(false);
+
+    const canvas = document.createElement('canvas');
+    canvas.className = 'title-ash-canvas';
+    canvas.setAttribute('aria-hidden', 'true');
+    // 初始化完成并首帧绘制前先隐藏，杜绝未绘制画布闪现浅灰占位底
+    canvas.style.visibility = 'hidden';
+
+    let gl: WebGLRenderingContext | null = null;
+    try {
+      gl = canvas.getContext('webgl', this.contextAttrs());
+    } catch {
+      gl = null;
+    }
+    if (!gl) {
+      canvas.remove();
+      this.running = false;
+      return false;
+    }
+
+    this.canvas = canvas;
+    this.gl = gl;
+    this.bindCanvasListeners(canvas);
+
+    if (!this.initGlResources()) {
+      this.teardownCanvas(false);
+      this.gl = null;
+      this.running = false;
+      return false;
+    }
+
+    // 挂在 body 最底层，首页与游戏内共用同一层，转场期间不断流
+    document.body.prepend(canvas);
+    this.running = true;
+    this.contextLost = false;
+    this.rebuildAttempts = 0;
+    this.lastFrameTime = performance.now();
+
+    this.showCanvasSafely();
+    this.syncLoopState();
+    return true;
+  }
+
+  private initGlResources(): boolean {
+    const gl = this.gl;
+    if (!gl || gl.isContextLost()) return false;
+
+    const program = this.createProgram(gl, VERT_SRC, FRAG_SRC);
+    if (!program) return false;
+
+    try {
+      gl.useProgram(program);
+      const buffer = gl.createBuffer();
+      if (!buffer) {
+        gl.deleteProgram(program);
+        return false;
+      }
+      gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+      gl.bufferData(
+        gl.ARRAY_BUFFER,
+        new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]),
+        gl.STATIC_DRAW,
+      );
+      const posLoc = gl.getAttribLocation(program, 'aPos');
+      if (posLoc < 0) {
+        gl.deleteBuffer(buffer);
+        gl.deleteProgram(program);
+        return false;
+      }
+      gl.enableVertexAttribArray(posLoc);
+      gl.vertexAttribPointer(posLoc, 2, gl.FLOAT, false, 0, 0);
+
+      this.program = program;
+      this.buffer = buffer;
+      this.uniforms = {
+        uResolution: gl.getUniformLocation(program, 'uResolution'),
+        uTime: gl.getUniformLocation(program, 'uTime'),
+        uSpeed: gl.getUniformLocation(program, 'uSpeed'),
+        uIntensity: gl.getUniformLocation(program, 'uIntensity'),
+        uMouse: gl.getUniformLocation(program, 'uMouse'),
+        uMouseVel: gl.getUniformLocation(program, 'uMouseVel'),
+        uPaper: gl.getUniformLocation(program, 'uPaper'),
+        uFogLight: gl.getUniformLocation(program, 'uFogLight'),
+        uFogDark: gl.getUniformLocation(program, 'uFogDark'),
+      };
+
+      this.resize();
+      return true;
+    } catch {
+      gl.deleteProgram(program);
+      return false;
+    }
+  }
+
+  private teardownCanvas(releaseContext: boolean): void {
+    this.canvasCleanup?.();
+    this.canvasCleanup = null;
     if (this.gl) {
-      if (this.program) this.gl.deleteProgram(this.program);
-      this.gl.getExtension('WEBGL_lose_context')?.loseContext();
+      try {
+        if (this.program) this.gl.deleteProgram(this.program);
+        if (this.buffer) this.gl.deleteBuffer(this.buffer);
+        if (releaseContext && !this.gl.isContextLost()) {
+          this.gl.getExtension('WEBGL_lose_context')?.loseContext();
+        }
+      } catch {
+        // 上下文异常时静默清理 DOM
+      }
     }
     this.canvas?.remove();
     this.canvas = null;
-    this.gl = null;
     this.program = null;
+    this.buffer = null;
     this.uniforms = {};
   }
 
@@ -258,44 +536,120 @@ export class TitleAtmosphere {
     return document.documentElement.dataset.motion !== 'off';
   }
 
+  private isPaused(): boolean {
+    return this.pausedByVisibility || document.hidden;
+  }
+
+  private hideCanvas(): void {
+    if (!this.canvas) return;
+    this.canvas.style.visibility = 'hidden';
+    this.canvas.style.opacity = '0';
+  }
+
+  private showCanvas(): void {
+    if (!this.canvas) return;
+    this.canvas.style.visibility = '';
+    this.canvas.style.opacity = '';
+  }
+
+  private showCanvasSafely(): void {
+    if (!this.canvas || !this.gl || this.gl.isContextLost()) return;
+    try {
+      // 先立即绘制一帧再显示，避免恢复瞬间出现空白或浅灰占位帧
+      this.step(0, this.elapsedTime);
+      this.showCanvas();
+    } catch {
+      this.handleContextLostNow();
+    }
+  }
+
   private resize(): void {
-    if (!this.canvas || !this.gl) return;
+    if (!this.canvas || !this.gl || this.gl.isContextLost()) return;
     const w = Math.max(1, Math.floor(window.innerWidth * this.renderScale));
     const h = Math.max(1, Math.floor(window.innerHeight * this.renderScale));
     if (this.canvas.width !== w || this.canvas.height !== h) {
       this.canvas.width = w;
       this.canvas.height = h;
-      this.gl.viewport(0, 0, w, h);
+    }
+    this.gl.viewport(0, 0, w, h);
+  }
+
+  private clearGraceTimer(): void {
+    if (this.graceTimer !== null) {
+      clearTimeout(this.graceTimer);
+      this.graceTimer = null;
     }
   }
 
-  private scheduleLoop(): void {
+  private clearTimers(): void {
+    this.clearGraceTimer();
+    if (this.rebuildTimer !== null) {
+      clearTimeout(this.rebuildTimer);
+      this.rebuildTimer = null;
+    }
+  }
+
+  private cancelLoop(): void {
     if (this.rafId !== null) {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
     }
-    this.startTime = performance.now();
-    this.lastFrameTime = this.startTime;
+  }
+
+  /** 单一 rAF 循环同步器：全局最多只存在一个 pending 的 requestAnimationFrame */
+  private syncLoopState(): void {
+    const canRun =
+      this.running &&
+      !this.contextLost &&
+      !this.isPaused() &&
+      this.canvas !== null &&
+      this.gl !== null &&
+      !this.gl.isContextLost() &&
+      this.shouldAnimate();
+
+    if (!canRun) {
+      this.cancelLoop();
+      return;
+    }
+    if (this.rafId !== null) return;
+
+    this.lastFrameTime = performance.now();
     const tick = (now: number) => {
       this.rafId = null;
-      if (!this.running || !this.shouldAnimate()) {
-        this.stop();
+      if (
+        !this.running ||
+        this.contextLost ||
+        this.isPaused() ||
+        !this.gl ||
+        this.gl.isContextLost() ||
+        !this.shouldAnimate()
+      ) {
+        this.syncLoopState();
         return;
       }
       const elapsedSinceFrame = now - this.lastFrameTime;
       if (elapsedSinceFrame >= 30) {
-        const dt = Math.min(0.08, elapsedSinceFrame / 1000);
+        const dt = Math.min(0.08, Math.max(0, elapsedSinceFrame / 1000));
         this.lastFrameTime = now;
-        this.step(dt, (now - this.startTime) / 1000);
+        this.elapsedTime += dt;
+        try {
+          this.step(dt, this.elapsedTime);
+        } catch {
+          this.handleContextLostNow();
+          this.scheduleRebuildFallback();
+          return;
+        }
       }
-      this.rafId = requestAnimationFrame(tick);
+      if (this.running && !this.contextLost && !this.isPaused()) {
+        this.rafId = requestAnimationFrame(tick);
+      }
     };
     this.rafId = requestAnimationFrame(tick);
   }
 
   private step(dt: number, time: number): void {
     const gl = this.gl;
-    if (!gl || !this.program) return;
+    if (!gl || !this.program || !this.canvas || gl.isContextLost()) return;
 
     const k = 1 - Math.exp(-dt * 5.5);
     const prevX = this.mouseX;
@@ -313,7 +667,7 @@ export class TitleAtmosphere {
     const fogDark = hexToRgb01('#24292E');
     const scale = this.mode === 'game' ? 0.7 : 1.0;
 
-    gl.uniform2f(this.uniforms.uResolution, this.canvas!.width, this.canvas!.height);
+    gl.uniform2f(this.uniforms.uResolution, this.canvas.width, this.canvas.height);
     gl.uniform1f(this.uniforms.uTime, time);
     gl.uniform1f(this.uniforms.uSpeed, scale);
     gl.uniform1f(this.uniforms.uIntensity, scale);
@@ -345,10 +699,18 @@ export class TitleAtmosphere {
 
     const vs = compile(gl.VERTEX_SHADER, vsSrc);
     const fs = compile(gl.FRAGMENT_SHADER, fsSrc);
-    if (!vs || !fs) return null;
+    if (!vs || !fs) {
+      if (vs) gl.deleteShader(vs);
+      if (fs) gl.deleteShader(fs);
+      return null;
+    }
 
     const prog = gl.createProgram();
-    if (!prog) return null;
+    if (!prog) {
+      gl.deleteShader(vs);
+      gl.deleteShader(fs);
+      return null;
+    }
     gl.attachShader(prog, vs);
     gl.attachShader(prog, fs);
     gl.linkProgram(prog);

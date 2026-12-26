@@ -5,6 +5,8 @@ const item: ItemDef = {
   nameKey: 'item.relic_shard.name',
   descKey: 'item.relic_shard.desc',
   kindKey: 'item.kind.material',
+  rarity: 'rare',
+  category: 'material',
   maxStack: 10,
   weight: 2,
   tone: 'arcane',

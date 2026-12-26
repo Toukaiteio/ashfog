@@ -32,6 +32,20 @@ export function validateContentIntegrity(reg: ContentRegistry, locale = 'zh-CN')
       void idx;
     });
   }
+  for (const enemy of reg.enemies.all()) {
+    if (!hasKey(enemy.nameKey)) errors.push(`敌人 ${enemy.id} 缺少名称文案 ${enemy.nameKey}`);
+    for (const tk of enemy.traitKeys) if (!hasKey(tk)) errors.push(`敌人 ${enemy.id} 特性缺少文案 ${tk}`);
+    if (enemy.lootItemId && !reg.items.has(enemy.lootItemId)) errors.push(`敌人 ${enemy.id} 战利品引用未知道具 ${enemy.lootItemId}`);
+  }
+  for (const item of reg.items.all()) {
+    if (item.inspectAction) {
+      if (!hasKey(item.inspectAction.labelKey)) errors.push(`道具 ${item.id} 检视按钮缺少文案 ${item.inspectAction.labelKey}`);
+      if (item.inspectAction.logKey && !hasKey(item.inspectAction.logKey)) errors.push(`道具 ${item.id} 检视日志缺少文案 ${item.inspectAction.logKey}`);
+      item.inspectAction.effects?.forEach((e) => {
+        if (e.type === 'unlockAchievement' && !reg.achievements.has(e.id)) errors.push(`道具 ${item.id} 检视效果引用未知成就 ${e.id}`);
+      });
+    }
+  }
   for (const tag of reg.tags.all()) {
     if (!hasKey(tag.nameKey)) errors.push(`词条 ${tag.id} 缺少文案 ${tag.nameKey}`);
     if (!hasKey(tag.descKey)) errors.push(`词条 ${tag.id} 缺少文案 ${tag.descKey}`);
@@ -62,10 +76,13 @@ export function validateContentIntegrity(reg: ContentRegistry, locale = 'zh-CN')
     if ('hasTag' in cond && !reg.tags.has(cond.hasTag)) errors.push(`${where} 条件引用未知词条 ${cond.hasTag}`);
     if ('hasItem' in cond && !reg.items.has(cond.hasItem)) errors.push(`${where} 条件引用未知道具 ${cond.hasItem}`);
     if ('npcAffection' in cond && !reg.npcs.has(cond.npcAffection)) errors.push(`${where} 条件引用未知 NPC ${cond.npcAffection}`);
+    if ('npcAttitude' in cond && !reg.npcs.has(cond.npcAttitude)) errors.push(`${where} 条件引用未知 NPC ${cond.npcAttitude}`);
     if ('npcRomanceable' in cond && !reg.npcs.has(cond.npcRomanceable)) errors.push(`${where} 条件引用未知 NPC ${cond.npcRomanceable}`);
     if ('npcStatus' in cond && !reg.npcs.has(cond.npcStatus)) errors.push(`${where} 条件引用未知 NPC ${cond.npcStatus}`);
     if ('npcRemoved' in cond && !reg.npcs.has(cond.npcRemoved)) errors.push(`${where} 条件引用未知 NPC ${cond.npcRemoved}`);
     if ('isCompanion' in cond && !reg.npcs.has(cond.isCompanion)) errors.push(`${where} 条件引用未知 NPC ${cond.isCompanion}`);
+    if ('knowsSpell' in cond && !['glimmer_bolt', 'glimmer_scout'].includes(cond.knowsSpell)) errors.push(`${where} 条件引用未知法术 ${cond.knowsSpell}`);
+    if ('questStatus' in cond && !reg.quests.has(cond.questStatus.questId)) errors.push(`${where} 条件引用未注册任务 ${cond.questStatus.questId}`);
   };
 
   const checkEffect = (eff: Effect, where: string): void => {
@@ -104,8 +121,16 @@ export function validateContentIntegrity(reg: ContentRegistry, locale = 'zh-CN')
     if (eff.type === 'unlockHudModules' && eff.modules.length === 0) {
       errors.push(`${where} unlockHudModules 模块列表为空`);
     }
+    if (eff.type === 'attitudeCounter') {
+      if (!reg.npcs.has(eff.npcId)) errors.push(`${where} 态度计数效果引用未知 NPC ${eff.npcId}`);
+      for (const k of eff.unlockLogKeys ?? []) {
+        if (!hasKey(k)) errors.push(`${where} 态度计数解锁日志缺少文案 ${k}`);
+      }
+    }
     if (
       (eff.type === 'modifyNpcAffection' ||
+        eff.type === 'modifyNpcAttitude' ||
+        eff.type === 'unlockNpcCap' ||
         eff.type === 'setNpcMet' ||
         eff.type === 'setNpcStatus' ||
         eff.type === 'setNpcCompanion' ||
@@ -114,8 +139,18 @@ export function validateContentIntegrity(reg: ContentRegistry, locale = 'zh-CN')
     ) {
       errors.push(`${where} 效果引用未知 NPC ${eff.npcId}`);
     }
+    if (eff.type === 'equipItem' && !reg.items.has(eff.itemId)) errors.push(`${where} 效果引用未知道具 ${eff.itemId}`);
+    if ((eff.type === 'addBuff' || eff.type === 'removeBuff') && !reg.buffs.has(eff.buffId)) {
+      errors.push(`${where} 效果引用未注册 Buff ${eff.buffId}`);
+    }
     if (eff.type === 'unlockAchievement' && !reg.achievements.has(eff.id)) {
       errors.push(`${where} 效果引用未注册成就 ${eff.id}`);
+    }
+    if ((eff.type === 'acceptQuest' || eff.type === 'completeQuest' || eff.type === 'failQuest') && !reg.quests.has(eff.questId)) {
+      errors.push(`${where} 效果引用未注册任务 ${eff.questId}`);
+    }
+    if (eff.type === 'startCombat' && !reg.enemies.has(eff.enemyId)) {
+      errors.push(`${where} 战斗效果引用未注册敌人 ${eff.enemyId}`);
     }
   };
 
@@ -148,6 +183,7 @@ export function validateContentIntegrity(reg: ContentRegistry, locale = 'zh-CN')
           }
         }
         if (ex.targetNodeId && !reg.nodes.has(ex.targetNodeId)) errors.push(`节点 ${node.id} 出口目标节点不存在 ${ex.targetNodeId}`);
+        if (ex.placeholderKey && !hasKey(ex.placeholderKey)) errors.push(`节点 ${node.id} 出口缺少占位文案 ${ex.placeholderKey}`);
       }
     }
     for (const k of node.textKeys) if (!hasKey(k)) errors.push(`节点 ${node.id} 缺少正文 ${k}`);
@@ -175,6 +211,10 @@ export function validateContentIntegrity(reg: ContentRegistry, locale = 'zh-CN')
       if (c.warningKey && !hasKey(c.warningKey)) errors.push(`节点 ${node.id} 选项缺少警告文案 ${c.warningKey}`);
       if (c.condition) checkCond(c.condition, `${node.id}.${c.id}`);
       c.effects.forEach((e) => checkEffect(e, `${node.id}.${c.id}`));
+      for (const ce of c.conditionalEffects ?? []) {
+        checkCond(ce.condition, `${node.id}.${c.id}.conditionalEffects`);
+        ce.effects.forEach((e) => checkEffect(e, `${node.id}.${c.id}.conditionalEffects`));
+      }
     }
   }
 
@@ -194,6 +234,18 @@ export function validateContentIntegrity(reg: ContentRegistry, locale = 'zh-CN')
       if (entry.npcId && !reg.npcs.has(entry.npcId)) errors.push(`搜刮池 ${pool.id} 引用未知 NPC ${entry.npcId}`);
       if (entry.condition) checkCond(entry.condition, `${pool.id}.${entry.itemId}`);
     }
+  }
+
+  for (const b of reg.buffs.all()) {
+    if (!hasKey(b.nameKey)) errors.push(`Buff ${b.id} 缺少名称文案 ${b.nameKey}`);
+    if (!hasKey(b.descKey)) errors.push(`Buff ${b.id} 缺少描述文案 ${b.descKey}`);
+    if (!reg.glossary.has(b.glossaryId)) errors.push(`Buff ${b.id} 关联的词条 ${b.glossaryId} 不存在`);
+  }
+
+  for (const q of reg.quests.all()) {
+    if (!hasKey(q.titleKey)) errors.push(`任务 ${q.id} 缺少标题文案 ${q.titleKey}`);
+    if (!hasKey(q.descriptionKey)) errors.push(`任务 ${q.id} 缺少描述文案 ${q.descriptionKey}`);
+    if (q.giverNpcId && !reg.npcs.has(q.giverNpcId)) errors.push(`任务 ${q.id} 发布者 NPC 不存在 ${q.giverNpcId}`);
   }
 
   if (errors.length > 0) {

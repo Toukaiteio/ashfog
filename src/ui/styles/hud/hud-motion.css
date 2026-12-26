@@ -1,0 +1,216 @@
+/* HUD 模块解锁与目标入场动效 */
+.game-page .hud-mod-enter {
+  animation: hud-module-in 420ms cubic-bezier(0.25, 0.46, 0.45, 0.94) both;
+}
+
+.game-page .hud-mod-reveal-right {
+  animation: hud-module-in-right 420ms cubic-bezier(0.25, 0.46, 0.45, 0.94) both;
+}
+.game-page .hud-mod-reveal-left {
+  animation: hud-module-in-left 420ms cubic-bezier(0.25, 0.46, 0.45, 0.94) both;
+}
+.game-page .hud-mod-reveal-top {
+  animation: hud-module-in-top 420ms cubic-bezier(0.25, 0.46, 0.45, 0.94) both;
+}
+
+.hud-mod-glow,
+.hud-mod-enter {
+  outline: 0;
+}
+.hud-mod-glow { animation-name: none; }
+.game-page .hud-mod-glow.hud-mod-enter { animation-name: none; }
+
+@keyframes hud-module-in {
+  from { opacity: 0; transform: translate3d(0, -10px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes hud-module-in-right {
+  from { opacity: 0; transform: translate3d(16px, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes hud-module-in-left {
+  from { opacity: 0; transform: translate3d(-14px, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes hud-module-in-top {
+  from { opacity: 0; transform: translate3d(0, -10px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes hud-module-border {
+  0% { outline-color: rgba(220, 226, 232, 0); }
+  18% { outline-color: rgba(220, 226, 232, 0.42); }
+  100% { outline-color: rgba(220, 226, 232, 0); }
+}
+
+.hud-mod-enter .survival-card,
+.hud-mod-enter .stat-item,
+.hud-mod-enter .m-survival-cell {
+  animation: hud-card-in 360ms cubic-bezier(0.25, 0.46, 0.45, 0.94) both;
+}
+.hud-mod-enter .survival-card:nth-child(1),
+.hud-mod-enter .m-survival-cell:nth-child(1),
+.hud-mod-enter .stat-item:nth-child(1) { animation-delay: 90ms; }
+.hud-mod-enter .survival-card:nth-child(2),
+.hud-mod-enter .m-survival-cell:nth-child(2),
+.hud-mod-enter .stat-item:nth-child(2) { animation-delay: 170ms; }
+.hud-mod-enter .survival-card:nth-child(3),
+.hud-mod-enter .m-survival-cell:nth-child(3),
+.hud-mod-enter .stat-item:nth-child(3) { animation-delay: 250ms; }
+.hud-mod-enter .stat-item:nth-child(4) { animation-delay: 330ms; }
+
+@keyframes hud-card-in {
+  from { opacity: 0; transform: translate3d(0, 6px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+#objective-section.hud-mod-objective {
+  animation: none !important;
+  outline-color: transparent !important;
+}
+
+#objective-section.hud-mod-objective .col-caption {
+  animation: objective-caption-in 380ms cubic-bezier(0.25, 0.46, 0.45, 0.94) both;
+}
+
+#objective-section.hud-mod-objective .objective-list {
+  position: relative;
+  overflow: hidden;
+  border-left: 0;
+  animation: objective-card-in 420ms var(--ease-snap) 60ms both;
+}
+
+#objective-section.hud-mod-objective .objective-list::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-color: #CFA66B;
+  transform: scaleX(0);
+  transform-origin: left center;
+  z-index: 2;
+  animation: objective-curtain-reveal 560ms var(--ease-snap) 80ms forwards;
+  pointer-events: none;
+}
+
+@keyframes objective-curtain-reveal {
+  0% {
+    transform: scaleX(0);
+    transform-origin: left center;
+    opacity: 0.9;
+  }
+  42% {
+    transform: scaleX(1);
+    transform-origin: left center;
+    opacity: 0.9;
+  }
+  48% {
+    transform: scaleX(1);
+    transform-origin: right center;
+    opacity: 0.9;
+  }
+  100% {
+    transform: scaleX(0);
+    transform-origin: right center;
+    opacity: 0;
+  }
+}
+
+html[data-motion='off'] #objective-section.hud-mod-objective .objective-list,
+html[data-motion='off'] #objective-section.hud-mod-objective .objective-list::before {
+  animation: none !important;
+  border-left: 0;
+}
+
+html[data-motion='off'] #objective-section.hud-mod-objective .objective-list::before {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #objective-section.hud-mod-objective .objective-list,
+  #objective-section.hud-mod-objective .objective-list::before {
+    animation: none !important;
+    border-left: 0;
+  }
+  #objective-section.hud-mod-objective .objective-list::before {
+    display: none;
+  }
+}
+
+#objective-section.hud-mod-objective .objective-list li {
+  animation: objective-text-in 180ms linear 310ms both;
+}
+
+@keyframes objective-caption-in {
+  from { opacity: 0; transform: translate3d(8px, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes objective-card-in {
+  from { opacity: 0; transform: translate3d(20px, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes objective-text-in {
+  from { opacity: 0; transform: translate3d(6px, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes none {
+  0% { outline-color: rgba(220, 226, 232, 0); }
+  22% { outline-color: rgba(220, 226, 232, 0.38); }
+  100% { outline-color: rgba(220, 226, 232, 0); }
+}
+
+.objective-list.objective-swap li {
+  animation: objective-swap-in 380ms cubic-bezier(0.25, 0.46, 0.45, 0.94) both;
+}
+
+@keyframes objective-swap-in {
+  from { opacity: 0.2; transform: translate3d(6px, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+html[data-motion='off'] #objective-section.hud-mod-objective .col-caption,
+html[data-motion='off'] #objective-section.hud-mod-objective .objective-list,
+html[data-motion='off'] #objective-section.hud-mod-objective .objective-list li,
+html[data-motion='off'] .objective-list.objective-swap li {
+  animation: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #objective-section.hud-mod-objective .col-caption,
+  #objective-section.hud-mod-objective .objective-list,
+  #objective-section.hud-mod-objective .objective-list li,
+  .objective-list.objective-swap li {
+    animation: none !important;
+  }
+}
+
+.map-guide-hint {
+  padding: 4px 2px 2px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: #6E7781;
+  user-select: none;
+}
+
+html[data-motion='off'] .hud-mod-enter,
+html[data-motion='off'] .hud-mod-glow,
+html[data-motion='off'] .hud-mod-enter .survival-card,
+html[data-motion='off'] .hud-mod-enter .stat-item,
+html[data-motion='off'] .hud-mod-enter .m-survival-cell {
+  animation: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hud-mod-enter,
+  .hud-mod-glow,
+  .hud-mod-enter .survival-card,
+  .hud-mod-enter .stat-item,
+  .hud-mod-enter .m-survival-cell {
+    animation: none !important;
+  }
+}

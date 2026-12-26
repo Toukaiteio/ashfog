@@ -1,0 +1,159 @@
+/* 顶部透明轻量文字条 */
+.game-topbar {
+  flex: 0 0 44px;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 0 24px;
+  background: transparent;
+  border: 0;
+  white-space: nowrap;
+}
+
+.topbar-left {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.top-time {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-num);
+  font-size: 14px;
+  color: #D5DBE0;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.top-env {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.env-kv {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.env-key {
+  font-size: 13px;
+  color: #8B949E;
+}
+
+.env-val {
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.env-val.tone-danger { color: #C94A4A; }
+.env-val.tone-warn { color: #C87D32; }
+.env-val.tone-safe { color: #4E8C69; }
+.env-val.tone-arcane { color: #4A8F99; }
+.env-val.tone-neutral { color: #D5DBE0; }
+
+.env-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13px;
+  color: #8B949E;
+}
+
+.top-links {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  flex-shrink: 0;
+}
+
+.top-link {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 78px;
+  padding: 6px 12px;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  outline: none;
+  font-size: 13px;
+  line-height: 1.4;
+  color: #8B949E;
+  transition: background-color 100ms var(--ease-snap), color 100ms linear;
+}
+
+.top-link + .top-link::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: 1px;
+  height: 12px;
+  transform: translateY(-50%);
+  background: rgba(255, 255, 255, 0.08);
+  pointer-events: none;
+}
+
+.top-link:hover::before,
+.top-link:focus-visible::before,
+.top-link:hover + .top-link::before,
+.top-link:focus-visible + .top-link::before {
+  background: transparent;
+}
+
+.top-link-text {
+  white-space: nowrap;
+}
+
+.top-link .ui-icon {
+  color: #7C858E;
+  transition: color 100ms linear;
+}
+
+.top-link:focus-visible {
+  background: #DCE2E8;
+  color: #161A1E;
+}
+
+.top-link:focus-visible .ui-icon,
+.top-link:active .ui-icon,
+.top-link.is-saved .ui-icon {
+  color: inherit;
+}
+
+@media (hover: hover) {
+  .top-link:hover {
+    background: #DCE2E8;
+    color: #161A1E;
+  }
+  .top-link:hover .ui-icon {
+    color: inherit;
+  }
+}
+
+.top-link:active {
+  background: #F0F4F8;
+  color: #161A1E;
+  transition: none;
+}
+
+.top-link.is-saved,
+.top-link.is-saved:hover,
+.top-link.is-saved:focus-visible {
+  background: #4E8C69;
+  color: #FFFFFF;
+}

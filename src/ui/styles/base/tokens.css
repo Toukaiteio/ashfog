@@ -1,0 +1,96 @@
+/* 全局设计令牌、重置、图标基类与等宽数字 */
+:root,
+html[data-theme='day'],
+html[data-theme='night'] {
+  --font-sans: "HarmonyOS Sans SC", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-num: "Inter", "HarmonyOS Sans SC", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-mono: "Inter", "HarmonyOS Sans SC", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", monospace;
+  --font-base: 15px;
+
+  --bg-main: #1E2226;
+  --bg-panel: #262B30;
+  --text-main: #D5DBE0;
+  --text-sub: #7C858E;
+  --text-dim: #4A5158;
+
+  --danger: #C94A4A;
+  --arcane: #4A8F99;
+  --warn: #C87D32;
+  --safe: #4E8C69;
+
+  --track: #1B1E22;
+  --curtain: #14171A;
+  --ease-snap: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+html[data-font-size='small'] { --font-base: 13px; }
+html[data-font-size='medium'] { --font-base: 15px; }
+html[data-font-size='large'] { --font-base: 17px; }
+html[data-font-size='xlarge'] { --font-base: 19px; }
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  background-color: #1E2226;
+  background: var(--bg-main);
+  color: var(--text-main);
+  font-family: var(--font-sans);
+  font-size: var(--font-base);
+  line-height: 1.75;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+textarea,
+input {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.ui-icon {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  display: inline-block;
+  flex-shrink: 0;
+  color: #7C858E;
+  vertical-align: middle;
+}
+
+.top-time,
+.stat-val,
+.stat-max,
+.stat-num-text,
+.pack-count,
+.delta-pop,
+.env-val,
+.intel-val,
+.slot-meta,
+.m-stat-val,
+.m-pack-count {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+}
+
+button,
+input,
+textarea,
+select {
+  font-family: inherit;
+  font-size: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}

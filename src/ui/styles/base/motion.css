@@ -1,0 +1,88 @@
+/* 减弱动效与旧版窄屏兜底 */
+html[data-motion='off'] .clip-reveal,
+html[data-motion='off'] .title-row.sweep-btn,
+html[data-motion='off'] .title-more-btn.sweep-btn,
+html[data-motion='off'] .log-entry,
+html[data-motion='off'] .choice-stream .choice-row,
+html[data-motion='off'] .choice-row.is-committed .choice-inner {
+  animation: none !important;
+  transition: none !important;
+  opacity: 1 !important;
+  transform: none !important;
+  clip-path: none !important;
+}
+
+html[data-motion='off'] .choice-stream.is-held .choice-row {
+  opacity: 1 !important;
+  transform: none !important;
+}
+
+html[data-motion='off'] .sweep-btn::before,
+html[data-motion='off'] .sweep-label,
+html[data-motion='off'] .choice-sweep,
+html[data-motion='off'] .choice-inner,
+html[data-motion='off'] .choice-label,
+html[data-motion='off'] .choice-index {
+  transition: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .clip-reveal,
+  .title-row.sweep-btn,
+  .title-more-btn.sweep-btn,
+  .log-entry,
+  .choice-stream .choice-row {
+    animation: none !important;
+    transition: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+    clip-path: none !important;
+  }
+  .choice-stream.is-held .choice-row {
+    opacity: 1 !important;
+    transform: none !important;
+  }
+  .sweep-btn::before,
+  .sweep-label,
+  .choice-sweep,
+  .choice-inner {
+    transition: none !important;
+  }
+}
+
+@media (max-width: 960px) {
+  .game-page {
+    padding: 0 22px 36px;
+  }
+  .game-body {
+    grid-template-columns: 1fr;
+    gap: 24px;
+  }
+  .hud-rail {
+    position: static;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: 22px;
+  }
+  .hud-section + .hud-section {
+    margin-top: 0;
+  }
+  .title-page {
+    padding: 28px 24px 24px;
+  }
+  .title-heading {
+    font-size: clamp(64px, 20vw, 120px);
+  }
+  .title-band {
+    grid-template-columns: 1fr;
+    gap: 28px;
+  }
+  .title-index {
+    margin-left: -20px;
+    margin-right: -20px;
+  }
+  .stat-tooltip {
+    left: 0;
+    top: 100%;
+  }
+}

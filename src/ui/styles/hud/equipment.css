@@ -1,0 +1,167 @@
+/* 当前穿戴：槽位行即耐久进度条（实底轨道 + 稀有度填充 + 液位标线），空槽位折叠为一行 */
+.equip-grid {
+  --dur-track: #171B1F;
+  --dur-fill: rgba(220, 226, 232, 0.075);
+  --dur-mark: rgba(220, 226, 232, 0.3);
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 2px;
+}
+.equip-slot {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 38px;
+  padding: 0 10px;
+  background: transparent;
+  border: 0;
+  outline: none;
+  overflow: hidden;
+  -webkit-tap-highlight-color: transparent;
+}
+.equip-slot:not(.is-empty) {
+  background: var(--dur-track);
+}
+.equip-slot:not(.is-empty)::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: var(--dur, 100%);
+  background: color-mix(in srgb, var(--rarity-color, rgba(220, 226, 232, 0.4)) 22%, var(--dur-fill));
+  transition: width 600ms var(--ease-snap), background-color 160ms linear;
+}
+.equip-slot:not(.is-empty)::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--dur, 100%);
+  width: 1px;
+  background: var(--dur-mark);
+  transition: left 600ms var(--ease-snap), background-color 160ms linear;
+}
+.equip-slot[data-broken='1']:not(.is-empty) {
+  background: color-mix(in srgb, #B5533C 12%, var(--dur-track));
+}
+.equip-slot[data-broken='1']:not(.is-empty)::before { background: rgba(181, 83, 60, 0.3); }
+.equip-slot[data-broken='1']:not(.is-empty)::after { background: rgba(181, 83, 60, 0.85); }
+.equip-slot > * {
+  position: relative;
+  z-index: 1;
+}
+.equip-slot-label {
+  flex: 0 0 auto;
+  width: 30px;
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  line-height: 1;
+  color: #6E7781;
+  white-space: nowrap;
+}
+.equip-slot-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.equip-slot-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.equip-slot-meta {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.equip-slot-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.3;
+  color: #D5DBE0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.equip-action-btn {
+  flex: 0 0 auto;
+  padding: 0 2px;
+  font-size: 11px;
+  line-height: 1.3;
+  color: #CFD6DC;
+  background: transparent;
+  border: 0;
+  outline: none;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: opacity 100ms linear, color 100ms linear;
+}
+@media (hover: hover) {
+  .equip-action-btn {
+    position: absolute;
+    right: 10px;
+    top: 50%;
+    transform: translateY(-50%);
+    opacity: 0;
+    pointer-events: none;
+  }
+  .equip-slot:hover .equip-action-btn,
+  .equip-slot:focus-within .equip-action-btn {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .equip-slot:not(.is-empty):hover::before,
+  .equip-slot:not(.is-empty):focus-within::before {
+    background: color-mix(in srgb, var(--rarity-color, rgba(220, 226, 232, 0.4)) 30%, rgba(220, 226, 232, 0.1));
+  }
+  .equip-slot:hover .equip-slot-name {
+    color: #FFFFFF;
+  }
+}
+.equip-action-btn:hover,
+.equip-action-btn:focus-visible { color: #FFFFFF; }
+.equip-empties {
+  display: flex;
+  align-items: center;
+  padding: 8px 10px 0;
+}
+.equip-empties-label {
+  flex: 0 0 auto;
+  width: 30px;
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  line-height: 1;
+  color: #5C6570;
+}
+.equip-empties-sep {
+  margin: 0 8px;
+  font-size: 11px;
+  line-height: 1;
+  color: #4A5158;
+}
+.equip-slot.is-empty {
+  display: inline-flex;
+  min-height: 0;
+  padding: 0;
+  gap: 0;
+  overflow: visible;
+  color: #7C858E;
+}
+.equip-slot-empty-name {
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  line-height: 1;
+  color: #7C858E;
+  white-space: nowrap;
+}

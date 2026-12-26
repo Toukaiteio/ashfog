@@ -21,6 +21,7 @@ const node: EventNode = {
     {
       id: 'plaza_incident_shy',
       labelKey: `${P}.c_shy`,
+      npcId: 'noah',
       condition: { not: { hasFlag: 'plaza_incident_done' } },
       echoLog: false,
       effects: [
@@ -33,6 +34,7 @@ const node: EventNode = {
     {
       id: 'plaza_incident_cough',
       labelKey: `${P}.c_cough`,
+      npcId: 'noah',
       condition: { not: { hasFlag: 'plaza_incident_done' } },
       echoLog: false,
       effects: [
@@ -49,6 +51,7 @@ const node: EventNode = {
     {
       id: 'plaza_incident_shampoo',
       labelKey: `${P}.c_shampoo`,
+      npcId: 'noah',
       condition: { not: { hasFlag: 'plaza_incident_done' } },
       echoLog: false,
       effects: [
@@ -61,6 +64,7 @@ const node: EventNode = {
     {
       id: 'plaza_go_gather',
       labelKey: `${P}.c_go_gather`,
+      advancesStory: true,
       condition: { hasFlag: 'plaza_incident_done' },
       echoLog: false,
       effects: [{ type: 'gotoNode', nodeId: 'prologue_plaza_candy' }],

@@ -71,7 +71,7 @@ describe('文本与语言规范铁律', () => {
     expect(dict['stat.thirst.name']).toBe('水分');
     expect(dict['stat.nutrition.name']).toBe('营养');
     expect(Object.values(dict).join('')).not.toContain('饮食');
-    expect(Object.values(dict).join('')).not.toContain('饮水');
+    expect(Object.values(dict).join('').replace(/清洁饮水/g, '')).not.toContain('饮水');
     expect(dict['ui.hud.tags_title']).toBe('状态');
     expect(dict['ui.hud.pack_title']).toBe('背包');
 

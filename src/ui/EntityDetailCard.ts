@@ -5,6 +5,10 @@ import { getUnlockedStages, resolveGlossaryNpcRuntime } from '../core/glossary';
 import type { RichTextToken } from '../core/text/richTextParser';
 import { escapeHtml } from './Modals';
 import { suppressNextEntityClick } from './LogRenderer';
+import { formatBuffRemainingShort, getBuffRemainingHours } from './hudExtras';
+import { handleAttitudeLockClick, renderAttitudeMeterHtml } from './attitudeView';
+import { renderInlineRichHtml } from './richInlineHtml';
+import { TOAST_SHARDS_SVG } from './icons';
 
 const LONG_PRESS_MS = 320;
 const HOVER_OPEN_MS = 260;
@@ -34,6 +38,7 @@ interface PressSession {
 export class EntityDetailController {
   private cardEl: HTMLElement | null = null;
   private currentEntry: GlossaryEntry | null = null;
+  private currentBuffId: string | null = null;
   private currentAnchor: HTMLElement | null = null;
   private mode: OpenMode | null = null;
 
@@ -49,6 +54,7 @@ export class EntityDetailController {
     private readonly engine: GameEngine,
     private readonly reg: ContentRegistry,
     private readonly getMotionEnabled: () => boolean,
+    private readonly onOpenCodex?: (entryId: string) => void,
   ) {
     this.canHover = typeof window !== 'undefined' && (window.matchMedia?.('(hover: hover)').matches ?? false);
     this.bindDocumentListeners();
@@ -74,13 +80,23 @@ export class EntityDetailController {
     window.addEventListener('resize', this.onWindowResize);
 
     this.unsubStore = this.engine.store.subscribe(() => {
-      // 实时联动：卡片打开期间若 NPC 状态变化或锚点被移除，刷新或关闭
-      if (!this.currentEntry || !this.cardEl) return;
+      // 实时联动：卡片打开期间若 NPC 状态/Buff 剩余时间变化或锚点被移除，刷新或关闭
+      if ((!this.currentEntry && !this.currentBuffId) || !this.cardEl) return;
+      if (this.currentBuffId && this.currentAnchor && !this.currentAnchor.isConnected) {
+        const replacement = document.querySelector<HTMLElement>(`button.buff-tag[data-buff-id="${CSS.escape(this.currentBuffId)}"]`);
+        if (replacement) {
+          this.currentAnchor = replacement;
+        } else {
+          this.close();
+          return;
+        }
+      }
       if (!this.currentAnchor?.isConnected) {
         this.close();
         return;
       }
-      this.renderCardContent(this.currentEntry);
+      if (this.currentBuffId) this.renderBuffCardContent(this.currentAnchor, this.currentBuffId);
+      else if (this.currentEntry) this.renderCardContent(this.currentEntry);
       this.positionCard(this.currentAnchor);
     });
   }
@@ -119,6 +135,7 @@ export class EntityDetailController {
     this.clearHoverTimers();
     this.mode = mode;
     this.currentEntry = entry;
+    this.currentBuffId = null;
     this.currentAnchor = anchor;
     this.anchorPressVisual(anchor, false);
 
@@ -139,6 +156,7 @@ export class EntityDetailController {
     this.press = null;
     this.mode = null;
     this.currentEntry = null;
+    this.currentBuffId = null;
     this.currentAnchor = null;
     if (this.cardEl) this.cardEl.hidden = true;
   }
@@ -188,9 +206,11 @@ export class EntityDetailController {
     const metaLines: string[] = [];
     if (npcInfo) {
       const statusText = this.reg.t(npcInfo.statusKey);
-      const relText = this.reg.t(npcInfo.relationshipKey);
       metaLines.push(
-        `<div class="edc-live-status"><span data-field="npc-status">${escapeHtml(this.reg.t('glossary.card.npc_status', { status: statusText }))}</span><span class="edc-live-sep"> · </span><span data-field="npc-relation">${escapeHtml(this.reg.t('glossary.card.npc_relation', { relationship: relText }))}</span></div>`,
+        `<div class="edc-live-status"><span data-field="npc-status">${escapeHtml(this.reg.t('glossary.card.npc_status', { status: statusText }))}</span></div>`,
+      );
+      metaLines.push(
+        `<div class="edc-attitude" data-field="npc-attitude">${renderAttitudeMeterHtml(this.reg, title, npcInfo.attitudeInfo)}</div>`,
       );
     }
     if (itemCount !== null) {
@@ -200,18 +220,83 @@ export class EntityDetailController {
     }
 
     const stagesHtml = stages
-      .map((st, idx) => `<div class="edc-stage${idx === stages.length - 1 && stages.length > 1 ? ' is-latest' : ''}">${escapeHtml(this.reg.t(st.textKey))}</div>`)
+      .map((st, idx) => `<div class="edc-stage${idx === stages.length - 1 && stages.length > 1 ? ' is-latest' : ''}">${renderInlineRichHtml(this.reg, this.reg.t(st.textKey), false)}</div>`)
       .join('');
 
     card.innerHTML = `
-      <div class="edc-head">
-        <span class="edc-title">${escapeHtml(title)}</span>
-        <span class="edc-type">${escapeHtml(typeLabel)}</span>
+      <span class="edc-shards" aria-hidden="true">${TOAST_SHARDS_SVG}</span>
+      <div class="edc-content">
+        <div class="edc-head">
+          <span class="edc-type">${escapeHtml(typeLabel)}</span>
+          <span class="edc-title">${escapeHtml(title)}</span>
+        </div>
+        ${metaLines.length ? `<div class="edc-meta">${metaLines.join('')}</div>` : ''}
+        <p class="edc-desc">${renderInlineRichHtml(this.reg, description, false)}</p>
+        ${stagesHtml ? `<div class="edc-stages">${stagesHtml}</div>` : ''}
       </div>
-      ${metaLines.length ? `<div class="edc-meta">${metaLines.join('')}</div>` : ''}
-      <p class="edc-desc">${escapeHtml(description)}</p>
-      ${stagesHtml ? `<div class="edc-stages">${stagesHtml}</div>` : ''}
     `;
+    this.bindCodexLink(card, null);
+  }
+
+  /** 打开 Buff 描述详情卡（复用词条详情卡外壳：无边框、扁平、左侧 2px 语义色竖条） */
+  openBuffFor(anchor: HTMLElement, buffId: string): void {
+    const def = this.reg.buffs.tryGet(buffId);
+    if (!def) return;
+    if (this.currentAnchor === anchor && this.cardEl && this.mode === 'pinned' && this.currentBuffId === buffId) {
+      this.close();
+      return;
+    }
+    this.clearHoverTimers();
+    this.mode = 'pinned';
+    this.currentEntry = null;
+    this.currentBuffId = buffId;
+    this.currentAnchor = anchor;
+    this.anchorPressVisual(anchor, false);
+
+    const card = this.ensureCardElement();
+    card.dataset.buffId = buffId;
+    delete card.dataset.entityId;
+    card.dataset.entityType = 'buff';
+    card.style.setProperty('--rt-accent', '#4E8C69');
+    card.hidden = false;
+    card.dataset.openMode = 'pinned';
+    this.renderBuffCardContent(anchor, buffId);
+    this.positionCard(anchor);
+  }
+
+  get activeBuffId(): string | null {
+    return this.currentBuffId;
+  }
+
+  private renderBuffCardContent(anchor: HTMLElement, buffId: string): void {
+    void anchor;
+    const def = this.reg.buffs.tryGet(buffId);
+    const card = this.ensureCardElement();
+    if (!def) { this.close(); return; }
+    const hours = getBuffRemainingHours(this.engine, buffId);
+    const timeLine = hours !== null
+      ? `<div class="edc-live-status" data-field="buff-remaining">${escapeHtml(this.reg.t('buff.status.expires_label', { value: formatBuffRemainingShort(this.reg, hours).replace(/^剩余\s*/, '') }))}</div>`
+      : `<div class="edc-live-status" data-field="buff-remaining">${escapeHtml(this.reg.t('buff.status.permanent'))}</div>`;
+
+    card.innerHTML = `
+      <span class="edc-shards" aria-hidden="true">${TOAST_SHARDS_SVG}</span>
+      <div class="edc-content">
+        <div class="edc-head">
+          <span class="edc-type">${escapeHtml(this.reg.t('buff.status.status_label'))}</span>
+          <span class="edc-title">${escapeHtml(this.reg.t(def.nameKey))}</span>
+        </div>
+        <div class="edc-meta">${timeLine}</div>
+        <p class="edc-desc">${renderInlineRichHtml(this.reg, this.reg.t(def.descKey), false)}</p>
+        <div class="edc-actions"><button type="button" class="edc-codex-link" data-codex-id="${escapeHtml(def.glossaryId)}">${escapeHtml(this.reg.t('buff.status.view_codex'))}</button></div>
+      </div>
+    `;
+    this.bindCodexLink(card, def.glossaryId);
+  }
+
+  private bindCodexLink(card: HTMLElement, glossaryId: string | null): void {
+    const btn = card.querySelector<HTMLButtonElement>('.edc-codex-link');
+    if (!btn || !glossaryId) return;
+    void btn;
   }
 
   private positionCard(anchor: HTMLElement): void {
@@ -359,8 +444,20 @@ export class EntityDetailController {
 
     const target = ev.target as HTMLElement | null;
 
-    // 2) 卡片内部的点击不向外冒泡
+    // 态度上限锁提示：允许在卡片内/外点击切换，且不触发卡片关闭或其它委托
+    if (handleAttitudeLockClick(ev)) return;
+
+    // 2) 卡片内部的点击不向外冒泡；「查看对应词条」按钮交给卡片内的链接委托处理
     if (this.cardEl && target?.closest('.entity-detail-card')) {
+      const link = target?.closest<HTMLElement>('.edc-codex-link');
+      if (link?.dataset.codexId && this.onOpenCodex) {
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+        const cid = link.dataset.codexId;
+        this.close();
+        this.onOpenCodex(cid);
+        return;
+      }
       ev.stopImmediatePropagation();
       return;
     }

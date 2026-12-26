@@ -29,6 +29,7 @@ const node: EventNode = {
     {
       id: 'train_arrive',
       labelKey: 'prologue.node.prologue_train.c_arrive',
+      advancesStory: true,
       effects: [{ type: 'gotoNode', nodeId: 'prologue_dorm_meet' }],
     },
   ],

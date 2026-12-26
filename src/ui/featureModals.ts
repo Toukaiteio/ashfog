@@ -1,0 +1,666 @@
+import type { GameEngine } from '../core/GameEngine';
+import { refreshNpcDynamic, openOldParcel } from '../core/systems/npcEco';
+import { GameEngine as EngineClass } from '../core/GameEngine';
+import type { Command } from '../core/types';
+import type { ModalHost } from './Modals';
+import { escapeHtml } from './Modals';
+import { renderInlineRichHtml } from './richInlineHtml';
+import {
+  NOAH_BAG_ITEM_ID,
+  bagContentsUsed,
+  getItemDisplayName,
+  isNoahBagEquipped,
+  mainPackUsedSlots,
+} from '../core/equipment';
+import {
+  getEffectiveBagStacks,
+  getEffectiveInventoryStacks,
+  getEffectiveStorageSlots,
+} from '../core/itemStacks';
+import { getMainPackSlots, itemRarityOf, rarityAttr } from './equipmentView';
+import { STORAGE_SLOTS, getStorageSlots } from '../core/storageGrid';
+import {
+  applyDragGhostLabel,
+  bindDragModeDelegation,
+  dragGhostLabel,
+  renderDragModeSwitchHtml,
+  resolveDragMode,
+  type DragMode,
+} from './dragControls';
+import { openSplitPrompt } from './splitPrompt';
+
+type ContainerId = 'inventory' | 'bag' | 'storage';
+
+interface StorageDragSource {
+  pointerId: number;
+  startX: number;
+  startY: number;
+  el: HTMLElement;
+  itemId: string;
+  container: ContainerId;
+  /** 渲染格位索引（储物箱即 0..39 格位；主背包/包内为渲染格索引） */
+  slotIndex: number;
+  /** 来源堆叠索引（主背包/包内即堆叠列表索引；储物箱等同格位索引） */
+  stackIndex: number;
+  sourceCount: number;
+  mode: DragMode;
+  isRightButton: boolean;
+}
+
+interface StorageDropTarget {
+  container: ContainerId;
+  slotIndex?: number;
+  stackIndex?: number;
+  itemId?: string;
+  highlightEl: HTMLElement;
+}
+
+interface ActiveStorageDrag extends StorageDragSource {
+  offsetX: number;
+  offsetY: number;
+  ghost: HTMLElement;
+  dropTargetEl: HTMLElement | null;
+  dropTarget: StorageDropTarget | null;
+}
+
+/** 宿舍储物箱弹窗：三栏固定格位 Grid，支持整组/单个/拆分三态拖拽与跨容器合并/交换/精确落位 */
+export function openStorageModal(host: ModalHost, engine: GameEngine, closeHost: () => void): void {
+  void closeHost;
+  host.openModal((body, close) => {
+    const reg = engine.reg;
+    bindDragModeDelegation();
+    let pending: StorageDragSource | null = null;
+    let active: ActiveStorageDrag | null = null;
+    let suppressClickUntil = 0;
+    let suppressContextUntil = 0;
+
+    const cardHtml = (
+      container: ContainerId,
+      slotIndex: number,
+      stackIndex: number,
+      itemId: string,
+      count: number,
+      ghost = false,
+    ): string => {
+      const state = engine.store.getState();
+      const name = getItemDisplayName(reg, state, itemId);
+      const rarity = itemRarityOf(engine, state, itemId);
+      if (ghost) {
+        return `<div class="pack-slot is-ghost storage-slot" ${rarityAttr(rarity)}>
+          <div class="pack-slot-top"><span class="pack-slot-name">${escapeHtml(name)}</span></div>
+          <div class="pack-slot-bottom"><span class="pack-ghost-badge">${escapeHtml(reg.t('equipment.ui.bag_occupied_badge'))}</span><span class="pack-slot-count">×${count}</span></div>
+        </div>`;
+      }
+      return `<div class="pack-slot storage-slot" ${rarityAttr(rarity)} data-grid-container="${container}" data-slot-index="${slotIndex}" data-stack-index="${stackIndex}" data-item-id="${escapeHtml(itemId)}" tabindex="0">
+        <div class="pack-slot-top"><span class="pack-slot-name">${escapeHtml(name)}</span></div>
+        <div class="pack-slot-bottom"><span class="pack-slot-count">×${count}</span></div>
+      </div>`;
+    };
+
+    const emptyHtml = (container: ContainerId, slotIndex: number): string =>
+      `<div class="pack-slot is-empty storage-slot" data-grid-container="${container}" data-slot-index="${slotIndex}" aria-hidden="true"></div>`;
+
+    const clearDropHighlight = (drag: ActiveStorageDrag): void => {
+      if (drag.dropTargetEl) {
+        drag.dropTargetEl.classList.remove('is-drop-target');
+        drag.dropTargetEl = null;
+      }
+      drag.dropTarget = null;
+    };
+
+    const cleanupActive = (): void => {
+      if (active) {
+        clearDropHighlight(active);
+        active.ghost.remove();
+        active.el.classList.remove('storage-drag-source');
+        document.body.classList.remove('is-dragging-pack-item');
+        active = null;
+      }
+      pending = null;
+    };
+
+    const resolveDropTarget = (x: number, y: number): StorageDropTarget | null => {
+      const under = document.elementFromPoint(x, y) as HTMLElement | null;
+      if (!under) return null;
+      const slot = under.closest<HTMLElement>('.storage-slot[data-grid-container][data-slot-index]');
+      if (slot && body.contains(slot)) {
+        const container = slot.dataset.gridContainer as ContainerId;
+        const slotIndex = Number(slot.dataset.slotIndex);
+        if (slot.dataset.itemId) {
+          const stackIndex = Number(slot.dataset.stackIndex ?? slot.dataset.slotIndex);
+          return { container, slotIndex, stackIndex, itemId: slot.dataset.itemId, highlightEl: slot };
+        }
+        return { container, slotIndex, highlightEl: slot };
+      }
+      const anySlot = under.closest<HTMLElement>('.storage-slot');
+      if (anySlot && body.contains(anySlot)) return null; // 虚化占用格不可作为落点
+      const col = under.closest<HTMLElement>('.storage-col[data-container]');
+      if (col && body.contains(col)) {
+        return { container: col.dataset.container as ContainerId, highlightEl: col };
+      }
+      return null;
+    };
+
+    const render = () => {
+      const s = engine.store.getState();
+      const bagEquipped = isNoahBagEquipped(s);
+      const bagName = getItemDisplayName(reg, s, NOAH_BAG_ITEM_ID);
+
+      // 随身背包 8 格（保留未装备诺亚的包虚化占位；按堆叠布局展示拆分格）
+      const invCells = getMainPackSlots(s)
+        .map((slot, idx) => {
+          if (slot.kind === 'empty') return emptyHtml('inventory', idx);
+          if (slot.kind === 'ghost') return cardHtml('inventory', idx, -1, slot.itemId!, slot.count ?? 1, true);
+          return cardHtml('inventory', idx, slot.stackIndex ?? idx, slot.itemId!, slot.count ?? 1);
+        })
+        .join('');
+
+      // 诺亚的包 6 格（仅装备时显示，按堆叠布局保留同物品独立格）
+      const bagStacks = getEffectiveBagStacks(s);
+      const bagCells = bagEquipped
+        ? Array.from({ length: 6 }, (_, idx) => {
+            const st = bagStacks[idx];
+            return st ? cardHtml('bag', idx, idx, st.itemId, st.count) : emptyHtml('bag', idx);
+          }).join('')
+        : '';
+
+      // 储物箱固定 40 格：不按物品名排序，严格按用户拖拽后的位置渲染
+      const storageSlots = getStorageSlots(s);
+      const storageUsed = storageSlots.filter(Boolean).length;
+      const storageCells = storageSlots
+        .map((occ, idx) => (occ ? cardHtml('storage', idx, idx, occ.itemId, occ.count) : emptyHtml('storage', idx)))
+        .join('');
+
+      const colHeader = (titleHtml: string, container: ContainerId, used: number, total: number, showWithdraw = true): string => `
+        <div class="storage-col-head">
+          <h3 class="storage-col-title">${titleHtml}</h3>
+          <span class="storage-col-count">${escapeHtml(reg.t('ui.hud.pack_slots', { used, total }))}</span>
+          <div class="storage-col-actions">
+            <button type="button" class="storage-batch-btn" data-batch="in" data-container="${container}">${escapeHtml(reg.t('buff.storage.deposit_all'))}</button>
+            ${showWithdraw ? `<button type="button" class="storage-batch-btn" data-batch="out" data-container="${container}">${escapeHtml(reg.t('buff.storage.withdraw_all'))}</button>` : ''}
+          </div>
+        </div>`;
+
+      const inventoryCol = `<div class="storage-col" data-container="inventory">
+        ${colHeader(escapeHtml(reg.t('buff.storage.bag')), 'inventory', mainPackUsedSlots(s), 8, false)}
+        <div class="storage-grid">${invCells}</div>
+      </div>`;
+      const bagCol = bagEquipped
+        ? `<div class="storage-col" data-container="bag">
+            ${colHeader(escapeHtml(bagName), 'bag', bagContentsUsed(s), 6)}
+            <div class="storage-grid">${bagCells}</div>
+          </div>`
+        : '';
+      const storageCol = `<div class="storage-col" data-container="storage">
+        ${colHeader(escapeHtml(reg.t('buff.storage.chest')), 'storage', storageUsed, STORAGE_SLOTS)}
+        <div class="storage-grid-scroll"><div class="storage-grid">${storageCells}</div></div>
+      </div>`;
+
+      body.innerHTML = `
+        <div class="modal-head">
+          <h2>${escapeHtml(reg.t('buff.storage.title'))}</h2>
+          <div class="modal-head-actions">
+            ${renderDragModeSwitchHtml(reg)}
+            <button type="button" class="link-btn" data-close="1">${escapeHtml(reg.t('buff.storage.close'))}</button>
+          </div>
+        </div>
+        <div class="storage-cols${bagEquipped ? ' is-three' : ''}">${inventoryCol}${bagCol}${storageCol}</div>`;
+
+      body.querySelector('[data-close]')?.addEventListener('click', close);
+      body.querySelectorAll<HTMLElement>('[data-batch]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          engine.dispatch({
+            type: 'STORAGE_TRANSFER_ALL',
+            toStorage: btn.dataset.batch === 'in',
+            container: btn.dataset.container as ContainerId,
+          });
+          render();
+        });
+      });
+    };
+
+    const abortController = new AbortController();
+    const { signal } = abortController;
+    const observer = new MutationObserver(() => {
+      if (!body.isConnected) {
+        cleanupActive();
+        abortController.abort();
+        observer.disconnect();
+      }
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    signal.addEventListener('abort', cleanupActive);
+
+    // 固定格子拖拽：整组/单个/拆分、同容器空格拆分、跨容器合并/交换；无效区域取消
+    body.addEventListener(
+      'pointerdown',
+      (ev) => {
+        if (ev.button !== 0 && ev.button !== 2) return;
+        const target = ev.target as HTMLElement | null;
+        if (!target || target.closest('button, .split-qty-bar')) return;
+        const slotEl = target.closest<HTMLElement>(
+          '.storage-slot[data-item-id][data-grid-container][data-slot-index]',
+        );
+        if (!slotEl) return;
+        const container = slotEl.dataset.gridContainer as ContainerId;
+        const slotIndex = Number(slotEl.dataset.slotIndex);
+        const stackIndex = Number(slotEl.dataset.stackIndex ?? slotEl.dataset.slotIndex);
+        const state = engine.store.getState();
+        let sourceCount = 0;
+        if (container === 'inventory') sourceCount = getEffectiveInventoryStacks(state)[stackIndex]?.count ?? 0;
+        else if (container === 'bag') sourceCount = getEffectiveBagStacks(state)[stackIndex]?.count ?? 0;
+        else sourceCount = getEffectiveStorageSlots(state)[stackIndex]?.count ?? 0;
+        if (sourceCount <= 0) return;
+        pending = {
+          pointerId: ev.pointerId,
+          startX: ev.clientX,
+          startY: ev.clientY,
+          el: slotEl,
+          itemId: slotEl.dataset.itemId!,
+          container,
+          slotIndex,
+          stackIndex,
+          sourceCount,
+          mode: resolveDragMode(ev),
+          isRightButton: ev.button === 2,
+        };
+      },
+      { signal },
+    );
+
+    document.addEventListener(
+      'pointermove',
+      (ev) => {
+        if (pending && !active && ev.pointerId === pending.pointerId) {
+          if (Math.hypot(ev.clientX - pending.startX, ev.clientY - pending.startY) < 8) return;
+          const rect = pending.el.getBoundingClientRect();
+          const ghost = pending.el.cloneNode(true) as HTMLElement;
+          ghost.classList.remove('storage-drag-source', 'is-drop-target');
+          ghost.classList.add('pack-drag-ghost');
+          ghost.removeAttribute('tabindex');
+          ghost.style.width = `${Math.round(rect.width)}px`;
+          ghost.style.height = `${Math.round(rect.height)}px`;
+          ghost.style.left = `${Math.round(ev.clientX - (pending.startX - rect.left))}px`;
+          ghost.style.top = `${Math.round(ev.clientY - (pending.startY - rect.top))}px`;
+          applyDragGhostLabel(ghost, dragGhostLabel(pending.mode, pending.sourceCount, reg));
+          document.body.appendChild(ghost);
+          pending.el.classList.add('storage-drag-source');
+          document.body.classList.add('is-dragging-pack-item');
+          if (pending.isRightButton) suppressContextUntil = performance.now() + 1000;
+          active = {
+            ...pending,
+            offsetX: pending.startX - rect.left,
+            offsetY: pending.startY - rect.top,
+            ghost,
+            dropTargetEl: null,
+            dropTarget: null,
+          };
+          ev.preventDefault();
+        }
+        if (!active || ev.pointerId !== active.pointerId) return;
+        active.ghost.style.left = `${Math.round(ev.clientX - active.offsetX)}px`;
+        active.ghost.style.top = `${Math.round(ev.clientY - active.offsetY)}px`;
+        const nextTarget = resolveDropTarget(ev.clientX, ev.clientY);
+        const nextEl = nextTarget?.highlightEl ?? null;
+        if (nextEl !== active.dropTargetEl) {
+          if (active.dropTargetEl) active.dropTargetEl.classList.remove('is-drop-target');
+          active.dropTargetEl = nextEl;
+          nextEl?.classList.add('is-drop-target');
+        }
+        active.dropTarget = nextTarget;
+        ev.preventDefault();
+      },
+      { signal, passive: false },
+    );
+
+    const finishDrag = (ev: PointerEvent, cancelled: boolean): void => {
+      if (!pending && !active) return;
+      const pointerId = active?.pointerId ?? pending?.pointerId;
+      if (ev.pointerId !== pointerId) return;
+      if (!active) {
+        pending = null;
+        return;
+      }
+      const drag = active;
+      pending = null;
+      active = null;
+      suppressClickUntil = performance.now() + 300;
+      if (drag.isRightButton) suppressContextUntil = performance.now() + 300;
+      const target = cancelled ? null : resolveDropTarget(ev.clientX, ev.clientY);
+      clearDropHighlight(drag);
+      drag.ghost.remove();
+      drag.el.classList.remove('storage-drag-source');
+      document.body.classList.remove('is-dragging-pack-item');
+
+      if (!target) return; // 无效区域：自动取消本次拖动，不改任何状态
+      // 拖回原格自身取消无事发生
+      if (
+        target.container === drag.container &&
+        target.stackIndex !== undefined &&
+        target.stackIndex === drag.stackIndex
+      ) {
+        return;
+      }
+
+      const params: Extract<Command, { type: 'MOVE_ITEM' }> = {
+        type: 'MOVE_ITEM',
+        itemId: drag.itemId,
+        from: drag.container,
+        to: target.container,
+        fromStack: drag.stackIndex,
+      };
+      if (drag.container === 'storage') params.fromSlot = drag.slotIndex;
+      if (target.container === 'storage') {
+        if (target.slotIndex !== undefined) params.toSlot = target.slotIndex;
+      } else if (target.stackIndex !== undefined) {
+        params.targetStack = target.stackIndex;
+        if (target.itemId) params.targetItemId = target.itemId;
+      } else if (target.slotIndex !== undefined) {
+        params.toSlot = target.slotIndex;
+        params.toEmptySlot = true;
+      }
+
+      if (drag.mode === 'split' && drag.sourceCount > 1) {
+        const defaultQty = Math.max(1, Math.floor(drag.sourceCount / 2));
+        if (!engine.canMoveItem({ ...params, count: defaultQty })) {
+          engine.dispatch({ ...params, count: defaultQty });
+          render();
+          return;
+        }
+        const itemName = getItemDisplayName(reg, engine.store.getState(), drag.itemId);
+        openSplitPrompt({
+          reg,
+          itemName,
+          max: drag.sourceCount,
+          x: ev.clientX,
+          y: ev.clientY,
+          pointerType: ev.pointerType,
+          onConfirm: (qty) => {
+            engine.dispatch({ ...params, count: qty });
+            render();
+          },
+        });
+        return;
+      }
+      const count = drag.mode === 'single' ? 1 : undefined;
+      engine.dispatch(count === undefined ? params : { ...params, count });
+      render();
+    };
+
+    window.addEventListener('pointerup', (ev) => finishDrag(ev, false), { signal, capture: true });
+    window.addEventListener('pointercancel', (ev) => finishDrag(ev, true), { signal, capture: true });
+    window.addEventListener('blur', cleanupActive, { signal });
+    document.addEventListener(
+      'contextmenu',
+      (ev) => {
+        if (
+          active ||
+          (pending && pending.isRightButton) ||
+          performance.now() < suppressContextUntil
+        ) {
+          ev.preventDefault();
+          ev.stopPropagation();
+        }
+      },
+      { signal, capture: true },
+    );
+    document.addEventListener(
+      'click',
+      (ev) => {
+        if (performance.now() < suppressClickUntil) {
+          const target = ev.target as HTMLElement | null;
+          suppressClickUntil = 0;
+          if (target?.closest('.split-qty-bar, .drag-mode-switch')) return;
+          ev.preventDefault();
+          ev.stopImmediatePropagation();
+        }
+      },
+      { signal, capture: true },
+    );
+
+    render();
+  });
+}
+
+/** 构建以物易物弹窗内容：顶部持有材料汇总 + 2 列货架卡片（商品为主角，代价与按钮同行） */
+export function buildBarterView(engine: GameEngine): { summaryText: string; cardsHtml: string } {
+  const reg = engine.reg;
+  const s = engine.store.getState();
+  const trades = EngineClass.BARTER_TRADES as ReadonlyArray<{
+    id: string;
+    costItem: string;
+    costCount: number;
+    gainItem: string;
+    gainCount: number;
+    limitFlag?: string;
+    noteKey?: string;
+  }>;
+
+  const summaryText =
+    reg.t('equipment.ui.barter_holdings') +
+    [...new Set(trades.map((t) => t.costItem))]
+      .map((id) => `${reg.t(reg.items.get(id).nameKey)} ${s.inventory[id] ?? 0}`)
+      .join(' · ');
+
+  const cardsHtml = trades
+    .map((t) => {
+      const costName = reg.t(reg.items.get(t.costItem).nameKey);
+      const gainDef = reg.items.get(t.gainItem);
+      const gainName = reg.t(gainDef.nameKey);
+      const gainDesc = reg.t(gainDef.descKey);
+      const soldOut = !!t.limitFlag && s.player.flags[t.limitFlag] === true;
+      const have = s.inventory[t.costItem] ?? 0;
+      const enough = have >= t.costCount;
+      const gainRarity = itemRarityOf(engine, s, t.gainItem);
+      const limitTag = t.limitFlag
+        ? `<span class="barter-limit-tag">[${escapeHtml(soldOut ? reg.t('equipment.ui.barter_sold_out') : reg.t('equipment.ui.barter_limit_once'))}]</span>`
+        : '';
+      const btnLabel = soldOut
+        ? reg.t('equipment.ui.barter_btn_done')
+        : enough
+          ? reg.t('equipment.ui.barter_btn_ok')
+          : reg.t('equipment.ui.barter_btn_short');
+      return `<article class="barter-card${soldOut ? ' is-sold-out' : ''}" ${rarityAttr(gainRarity)} data-trade-id="${escapeHtml(t.id)}">
+        <div class="barter-card-body">
+          <div class="barter-card-head">
+            <span class="barter-gain-name">${escapeHtml(gainName)}${limitTag}</span>
+            <span class="barter-gain-count">×${t.gainCount}</span>
+          </div>
+          <div class="barter-card-desc">${renderInlineRichHtml(reg, gainDesc, false)}</div>
+          ${t.noteKey ? `<div class="barter-card-note">${renderInlineRichHtml(reg, reg.t(t.noteKey), false)}</div>` : ''}
+        </div>
+        <div class="barter-card-foot">
+          <span class="barter-cost${enough ? ' is-enough' : ' is-short'}">${escapeHtml(costName)} <span class="barter-cost-have">${have}</span>/${t.costCount}</span>
+          <button type="button" class="barter-swap-btn" data-trade-id="${escapeHtml(t.id)}" ${enough && !soldOut ? '' : 'disabled'}>${escapeHtml(btnLabel)}</button>
+        </div>
+      </article>`;
+    })
+    .join('');
+
+  return { summaryText, cardsHtml };
+}
+
+
+/** 莉娜动态急需与轮换货架补充视图（零边框暖沙急需标签） */
+export function buildLinaDynamicView(engine: GameEngine): { html: string; tradeIds: string[] } {
+  const reg = engine.reg;
+  const s = engine.store.getState();
+  refreshNpcDynamic(engine);
+  const dyn = engine.store.getState().npcDynamic;
+  const demands = dyn.linaDemandIds;
+  const offers = dyn.linaOfferIds.filter((id) => reg.items.tryGet(id));
+  if (offers.length === 0) return { html: '', tradeIds: [] };
+
+  const trades: Array<{ id: string; costItem: string; costCount: number; gainItem: string; gainCount: number }> = [];
+  offers.forEach((itemId, idx) => {
+    const itemDef = reg.items.get(itemId);
+    const weightCost = Math.max(1, Math.round((itemDef.weight || 0.2) * 2));
+    // 找一个玩家容易持有的兑换材料：魔石碎屑/碎布料/干粮
+    const costCandidates = ['stone_shard', 'mat_cloth', 'mat_tape', 'rations', 'mat_dust'];
+    const costItem = costCandidates[(idx + itemId.length) % costCandidates.length];
+    const demanded = demands.includes(costItem);
+    const baseCount = Math.max(1, Math.min(3, Math.ceil(weightCost + itemDef.rarity.length / 5)));
+    const costCount = demanded ? Math.max(1, Math.ceil(baseCount * 0.62)) : baseCount;
+    trades.push({ id: `lina_dyn_${idx}_${itemId}`, costItem, costCount, gainItem: itemId, gainCount: itemId === 'parcel_old' ? 1 : itemId === 'mat_cloth' || itemId === 'mat_tape' ? 2 : 1 });
+  });
+
+  const demandNames = demands.map((id) => escapeHtml(reg.t(reg.items.get(id).nameKey))).join(' · ');
+  const cardsHtml = trades
+    .map((t) => {
+      const have = s.inventory[t.costItem] ?? 0;
+      const enough = have >= t.costCount;
+      const costName = reg.t(reg.items.get(t.costItem).nameKey);
+      const gainItem = reg.items.get(t.gainItem);
+      const isDemandedGain = demands.includes(t.costItem);
+      const urgentTag = isDemandedGain ? '<span class="barter-urgent-tag">急需 · 1.6x</span>' : '';
+      return `<article class="barter-card barter-card-flat" data-rarity="${gainItem.rarity}">
+        <div class="barter-card-body">
+          <div class="barter-card-head">
+            <span class="barter-gain-name">${escapeHtml(reg.t(gainItem.nameKey))}</span>
+            <span class="barter-gain-count">×${t.gainCount}</span>
+          </div>
+          <div class="barter-card-desc">${escapeHtml(reg.t(gainItem.descKey))}</div>
+        </div>
+        <div class="barter-card-foot">
+          <span class="barter-cost${enough ? ' is-enough' : ' is-short'}">${urgentTag}${escapeHtml(costName)} <span class="barter-cost-have">${have}</span>/${t.costCount}</span>
+          <button type="button" class="barter-swap-btn" data-lina-trade="${escapeHtml(t.id)}" ${enough ? '' : 'disabled'}>${enough ? '交换' : '不足'}</button>
+        </div>
+      </article>`;
+    })
+    .join('');
+
+  const parcelCount = s.inventory.parcel_old ?? 0;
+  return {
+    html: `
+      <div class="barter-dyn-section">
+        <div class="barter-dyn-head">
+          <span>莉娜今日轮换货架</span>
+          <span class="barter-dyn-demand">今日急需：${demandNames || '暂无'}</span>
+        </div>
+        <div class="barter-grid">${cardsHtml}</div>
+        <div class="barter-parcel-row">
+          <span>旧快递包裹：${parcelCount} 个（可拆出物资、布料或灾变残页）</span>
+          <button type="button" class="hc-btn is-small" data-open-parcel="1" ${parcelCount > 0 ? '' : 'disabled'}>拆开一个</button>
+        </div>
+      </div>
+    `,
+    tradeIds: trades.map((t) => `${t.id}|${t.costItem}|${t.costCount}|${t.gainItem}|${t.gainCount}`),
+  };
+}
+
+
+function buildLinaDynamicViewWithItems(engine: GameEngine, gainItem: string, idx: number): { costItem: string; costCount: number; gainItem: string; gainCount: number } | null {
+  const s = engine.store.getState();
+  const reg = engine.reg;
+  const itemDef = reg.items.tryGet(gainItem);
+  if (!itemDef) return null;
+  const weightCost = Math.max(1, Math.round((itemDef.weight || 0.2) * 2));
+  const costCandidates = ['stone_shard', 'mat_cloth', 'mat_tape', 'rations', 'mat_dust'];
+  const costItem = costCandidates[(idx + gainItem.length) % costCandidates.length];
+  const demanded = s.npcDynamic.linaDemandIds.includes(costItem);
+  const baseCount = Math.max(1, Math.min(3, Math.ceil(weightCost + itemDef.rarity.length / 5)));
+  const costCount = demanded ? Math.max(1, Math.ceil(baseCount * 0.62)) : baseCount;
+  const gainCount = gainItem === 'parcel_old' ? 1 : gainItem === 'mat_cloth' || gainItem === 'mat_tape' ? 2 : 1;
+  return { costItem, costCount, gainItem, gainCount };
+}
+
+/** 莉娜以物易物弹窗：2 列扁平货架卡片 + 顶部持有材料汇总条 */
+export function openBarterModal(host: ModalHost, engine: GameEngine): void {
+  host.openModal((body, close) => {
+    const reg = engine.reg;
+    const render = () => {
+      const { summaryText, cardsHtml } = buildBarterView(engine);
+
+      body.innerHTML = `
+        <div class="modal-head">
+          <h2>${escapeHtml(reg.t('npc.hall.lina.barter'))}</h2>
+          <button type="button" class="link-btn" data-close="1">${escapeHtml(reg.t('ui.menu.close'))}</button>
+        </div>
+        <div class="barter-holdings">${escapeHtml(summaryText)}</div>
+        <div class="barter-grid">${cardsHtml}</div>
+        <div id="lina-dyn-slot">${buildLinaDynamicView(engine).html}</div>`;
+
+      body.querySelector('[data-close]')?.addEventListener('click', close);
+      body.querySelectorAll<HTMLButtonElement>('[data-lina-trade]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const id = btn.dataset.linaTrade!;
+          const idx = Number(id.split('_')[2]);
+          const itemId = id.split('_').slice(3).join('_');
+          const dynInfo = buildLinaDynamicViewWithItems(engine, itemId, idx);
+          if (dynInfo && (engine.store.getState().inventory[dynInfo.costItem] ?? 0) >= dynInfo.costCount) {
+            engine.effects.dispatch([
+              { type: 'removeItem', itemId: dynInfo.costItem, count: dynInfo.costCount },
+              { type: 'addItem', itemId: dynInfo.gainItem, count: dynInfo.gainCount },
+              { type: 'modifyNpcAttitude', npcId: 'lina', delta: 1, source: 'lina_barter' },
+            ]);
+            engine.bus.emit('BARTER_VIEW_REFRESH', {});
+            render();
+          }
+        });
+      });
+      body.querySelector('[data-open-parcel]')?.addEventListener('click', () => {
+        openOldParcel(engine);
+        render();
+      });
+      body.querySelectorAll<HTMLButtonElement>('.barter-swap-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          if (btn.disabled) return;
+          engine.dispatch({ type: 'BARTER_ITEM', tradeId: btn.dataset.tradeId! });
+          render();
+        });
+      });
+    };
+    render();
+  });
+}
+
+/** 赠送礼物弹窗：列出背包中可赠送物品（草莓牛奶、系着丝带的服装礼盒等） */
+export function openGiftModal(host: ModalHost, engine: GameEngine): void {
+  host.openModal((body, close) => {
+    const reg = engine.reg;
+    const render = () => {
+      const s = engine.store.getState();
+      const entries = Object.entries(s.inventory ?? {})
+        .filter(([, n]) => n > 0)
+        .filter(([id]) => {
+          const item = reg.items.tryGet(id);
+          return item && ((item.tags ?? []).includes('giftable') || id === 'item_wrapped_dress_box');
+        })
+        .sort(([a], [b]) => a.localeCompare(b));
+
+      const rows = entries
+        .map(([id, n]) => {
+          const name = getItemDisplayName(reg, s, id);
+          const rarity = itemRarityOf(engine, s, id);
+          return `<div class="gift-row" ${rarityAttr(rarity)} data-item-id="${escapeHtml(id)}">
+            <div class="gift-row-text">
+              <span class="gift-row-name">${escapeHtml(name)}</span>
+              <span class="gift-row-meta"><span class="storage-count">×${n}</span></span>
+            </div>
+            <button type="button" class="choice-row gift-give-btn" data-gift-item="${escapeHtml(id)}">
+              <span class="choice-label">${escapeHtml(reg.t('equipment.gift.give'))}</span>
+            </button>
+          </div>`;
+        })
+        .join('') || `<div class="storage-empty">${escapeHtml(reg.t('equipment.gift.empty'))}</div>`;
+
+      body.innerHTML = `
+        <div class="modal-head">
+          <h2>${escapeHtml(reg.t('equipment.gift.title'))}</h2>
+          <button type="button" class="link-btn" data-close="1">${escapeHtml(reg.t('ui.menu.close'))}</button>
+        </div>
+        <div class="gift-list">${rows}</div>`;
+
+      body.querySelector('[data-close]')?.addEventListener('click', close);
+      body.querySelectorAll<HTMLButtonElement>('.gift-give-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const itemId = btn.dataset.giftItem!;
+          engine.dispatch({ type: 'GIVE_GIFT', itemId });
+          if (itemId === 'item_wrapped_dress_box') close();
+          else render();
+        });
+      });
+    };
+    render();
+  });
+}

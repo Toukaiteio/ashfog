@@ -1,6 +1,7 @@
 import type { Condition, EventPayloadMap, EventType, GameState } from './types';
 import type { ContentRegistry } from './Registry';
 import { createNpcRuntimeState, isNpcPermanentlyRemoved } from './npc/state';
+import { getTideInfo } from './exploration/tide';
 
 function compare(actual: unknown, op: string, expected: unknown): boolean {
   switch (op) {
@@ -44,10 +45,12 @@ export function evaluateCondition(cond: Condition, ctx: ConditionContext): boole
   if ('hasTag' in cond) return state.tags.includes(cond.hasTag);
   if ('hasItem' in cond) return (state.inventory[cond.hasItem] ?? 0) >= (cond.count ?? 1);
   if ('flag' in cond) return compare(state.flags[cond.flag] ?? false, 'eq', cond.equals);
-  if ('npcAffection' in cond) {
-    const def = ctx.reg?.npcs.tryGet(cond.npcAffection);
-    const runtime = state.npcs[cond.npcAffection] ?? (def ? createNpcRuntimeState(def) : undefined);
-    return runtime ? compare(runtime.affection, cond.op, cond.value) : false;
+  if ('npcAffection' in cond || 'npcAttitude' in cond) {
+    const npcId = 'npcAffection' in cond ? cond.npcAffection : cond.npcAttitude;
+    const def = ctx.reg?.npcs.tryGet(npcId);
+    const runtime = state.npcs[npcId] ?? (def ? createNpcRuntimeState(def) : undefined);
+    const value = runtime ? (typeof runtime.attitude === 'number' ? runtime.attitude : runtime.affection) : 0;
+    return runtime ? compare(value, cond.op, cond.value) : false;
   }
   if ('npcRomanceable' in cond) {
     const def = ctx.reg?.npcs.tryGet(cond.npcRomanceable);
@@ -64,6 +67,27 @@ export function evaluateCondition(cond: Condition, ctx: ConditionContext): boole
   if ('isCompanion' in cond) {
     const runtime = state.npcs[cond.isCompanion];
     return !isNpcPermanentlyRemoved(state, cond.isCompanion) && (runtime?.isCompanion ?? false) === (cond.equals ?? true);
+  }
+  if ('questStatus' in cond) {
+    return state.quests?.[cond.questStatus.questId]?.status === cond.questStatus.equals;
+  }
+  if ('cooldownReady' in cond) {
+    const last = Number(state.flags[cond.cooldownReady.key] ?? state.player.flags[cond.cooldownReady.key] ?? -1000000);
+    return state.time - last >= cond.cooldownReady.minutes;
+  }
+  if ('regionExploration' in cond) {
+    return compare(state.regionIntel?.[cond.regionExploration.regionId]?.exploration ?? 0, cond.regionExploration.op, cond.regionExploration.value);
+  }
+  if ('knowsSpell' in cond) {
+    return (state.learnedSpells ?? []).includes(cond.knowsSpell);
+  }
+  if ('tidePhase' in cond) {
+    return getTideInfo(state.time).phase === cond.tidePhase;
+  }
+  if ('dayLimitReady' in cond) {
+    const day = Math.floor(state.time / 1440) + 1;
+    const last = Number(state.player.flags[cond.dayLimitReady] ?? state.flags[cond.dayLimitReady] ?? 0);
+    return last !== day;
   }
   if ('hasFlag' in cond) {
     return compare(state.player.flags[cond.hasFlag] ?? false, 'eq', cond.equals ?? true);
@@ -117,7 +141,13 @@ export function explainCondition(
     return reg.t('ui.reason.need_item', { name });
   }
   if ('flag' in cond) return evaluateCondition(cond, { state, reg }) ? null : reg.t('ui.reason.unmet');
-  if ('npcAffection' in cond) {
+  if ('npcAffection' in cond || 'npcAttitude' in cond) {
+    return evaluateCondition(cond, { state, reg }) ? null : reg.t('ui.reason.unmet');
+  }
+  if ('tidePhase' in cond) {
+    return evaluateCondition(cond, { state, reg }) ? null : reg.t(`explore.tide.${cond.tidePhase}`);
+  }
+  if ('dayLimitReady' in cond) {
     return evaluateCondition(cond, { state, reg }) ? null : reg.t('ui.reason.unmet');
   }
   if ('npcRomanceable' in cond) {
@@ -129,7 +159,7 @@ export function explainCondition(
   if ('npcRemoved' in cond) {
     return evaluateCondition(cond, { state, reg }) ? null : reg.t('ui.reason.unmet');
   }
-  if ('isCompanion' in cond) {
+  if ('isCompanion' in cond || 'knowsSpell' in cond || 'regionExploration' in cond || 'cooldownReady' in cond || 'questStatus' in cond) {
     return evaluateCondition(cond, { state, reg }) ? null : reg.t('ui.reason.unmet');
   }
   if ('hasFlag' in cond) {

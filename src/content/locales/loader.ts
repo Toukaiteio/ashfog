@@ -11,6 +11,9 @@ const ROOT_NAMESPACE_ALIASES: Readonly<Record<string, string>> = {
   world: 'world',
   npcs: 'npc',
   achievements: 'achievement',
+  quests: 'quest',
+  buffs: 'buff',
+  equipment: 'equipment',
 };
 
 export interface LocaleModuleInput {

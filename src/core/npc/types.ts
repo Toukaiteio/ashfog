@@ -1,8 +1,20 @@
+import type { AttitudeCapId, AttitudeStageId } from '../relationship/AttitudeSystem';
+
 export type NpcGender = 'male' | 'female' | 'other';
 
-export type NpcRelationship = 'stranger' | 'acquaintance' | 'friend' | 'close' | 'partner' | 'disliked';
+/** 旧存档兼容保留旧关系值；新系统统一写入态度阶段 id */
+export type NpcRelationship =
+  | 'friend'
+  | 'above_friend'
+  | 'like'
+  | 'adore'
+  | 'stranger'
+  | 'acquaintance'
+  | 'close'
+  | 'partner'
+  | 'disliked';
 
-export type NpcStatus = 'normal' | 'missing' | 'injured' | 'dead' | 'estranged';
+export type NpcStatus = 'normal' | 'missing' | 'injured' | 'dead' | 'estranged' | 'coma';
 
 /**
  * NPC 静态定义（纯数据，注册于 src/content/npcs/*.ts）。
@@ -21,12 +33,21 @@ export interface NpcDefinition {
 
 /**
  * NPC 运行时状态（随存档序列化）。
- * affection 范围 -50 ~ 100，relationship 由好感度与 romanceable 自动推导（<= -20 为 disliked）。
+ * 态度系统：attitude 为 0~100 的内部小数，unlockedCaps 记录单向上限锁；
+ * affection / relationship 为兼容旧接口的镜像字段（affection = floor(attitude)，relationship = 阶段 id）。
  */
 export interface NpcRuntimeState {
   id: string;
   met: boolean;
+  /** 单向态度值（0~100，内部保留小数） */
+  attitude: number;
+  /** 当前态度阶段（friend / above_friend / like / adore） */
+  attitudeStage: AttitudeStageId;
+  /** 各上限锁解锁状态（cap_friend_60 / cap_like_95 / 预留 cap_above_70） */
+  unlockedCaps: Partial<Record<AttitudeCapId, boolean>> & Record<string, boolean>;
+  /** 兼容旧接口：态度展示整数（floor(attitude)） */
   affection: number;
+  /** 与 attitudeStage 同步的阶段 id（兼容旧字段名） */
   relationship: NpcRelationship;
   /** 当前是否同行 */
   isCompanion: boolean;

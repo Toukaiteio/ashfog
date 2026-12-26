@@ -6,6 +6,12 @@
 import type { NpcRuntimeState, NpcStatus } from './npc/types';
 import type { HudModule } from './defaults';
 import type { CodexState } from './glossary';
+import type { QuestProgress, QuestStatus, QuestUpdateAction } from './quests';
+import type { ActiveBuff } from './buffs';
+import type { RegionIntelState } from './exploration';
+import type { CombatState } from './combat';
+import type { LocationCardProgress } from './exploration/cards';
+import type { AttitudeCapId } from './relationship/AttitudeSystem';
 
 export type ToneColor = 'neutral' | 'safe' | 'warn' | 'danger' | 'arcane';
 
@@ -37,10 +43,17 @@ export type Condition =
   | { hasItem: string; count?: number }
   | { flag: string; equals: boolean | number | string }
   | { npcAffection: string; op: StatOp; value: number }
+  | { npcAttitude: string; op: StatOp; value: number }
   | { npcRomanceable: string; equals?: boolean }
   | { npcStatus: string; equals: NpcStatus }
   | { npcRemoved: string; equals?: boolean }
   | { isCompanion: string; equals?: boolean }
+  | { knowsSpell: string }
+  | { regionExploration: { regionId: string; op: StatOp; value: number } }
+  | { cooldownReady: { key: string; minutes: number } }
+  | { questStatus: { questId: string; equals: QuestStatus } }
+  | { tidePhase: 'dawn' | 'noon' | 'dusk' | 'night' }
+  | { dayLimitReady: string }
   | { hasFlag: string; equals?: FlagValue }
   | { phase: 'prologue' | 'world' }
   | { event: { path: string; op: StatOp; value: number | string | boolean } };
@@ -54,14 +67,41 @@ export type Effect =
   | { type: 'advanceTime'; minutes: number }
   | { type: 'setFlag'; key: string; value: boolean | number | string; scope?: 'player' | 'world' }
   | { type: 'gotoNode'; nodeId: string }
-  | { type: 'emitLog'; key?: string; keys?: string[]; style?: LogStyle; params?: Record<string, string | number> }
+  | { type: 'emitLog'; key?: string; keys?: string[]; style?: LogStyle; params?: Record<string, string | number>; clearBefore?: boolean }
   | { type: 'feedback'; kind: 'shake' | 'flash' | 'pop'; tone?: ToneColor }
-  | { type: 'modifyNpcAffection'; npcId: string; delta?: number; set?: number }
+  | { type: 'modifyNpcAffection'; npcId: string; delta?: number; set?: number; canDemote?: boolean; source?: string }
+  | { type: 'modifyNpcAttitude'; npcId: string; delta?: number; set?: number; canDemote?: boolean; source?: string }
+  | { type: 'unlockNpcCap'; npcId: string; capId: AttitudeCapId }
+  | {
+      type: 'attitudeCounter';
+      npcId: string;
+      counter: string;
+      delta?: number;
+      capId?: AttitudeCapId;
+      unlockLogKeys?: string[];
+      unlockLogStyle?: LogStyle;
+    }
   | { type: 'setNpcMet'; npcId: string; met?: boolean }
   | { type: 'setNpcStatus'; npcId: string; status: NpcStatus }
   | { type: 'setNpcCompanion'; npcId: string; isCompanion: boolean }
   | { type: 'removeNpcPermanently'; npcId: string }
   | { type: 'unlockAchievement'; id: string }
+  | { type: 'acceptQuest'; questId: string }
+  | { type: 'completeQuest'; questId: string }
+  | { type: 'failQuest'; questId: string }
+  | { type: 'addBuff'; buffId: string }
+  | { type: 'equipItem'; itemId: string }
+  | { type: 'unequipItem'; slot: EquipSlot }
+  | { type: 'grantNoahBag' }
+  | { type: 'setEquipmentDurability'; slot: EquipSlot; durability: number }
+  | { type: 'sleepUntilMorning' }
+  | { type: 'removeBuff'; buffId: string }
+  | { type: 'modifyLampFuel'; hours: number }
+  | { type: 'modifyNoahCorruption'; delta?: number; set?: number }
+  | { type: 'learnSpell'; spellId: string }
+  | { type: 'updateRegionIntel'; regionId: string; intelLevel?: 'unknown' | 'rumored' | 'visited'; exploration?: number; rumoredFog?: 'low' | 'mid' | 'high'; noteKey?: string }
+  | { type: 'startCombat'; enemyId: string; initialDamage?: number }
+  | { type: 'exploreOutskirts' }
   | { type: 'setPlayerName'; name: string }
   | { type: 'unlockHudModules'; modules: HudModule[] }
   | { type: 'setObjective'; textKey: string }
@@ -79,6 +119,12 @@ export interface BadgeView {
 export interface EventChoice {
   id: string;
   labelKey: string;
+  /** 选项涉及的相关人物 NPC id（主人物）；渲染层会在选项上标注人物名 */
+  npcId?: string;
+  /** 选项涉及多位相关人物时追加标注 */
+  npcIds?: string[];
+  /** 会推动剧情发展（场景跳转 / 不可逆分支决策）：渲染层在选项右侧追加箭头装饰 */
+  advancesStory?: boolean;
   condition?: Condition;
   /** 条件不满足时是否仍以禁用态显示（显示“需要：xxx”标签） */
   showWhenLocked?: boolean;
@@ -92,6 +138,10 @@ export interface EventChoice {
   echoLog?: boolean;
   /** 可选：重大影响警告标签文案 key（扁平暗锈红样式展示在选项按钮内） */
   warningKey?: string;
+  /** 可选：在条件分支中执行的效果（纯数据驱动，避免拆成多个同文案选项） */
+  conditionalEffects?: Array<{ condition: Condition; effects: Effect[] }>;
+  /** 可选：点击后由 UI 打开对应功能面板（storage 储物箱 / barter 以物易物） */
+  openPanel?: 'storage' | 'barter' | 'gift';
   effects: Effect[];
 }
 
@@ -128,6 +178,8 @@ export interface NodeExit {
   targetNodeId?: string;
   condition?: Condition;
   lockedLabelKey?: string;
+  /** 可选：未实装区域点击占位文案 key（配置后出口可点击，仅追加该提示日志不跳转） */
+  placeholderKey?: string;
 }
 
 export interface NodeWorldInfo {
@@ -154,6 +206,8 @@ export interface EventNode {
   guidanceMobileKey?: string;
   titleKey: string;
   phase: 'prologue' | 'world';
+  /** 可选：节点正文日志样式（缺省 prologue 为 narrative、world 为 system） */
+  bodyLogStyle?: LogStyle;
   world?: NodeWorldInfo;
   textKeys: string[];
   /** 条件正文分支：首个 condition 命中的分支完整替代 textKeys 作为本节点开场正文 */
@@ -186,6 +240,26 @@ export interface StatDef {
   order: number;
 }
 
+export type ItemRarity = 'common' | 'practical' | 'rare' | 'unique';
+
+export type EquipSlot = 'hand' | 'backpack' | 'outerwear' | 'top' | 'bottom' | 'shoes' | 'accessory';
+
+export interface EquipmentStats {
+  defense?: number;
+  antiCorruptionRate?: number;
+  attack?: number;
+  extraSlots?: number;
+  innerWeightReduction?: number;
+}
+
+export interface EquippedItemState {
+  itemId: string;
+  durability: number;
+  maxDurability: number;
+  /** 诺亚的包等容器型装备附带：包内物品计数 */
+  contents?: Record<string, number>;
+}
+
 export interface ItemDef {
   id: string;
   nameKey: string;
@@ -200,8 +274,23 @@ export interface ItemDef {
   icon?: string;
   /** 分类/用途标签（如 giftable 表示可作为礼物赠送） */
   tags?: string[];
+  /** 稀有度（所有物品必填） */
+  rarity: ItemRarity;
+  /** 物品大类：equipment 表示可装备到对应槽位，gift/easter_egg 表示彩蛋礼物 */
+  category?: 'consumable' | 'material' | 'quest' | 'gift' | 'easter_egg' | 'equipment';
+  /** 装备槽位与基础耐久（仅 category === 'equipment' 时有效） */
+  slot?: EquipSlot;
+  durability?: number;
+  maxDurability?: number;
+  stats?: EquipmentStats;
   /** 声明式使用效果：在背包点击即可触发（纯数据驱动） */
   useEffects?: Effect[];
+  /** 可选：检视互动（在背包物品详情中点击「查看 / 闻一下」触发，不消耗物品） */
+  inspectAction?: {
+    labelKey: string;
+    logKey?: string;
+    effects?: Effect[];
+  };
 }
 
 export interface TagDef {
@@ -227,6 +316,7 @@ export type EventPayloadMap = {
   TEXT_RENDER_REQUEST: { entry: LogEntry };
   TRIGGER_FIRED: { triggerId: string; event: string };
   LOG_APPENDED: { entry: LogEntry };
+  LOG_CLEARED: Record<string, never>;
   SAVE_COMPLETED: { slotId: string };
   LOAD_COMPLETED: { slotId: string };
   FEEDBACK_SHAKE: { target?: string };
@@ -237,7 +327,33 @@ export type EventPayloadMap = {
   CODEX_UPDATED: { entryId: string; isNew: boolean; stageId?: string };
   CODEX_READ: { entryId: string };
   ACHIEVEMENT_UNLOCKED: { achievementId: string; hidden: boolean };
+  QUEST_UPDATED: { questId: string; action: QuestUpdateAction };
+  BUFFS_UPDATED: Record<string, never>;
+  LAMP_FUEL_CHANGED: { hours: number };
+  NOAH_CORRUPTION_CHANGED: { value: number; delta: number };
+  NOAH_READY_TO_WAKE: Record<string, never>;
+  NOAH_WOKE_UP: Record<string, never>;
+  COMBAT_STARTED: { enemyId: string };
+  COMBAT_ENDED: { result: 'victory' | 'retreat' | 'defeat' };
+  CARD_TOGGLED: { cardId: string };
+  CARD_REVEALED: { cardId: string };
+  MAGIC_CAST: Record<string, never>;
+  COMBAT_TURN: { round: number; log: string[] };
+  COMBAT_FEEDBACK: { shake?: 'enemy' | 'player'; float?: string; sound?: 'combat_hit' | 'magic_cast' | 'toast_unlock' };
+  EXPLORE_CARD_RESOLVED: { cardId: string; choiceId: string };
+  EXPLORE_CARD_ADVANCED: Record<string, never>;
+  EXPLORE_RETREAT: { regionId: string };
+  CRAFT_COMPLETED: { recipeId: string; coatRestored: boolean };
+  LORE_FRAGMENT_GAINED: { fragmentId: string };
+  EXPLORE_CARD_ADVANCE: Record<string, never>;
+  REGION_INTEL_UPDATED: { regionId: string };
   CINEMATIC_BLACKOUT: { duration: number };
+  UI_TOAST: { textKey: string };
+  NPC_ECO_CHANGED: Record<string, unknown>;
+  BARTER_VIEW_REFRESH: Record<string, unknown>;
+  EVAC_STAGE_CHANGED: { stage: number };
+  EXILE_STARTED: Record<string, unknown>;
+  SLEPT_WITH_VIGIL: { mode: string; prevTime: number };
 };
 
 export type EventType = keyof EventPayloadMap;
@@ -256,6 +372,7 @@ export const EVENT_TYPES: EventType[] = [
   'TEXT_RENDER_REQUEST',
   'TRIGGER_FIRED',
   'LOG_APPENDED',
+  'LOG_CLEARED',
   'SAVE_COMPLETED',
   'LOAD_COMPLETED',
   'FEEDBACK_SHAKE',
@@ -266,7 +383,27 @@ export const EVENT_TYPES: EventType[] = [
   'CODEX_UPDATED',
   'CODEX_READ',
   'ACHIEVEMENT_UNLOCKED',
+  'QUEST_UPDATED',
+  'BUFFS_UPDATED',
+  'LAMP_FUEL_CHANGED',
+  'NOAH_CORRUPTION_CHANGED',
+  'NOAH_READY_TO_WAKE',
+  'NOAH_WOKE_UP',
+  'COMBAT_STARTED',
+  'COMBAT_ENDED',
+  'CARD_TOGGLED',
+  'CARD_REVEALED',
+  'MAGIC_CAST',
+  'COMBAT_TURN',
+  'COMBAT_FEEDBACK',
+  'EXPLORE_CARD_RESOLVED',
+  'EXPLORE_CARD_ADVANCED',
+  'EXPLORE_RETREAT',
+  'CRAFT_COMPLETED',
+  'LORE_FRAGMENT_GAINED',
+  'REGION_INTEL_UPDATED',
   'CINEMATIC_BLACKOUT',
+  'UI_TOAST', 'NPC_ECO_CHANGED', 'EVAC_STAGE_CHANGED', 'EXILE_STARTED', 'SLEPT_WITH_VIGIL', 'BARTER_VIEW_REFRESH',
 ];
 
 export interface TriggerDef {
@@ -292,6 +429,13 @@ export interface PlayerState {
   flags: Record<string, FlagValue>;
 }
 
+export interface ItemStack {
+  itemId: string;
+  count: number;
+}
+
+export type ItemContainerId = 'inventory' | 'bag' | 'storage';
+
 export interface GameState {
   schemaVersion: number;
   runId: string;
@@ -310,8 +454,74 @@ export interface GameState {
   codex: CodexState;
   /** 已解锁成就：achievementId -> 解锁时间（游戏内分钟数） */
   achievements: Record<string, { unlockedAt: number }>;
+  /** 任务进度：questId -> { status, acceptedAt, completedAt? } */
+  quests: Record<string, QuestProgress>;
+  /** 当前激活的 Buff 列表 */
+  buffs: ActiveBuff[];
+  /** 宿舍楼魔石灯剩余续航小时数 */
+  dormLampFuelHours: number;
+  /** 诺亚体内灰雾污染（0~100） */
+  noahCorruption: number;
+  /** 宿舍储物箱物品（40 格容量） */
+  storage: Record<string, number>;
+  /** 储物箱格位顺序：itemId -> 0..39 格位索引（用户拖拽到哪就放哪，不自动排序） */
+  storagePositions?: Record<string, number>;
+  /** 已学魔法 ID 列表 */
+  learnedSpells: string[];
+  /** 各区域情报与探索度 */
+  regionIntel: Record<string, RegionIntelState>;
+  /** 当前回合制战斗状态（null 表示非战斗状态） */
+  combat: CombatState | null;
+  /** 地点卡片探索进度（卡片 id -> 状态） */
+  locationCards: Record<string, LocationCardProgress>;
+  /** 野外单卡事件流卡堆状态（进入野外区域时生成，离开清空） */
+  exploreDeck: import('./exploration/ExploreDeckEngine').ExploreDeckState | null;
+  /** 双层级事件卡堆（批次A架构） */
+  exploreDeckV2: import('./systems/deckEngineV2').ExploreDeckStateV2 | null;
+  /** 轻构筑：2 主动术式槽 + 1 被动技巧槽（随身，不绑宿舍） */
+  archetypeSlots: { actives: string[]; passive: string };
+  /** 三位 NPC 动态生态状态 */
+  npcDynamic: import('./systems/config').NpcDynamicState;
+  /** 图鉴：魔物解析计数 */
+  enemyAnalysis: Record<string, import('./systems/config').EnemyAnalysisEntry>;
+  /** 图鉴：灾变残页持有（flag 计数或直接持有 fragmentId 集合） */
+  loreFragments: string[];
+  /** 守夜档位（入夜休息前选择：lit / dim / dark） */
+  vigilLight: 'lit' | 'dim' | 'dark' | null;
+  /** 探索度 100% 解锁的随身特质（跨房间永久保留） */
+  playerTraits?: import('./systems/config').TraitId[];
+  /** 累计探索趟数（cooldownRuns 冷却参考） */
+  exploreRunCount?: number;
+  /** 卡片 -> 上次出现趟数 */
+  exploreCardCooldowns?: Record<string, number>;
+  /** 已发放 50% 补给的区域 */
+  regionRewards50?: string[];
+  /** 结界衰减与撤离阶段：0 日常 1 征兆 2 通知说明 3 打包整备 4 离楼 5 暴露 6 分流 7 失散 8 流亡 */
+  evacStep?: number;
+  evacOmenSeenCount?: number;
+  evacOmenLastDay?: number;
+  evacDoorKnockDone?: boolean;
+  evacBriefDone?: boolean;
+  /** 上次触发驻地突发卡的日期 */
+  lastFootholdDeckDay?: number;
   stats: Record<string, number>;
   inventory: Record<string, number>;
+  /** 当前穿戴的 7 个装备槽位（无装备时对应键缺省） */
+  equipment: Partial<Record<EquipSlot, EquippedItemState>>;
+  /** 当前已装备在 backpack 槽位的背包内部物品（独立子空间，最多 6 格） */
+  bagContents: Record<string, number>;
+  /** 主背包堆叠布局（支持同物品多格拆分；缺省由 inventory 计数表归一化生成） */
+  inventoryStacks?: ItemStack[];
+  /** 诺亚的包 6 格堆叠布局（支持同物品多格拆分） */
+  bagStacks?: ItemStack[];
+  /** 储物箱 40 格固定堆叠布局（支持同物品多格拆分与精确落位） */
+  storageSlots?: Array<ItemStack | null>;
+  /** 当天向诺亚送出女装礼盒的游戏日（用于隔日清晨触发） */
+  noahDressGiftedDay?: number;
+  /** 与诺亚入夜长谈累计次数（同时镜像至 player.flags / npc.flags） */
+  noahDeepTalkCount?: number;
+  /** 与诺亚共同高危探索安全撤离累计次数（预留计数钩子） */
+  noahCoopSurviveCount?: number;
   tags: string[];
   flags: Record<string, FlagValue>;
   triggeredOnce: string[];
@@ -330,9 +540,32 @@ export type Command =
   | { type: 'CONTINUE_GAME' }
   | { type: 'TRAVEL'; nodeId: string }
   | { type: 'USE_ITEM'; itemId: string; count?: number }
+  | { type: 'EQUIP_ITEM'; itemId: string }
+  | { type: 'UNEQUIP_ITEM'; slot: EquipSlot }
+  | { type: 'MOVE_ITEM'; itemId: string; from: ItemContainerId; to: ItemContainerId; count?: number; fromSlot?: number; toSlot?: number; targetItemId?: string; fromStack?: number; targetStack?: number; toEmptySlot?: boolean }
+  | { type: 'GIVE_GIFT'; itemId: string }
   | { type: 'SUBMIT_NAME'; name: string }
   | { type: 'MARK_CODEX_READ'; entryId: string }
-  | { type: 'MARK_ALL_CODEX_READ' };
+  | { type: 'MARK_ALL_CODEX_READ' }
+  | { type: 'PLACEHOLDER_EXIT'; placeholderKey: string }
+  | { type: 'INSPECT_ITEM'; itemId: string }
+  | { type: 'TRANSFER_ITEM'; itemId: string; toStorage: boolean; count?: number }
+  | { type: 'STORAGE_TRANSFER_ALL'; toStorage: boolean; container?: 'inventory' | 'bag' | 'storage' }
+  | { type: 'BARTER_ITEM'; tradeId: string }
+  | { type: 'COMBAT_ACTION'; action: 'attack' | 'spell' | 'defend' | 'item' | 'retreat'; spellId?: string; itemId?: string }
+  | { type: 'COMBAT_SUPPORT'; kind: 'mana' | 'distract' }
+  | { type: 'COMBAT_COVER' }
+  | { type: 'TOGGLE_CARD'; cardId: string }
+  | { type: 'CHOOSE_CARD'; cardId: string; choiceId: string }
+  | { type: 'COLLECT_REGION' }
+  | { type: 'EXPLORE_V2_CHOOSE'; choiceId: string }
+  | { type: 'EXPLORE_V2_ADVANCE' }
+  | { type: 'EXPLORE_V2_RETREAT' }
+  | { type: 'OPEN_EXPLORE_REGION'; regionId: string }
+  | { type: 'FOOTHOLD_DECK' }
+  | { type: 'SET_VIGIL'; mode: 'lit' | 'dim' | 'dark' }
+  | { type: 'SLEEP_VIGIL'; mode: 'lit' | 'dim' | 'dark' }
+  | { type: 'REFRESH_NPC_ECO' };
 
 export interface ScavengePoolEntry {
   itemId: string;

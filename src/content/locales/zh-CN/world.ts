@@ -83,6 +83,7 @@ const messages = {
     board_train: "搭乘列车前往奥兰市",
     settle_dorm: "在宿舍安顿下来",
     attend_ceremony: "前往中央广场参加开学典礼",
+    main_survive_campus: "在灰雾中活下去",
   },
   exit: {
     station: "边境驿站",
@@ -101,6 +102,8 @@ const messages = {
     central_plaza_rich: "[[中央广场|loc:central_plaza]]",
     dorm_area_rich: "[[学生宿舍区|loc:dorm_area]]",
     south_gate: "学院南门",
+    dorm_hall: "宿舍楼大厅",
+    teaching_corridor: "教学楼走廊",
   },
   exitStatus: {
     open: "可通行",

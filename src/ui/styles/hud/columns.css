@@ -1,0 +1,77 @@
+/* PC 三栏悬浮布局与分区标题 */
+.game-columns {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 260px minmax(0, 1fr) 260px;
+}
+
+.hud-col {
+  background: transparent;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  padding: 24px 20px;
+}
+
+.left-col {
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: #2E343B transparent;
+}
+
+.col-section {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  min-height: 0;
+}
+
+.left-col .col-section:not([hidden]) ~ .col-section:not([hidden]) {
+  margin-top: 26px;
+}
+
+.right-col .col-section:not([hidden]) ~ .col-section:not([hidden]) {
+  margin-top: 24px;
+}
+
+.col-section[hidden] {
+  display: none !important;
+}
+
+.col-caption {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 0 8px;
+  padding: 0;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.18em;
+  color: #8B949E;
+  line-height: 1.4;
+  border: 0;
+}
+
+.right-col .col-caption {
+  margin-bottom: 10px;
+  color: #8B949E;
+}
+
+.sec-rule {
+  flex: 1 1 auto;
+  height: 1px;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.sec-meta {
+  font-family: var(--font-num);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  color: #6E7781;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}

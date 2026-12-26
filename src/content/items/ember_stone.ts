@@ -5,6 +5,8 @@ const item: ItemDef = {
   kindKey: 'item.kind.fuel',
   nameKey: 'item.ember_stone.name',
   descKey: 'item.ember_stone.desc',
+  rarity: 'practical',
+  category: 'material',
   maxStack: 20,
   weight: 1,
   useEffects: [

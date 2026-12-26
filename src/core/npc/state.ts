@@ -1,50 +1,77 @@
 import type { GameState } from '../types';
 import type { NpcDefinition, NpcRelationship, NpcRuntimeState } from './types';
+import {
+  ATTITUDE_MAX,
+  ATTITUDE_MIN,
+  createDefaultUnlockedCaps,
+  ensureUnlockedCaps,
+  getAttitudeConfig,
+  getAttitudeStageId,
+  getEffectiveAttitudeCap,
+  refreshAttitudeRuntime,
+  type AttitudeCapId,
+} from '../relationship/AttitudeSystem';
 
-export const NPC_AFFECTION_MIN = -50;
-export const NPC_AFFECTION_MAX = 100;
+/** 旧常量保留导出（新态度值范围为 0~100） */
+export const NPC_AFFECTION_MIN = ATTITUDE_MIN;
+export const NPC_AFFECTION_MAX = ATTITUDE_MAX;
 
 export function clampNpcAffection(value: number): number {
   if (!Number.isFinite(value)) return 0;
-  return Math.max(NPC_AFFECTION_MIN, Math.min(NPC_AFFECTION_MAX, Math.round(value)));
+  return Math.max(ATTITUDE_MIN, Math.min(ATTITUDE_MAX, value));
 }
 
 /**
- * 好感阶段阈值：
- * - <= -20：disliked（讨厌）
- * - -19 ~ -1：stranger
- * - 0 ~ 29：acquaintance
- * - 30 ~ 59：friend
- * - 60 ~ 79：close
- * - >= 80 且 romanceable：partner（否则保持 close）
+ * 阶段阈值（兼容旧函数名）：
+ * 不传 unlockedCaps 时按纯数值区间返回态度阶段（60=above_friend, 70=like, 95=adore）。
  */
-export function relationshipForAffection(affection: number, romanceable: boolean): NpcRelationship {
-  if (affection <= -20) return 'disliked';
-  if (affection >= 80 && romanceable) return 'partner';
-  if (affection >= 60) return 'close';
-  if (affection >= 30) return 'friend';
-  if (affection >= 0) return 'acquaintance';
-  return 'stranger';
+export function relationshipForAffection(
+  value: number,
+  _romanceable = true,
+  unlockedCaps?: Record<string, boolean>,
+): NpcRelationship {
+  const caps = unlockedCaps ?? { cap_friend_60: true, cap_like_95: true };
+  return getAttitudeStageId(value, caps);
 }
 
 export function createNpcRuntimeState(def: NpcDefinition): NpcRuntimeState {
-  return {
+  const caps = createDefaultUnlockedCaps();
+  const initial = clampNpcAffection(def.initialAffection);
+  const runtime: NpcRuntimeState = {
     id: def.id,
     met: false,
-    affection: clampNpcAffection(def.initialAffection),
-    relationship: 'stranger',
+    attitude: initial,
+    attitudeStage: 'friend',
+    unlockedCaps: caps,
+    affection: Math.floor(initial),
+    relationship: 'friend',
     isCompanion: false,
     status: 'normal',
     permanentlyRemoved: false,
     flags: {},
   };
+  refreshAttitudeRuntime(runtime, getAttitudeConfig(def.id));
+  return runtime;
 }
 
+/**
+ * 同步态度阶段与旧镜像字段（affection / relationship）。
+ * 若 NPC 运行时尚未有 attitude，则从旧存档 affection 或定义初始值迁移。
+ */
 export function refreshNpcRelationship(def: NpcDefinition | undefined, runtime: NpcRuntimeState): NpcRuntimeState {
-  runtime.affection = clampNpcAffection(runtime.affection);
-  runtime.relationship = !runtime.met && runtime.affection > -20
-    ? 'stranger'
-    : relationshipForAffection(runtime.affection, def?.romanceable ?? false);
+  const npcId = runtime.id || def?.id;
+  const config = getAttitudeConfig(npcId);
+  if (typeof runtime.attitude !== 'number') {
+    const legacyAffection =
+      typeof runtime.affection === 'number' ? runtime.affection : def?.initialAffection ?? 0;
+    runtime.attitude = clampNpcAffection(legacyAffection);
+  }
+  runtime.unlockedCaps = ensureUnlockedCaps(runtime.unlockedCaps);
+  // 旧存档迁移：若态度值超过当前已解锁上限，则截断到当前上限
+  const effectiveCap = getEffectiveAttitudeCap(runtime.unlockedCaps, config);
+  if (!Number.isFinite(runtime.attitude)) runtime.attitude = 0;
+  if (runtime.attitude > effectiveCap) runtime.attitude = effectiveCap;
+  refreshAttitudeRuntime(runtime, config);
   return runtime;
 }
 
@@ -61,9 +88,6 @@ export function ensureNpcRuntime(
   }
   existing.id = def.id;
   existing.met = Boolean(existing.met);
-  existing.affection = clampNpcAffection(
-    typeof existing.affection === 'number' ? existing.affection : def.initialAffection,
-  );
   existing.isCompanion = Boolean(existing.isCompanion);
   if (!existing.status) existing.status = 'normal';
   existing.permanentlyRemoved = Boolean(existing.permanentlyRemoved);
@@ -71,7 +95,15 @@ export function ensureNpcRuntime(
     existing.isCompanion = false;
     if (existing.status === 'normal') existing.status = 'estranged';
   }
+  if (existing.status === 'missing' || existing.status === 'dead' || existing.status === 'coma') {
+    existing.isCompanion = false;
+  }
   if (!existing.flags || typeof existing.flags !== 'object') existing.flags = {};
+  existing.unlockedCaps = ensureUnlockedCaps(existing.unlockedCaps);
+  if (typeof existing.attitude !== 'number') {
+    const legacy = typeof existing.affection === 'number' ? existing.affection : def.initialAffection;
+    existing.attitude = clampNpcAffection(legacy);
+  }
   refreshNpcRelationship(def, existing);
   return existing;
 }
@@ -90,4 +122,9 @@ export function ensureAllNpcRuntimes(
   definitions: readonly NpcDefinition[],
 ): void {
   for (const def of definitions) ensureNpcRuntime(npcs, def);
+}
+
+/** 供其他模块使用：判断某上限是否解锁（类型安全包装） */
+export function isAttitudeCapUnlocked(runtime: NpcRuntimeState, capId: AttitudeCapId): boolean {
+  return ensureUnlockedCaps(runtime.unlockedCaps)[capId] === true;
 }

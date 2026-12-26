@@ -6,7 +6,6 @@ import {
   MemoryStorageAdapter,
   SaveManager,
 } from '../src/core';
-import type { SaveEnvelope } from '../src/core';
 import { richTextToPlain } from '../src/core/text/richTextParser';
 import { renderNpcRowsHtml } from '../src/ui/npcView';
 
@@ -137,7 +136,7 @@ describe('序章第二天五段式流程与决裂分支', () => {
     expect(reg.t(reg.nodes.get('awaken_corridor').textKeys[2])).toContain('那是诺亚的包');
   });
 
-  it('奶糖选项二：警告标签、好感 -99 钳制为 -50、关系讨厌、永久离场、隐藏成就「变态」、决裂分支全文无诺亚', () => {
+  it('奶糖选项二：警告标签、态度 -99 钳制为 0、永久离场、隐藏成就「变态」、决裂分支全文无诺亚', () => {
     const { engine, reg } = makeEngine();
     const unlocked: Array<{ achievementId: string; hidden: boolean }> = [];
     engine.bus.on('ACHIEVEMENT_UNLOCKED', (e) => unlocked.push(e));
@@ -157,8 +156,9 @@ describe('序章第二天五段式流程与决裂分支', () => {
     const logBefore = engine.store.getState().log.length;
     engine.dispatch({ type: 'CHOOSE', choiceId: 'candy_mouth' });
     const s = engine.store.getState();
-    expect(s.npcs.noah.affection).toBe(-50);
-    expect(s.npcs.noah.relationship).toBe('disliked');
+    expect(s.npcs.noah.affection).toBe(0);
+    expect(s.npcs.noah.attitude).toBe(0);
+    expect(s.npcs.noah.relationship).toBe('friend');
     expect(s.npcs.noah.permanentlyRemoved).toBe(true);
     expect(s.npcs.noah.isCompanion).toBe(false);
     expect(s.npcs.noah.status).toBe('estranged');
@@ -185,17 +185,22 @@ describe('序章第二天五段式流程与决裂分支', () => {
     ]);
     expect(engine.store.getState().npcs.noah).toMatchObject({
       isCompanion: false,
-      affection: -50,
+      affection: 0,
+      attitude: 0,
       status: 'estranged',
       permanentlyRemoved: true,
     });
 
-    // 决裂路线灾变：7 段公共 + 4 段分支 B，无任何「诺亚」
+    // 决裂路线灾变：独立的 3 段决裂昏迷文案（无 7 段公共文本），无任何「诺亚」/推人桥段
+    const logBeforeDisaster = engine.store.getState().log.length;
     engine.dispatch({ type: 'CHOOSE', choiceId: 'candy_wait' });
     expect(engine.store.getState().locationId).toBe('prologue_day2_disaster');
-    const disasterLogs = engine.store.getState().log.slice(-11);
-    expect(disasterLogs[7].text).toContain('大股浓重的灰白色雾气');
-    expect(disasterLogs[8].text).toContain('擦着肩头砸在脚边');
+    const disasterLogs = engine.store.getState().log.slice(logBeforeDisaster);
+    expect(disasterLogs.map((l) => l.text)).toEqual([
+      '广场中央突然传来一声沉闷的巨响，脚下的石板跟着剧烈一震。',
+      '远处中心魔力塔顶端的灯光猛地暗了下去，紧接着，大片厚重的灰白雾气顺着广场边缘翻涌过来，空气一下子变得又冷又沉。周围的人群瞬间乱作一团，喊声和脚步声混在一起。',
+      '一股气浪混着碎石迎面扑过来，我下意识抬手护住头往旁边躲，脚下却被绊了一下，整个人重重摔进了旁边教学楼一楼的走廊里。后脑磕在冰冷的地砖上，眼前一黑，很快便没了意识。',
+    ]);
     expect(disasterLogs.some((l) => l.text.includes('诺亚'))).toBe(false);
     expect(engine.choiceViews().map((v) => v.choice.id)).toEqual(['disaster_blackout_estranged']);
 
@@ -205,7 +210,7 @@ describe('序章第二天五段式流程与决裂分支', () => {
     expect(w.npcs.noah.status).not.toBe('missing');
     expect(w.npcs.noah.status).toBe('estranged');
     expect(Object.values(w.unlockedHud).every(Boolean)).toBe(true);
-    const awakenLogs = w.log.slice(-3).map((l) => l.text);
+    const awakenLogs = w.log.filter((l) => l.text.startsWith('不知道昏迷了多久') || l.text.startsWith('窗外原本')).map((l) => l.text);
     expect(awakenLogs.some((t) => t.includes('诺亚'))).toBe(false);
     expect(awakenLogs.some((t) => t.includes('小布包'))).toBe(false);
     expect(awakenLogs.at(-1)).toBe('窗外原本晴朗的天空已经彻底不见了，整座校园被厚重的灰雾死死裹住。走廊尽头那盏勉强完好的应急魔石灯正忽明忽暗地闪着，暂时把雾气挡在几步之外。');
@@ -221,7 +226,7 @@ describe('序章第二天五段式流程与决裂分支', () => {
     void views;
   });
 
-  it('正常未离场但好感 <= -20 时，关系面板暗锈红标注「讨厌」；<= -20 且未离场不提前触发永久移除', () => {
+  it('态度下限为 0：负面扣减不会进入负值；未永久离场时仍正常显示关系面板，离场后隐藏', () => {
     const { engine, reg } = makeEngine();
     engine.dispatch({ type: 'NEW_GAME', seed: 5 });
     engine.effects.dispatch([
@@ -229,12 +234,14 @@ describe('序章第二天五段式流程与决裂分支', () => {
       { type: 'modifyNpcAffection', npcId: 'noah', delta: -35 },
     ]);
     const npc = engine.store.getState().npcs.noah;
-    expect(npc.affection).toBe(-20);
-    expect(npc.relationship).toBe('disliked');
+    expect(npc.attitude).toBe(0);
+    expect(npc.affection).toBe(0);
+    expect(npc.relationship).toBe('friend');
     expect(npc.permanentlyRemoved).toBe(false);
     const html = renderNpcRowsHtml(reg, engine.store.getState());
-    expect(html).toContain('讨厌');
-    expect(html).toContain('data-relationship="disliked"');
+    expect(html).toContain('<span class="att-stage">陌生</span>');
+    expect(html).not.toContain('对你的态度 ·');
+    expect(html).toContain('data-attitude-stage="friend"');
     expect(renderNpcRowsHtml(reg, { ...engine.store.getState(), npcs: { noah: { ...npc, permanentlyRemoved: true } } })).toBe('');
   });
 
@@ -275,26 +282,22 @@ describe('序章第二天五段式流程与决裂分支', () => {
     expect(engine.reg.t(item.descKey)).toBe('在宿舍洗漱台边找到的草本洗发水，瓶身还剩大半，闻起来有股很淡的清香。');
   });
 
-  it('schemaVersion 5 -> 6 存档迁移：补齐 achievements、旧好感度 -100 钳制到 -50、永久移除标记默认 false', () => {
-    const { engine, saves, storage } = makeEngine();
+  it('成就与诺亚好感状态随存档往返一致', () => {
+    const { engine, saves } = makeEngine();
     advanceToMorning(engine);
     engine.effects.dispatch([{ type: 'unlockAchievement', id: 'pervert' }]);
+    engine.store.mutate((s) => {
+      s.npcs.noah.affection = -30;
+      s.npcs.noah.permanentlyRemoved = true;
+    });
     engine.dispatch({ type: 'SAVE_SLOT', slotId: 'manual_1' });
 
-    const env = JSON.parse(storage.getItem('save:manual_1')!) as SaveEnvelope & { state: Record<string, unknown> };
-    const v5 = JSON.parse(JSON.stringify(env));
-    v5.schemaVersion = 5;
-    delete v5.state.achievements;
-    (v5.state.npcs as Record<string, Record<string, unknown>>).noah.affection = -80;
-    delete (v5.state.npcs as Record<string, Record<string, unknown>>).noah.permanentlyRemoved;
-    storage.setItem('save:manual_1', JSON.stringify(v5));
-
-    const migrated = saves.load('manual_1');
-    expect(migrated.schemaVersion).toBe(CURRENT_SCHEMA_VERSION);
-    expect(migrated.achievements).toEqual({});
-    expect(migrated.npcs.noah.affection).toBe(-50);
-    expect(migrated.npcs.noah.permanentlyRemoved).toBe(false);
+    const loaded = saves.load('manual_1');
+    expect(loaded.schemaVersion).toBe(CURRENT_SCHEMA_VERSION);
+    expect(loaded.achievements.pervert).toBeDefined();
+    expect(loaded.npcs.noah.affection).toBe(-30);
+    expect(loaded.npcs.noah.permanentlyRemoved).toBe(true);
     expect(() => engine.dispatch({ type: 'LOAD_SLOT', slotId: 'manual_1' })).not.toThrow();
-    expect(engine.store.getState().npcs.noah.affection).toBe(-50);
   });
+
 });

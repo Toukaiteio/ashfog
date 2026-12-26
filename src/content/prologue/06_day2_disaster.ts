@@ -25,19 +25,20 @@ const node: EventNode = {
   textVariants: [
     {
       condition: { hasFlag: 'noah_permanently_removed' },
-      textKeys: [...COMMON, `${P}.b1`, `${P}.b2`, `${P}.b3`, `${P}.b4`],
+      textKeys: [`${P}.b1`, `${P}.b2`, `${P}.b3`],
     },
   ],
   choices: [
     {
       id: 'disaster_blackout',
       labelKey: `${P}.c_blackout`,
+      advancesStory: true,
       condition: { not: { hasFlag: 'noah_permanently_removed' } },
       hideEffectBadges: true,
       echoLog: false,
       effects: [
         { type: 'feedback', kind: 'shake' },
-        { type: 'blackout', duration: 600 },
+        { type: 'blackout', duration: 2400 },
         { type: 'setNpcStatus', npcId: 'noah', status: 'missing' },
         { type: 'modifyStat', target: 'hp', delta: -15 },
         { type: 'modifyStat', target: 'corruption', delta: 12 },
@@ -50,12 +51,13 @@ const node: EventNode = {
     {
       id: 'disaster_blackout_estranged',
       labelKey: `${P}.c_blackout`,
+      advancesStory: true,
       condition: { hasFlag: 'noah_permanently_removed' },
       hideEffectBadges: true,
       echoLog: false,
       effects: [
         { type: 'feedback', kind: 'shake' },
-        { type: 'blackout', duration: 600 },
+        { type: 'blackout', duration: 2400 },
         { type: 'modifyStat', target: 'hp', delta: -15 },
         { type: 'modifyStat', target: 'corruption', delta: 12 },
         { type: 'modifyStat', target: 'hunger', delta: -15 },

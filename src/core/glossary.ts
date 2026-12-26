@@ -1,7 +1,14 @@
 import { z } from 'zod';
 import type { GameState } from './types';
 import type { NpcRelationship, NpcStatus } from './npc/types';
-import { isNpcPermanentlyRemoved, relationshipForAffection } from './npc/state';
+import { createNpcRuntimeState, isNpcPermanentlyRemoved } from './npc/state';
+import {
+  getAttitudeDisplayInfo,
+  getAttitudeLabelKey,
+  getAttitudeStageId,
+  type AttitudeDisplayInfo,
+  type AttitudeStageId,
+} from './relationship/AttitudeSystem';
 
 export type GlossaryType = 'loc' | 'npc' | 'term' | 'item';
 
@@ -44,7 +51,27 @@ export const GlossaryEntrySchema = z
     type: z.enum(['loc', 'npc', 'term', 'item']),
     titleKey: z.string().min(1),
     baseDescriptionKey: z.string().min(1),
-    stages: z.array(z.object({ id: z.string().min(1), textKey: z.string().min(1), unlockWhenRelationship: z.enum(['stranger', 'acquaintance', 'friend', 'close', 'partner', 'disliked']).optional() })).optional(),
+    stages: z
+      .array(
+        z.object({
+          id: z.string().min(1),
+          textKey: z.string().min(1),
+          unlockWhenRelationship: z
+            .enum([
+              'friend',
+              'above_friend',
+              'like',
+              'adore',
+              'stranger',
+              'acquaintance',
+              'close',
+              'partner',
+              'disliked',
+            ])
+            .optional(),
+        }),
+      )
+      .optional(),
     linkedNpcId: z.string().min(1).optional(),
     linkedItemId: z.string().min(1).optional(),
   })
@@ -104,13 +131,21 @@ export interface GlossaryNpcRuntimeInfo {
   status: NpcStatus;
   isCompanion: boolean;
   relationship: NpcRelationship;
+  /** 当前态度值（内部小数） */
+  attitude: number;
+  /** 当前态度阶段 id（friend / above_friend / like / adore） */
+  attitudeStage: AttitudeStageId;
+  /** 态度展示模型（阶段细分布签 / 当前上限 / 锁态） */
+  attitudeInfo: AttitudeDisplayInfo;
+  attitudeLabelKey: string;
   /** 与 npcView 一致的展示状态 key（如 npc.status.missing / npc.status.companion） */
   statusKey: string;
+  /** 旧接口兼容 key；新 UI 请使用 attitudeInfo.attitudeLabelKey */
   relationshipKey: string;
 }
 
 /**
- * 实时读取词条关联 NPC 的当前状态与关系阶段（只读 StateStore，数据单一来源）。
+ * 实时读取词条关联 NPC 的当前状态与态度阶段（只读 StateStore，数据单一来源）。
  * 若 NPC 尚未写入 state.npcs，但有 NPC 定义（传入 initialAffection/romanceable），按初始值推导。
  */
 export function resolveGlossaryNpcRuntime(
@@ -120,16 +155,34 @@ export function resolveGlossaryNpcRuntime(
 ): GlossaryNpcRuntimeInfo | null {
   if (!entry.linkedNpcId) return null;
   const runtime = state.npcs[entry.linkedNpcId];
-  const affection = runtime?.affection ?? npcMeta?.initialAffection ?? 0;
+  const fallback = runtime
+    ? runtime
+    : createNpcRuntimeState({
+        id: entry.linkedNpcId,
+        name: entry.linkedNpcId,
+        gender: 'other',
+        romanceable: npcMeta?.romanceable ?? false,
+        initialAffection: npcMeta?.initialAffection ?? 0,
+        descriptionKey: '',
+      });
+  const attitude = typeof fallback.attitude === 'number' ? fallback.attitude : fallback.affection ?? 0;
+  const attitudeInfo = getAttitudeDisplayInfo(fallback);
+  const attitudeStage = attitudeInfo.stageId;
+  const stage = getAttitudeStageId(attitude, fallback.unlockedCaps);
+  const affection = Math.floor(attitude);
   const romanceable = npcMeta?.romanceable ?? false;
   const met = runtime?.met ?? false;
   const status: NpcStatus = runtime?.status ?? 'normal';
   const isCompanion = runtime?.isCompanion ?? false;
-  const relationship: NpcRelationship =
-    runtime?.relationship ?? (met ? relationshipForAffection(affection, romanceable) : 'stranger');
+  // 旧字段兼容（新 UI 不展示）：保持旧关系等级 key 以免破坏旧调用方
+  const legacyRelationship: NpcRelationship =
+    affection <= -20 ? 'disliked' : affection < 0 ? 'stranger' : affection < 30 ? 'acquaintance' : affection < 60 ? 'friend' : affection < 80 ? 'close' : romanceable ? 'partner' : 'close';
+  void met;
+  void stage;
 
   let statusKey = 'npc.status.normal';
   if (isNpcPermanentlyRemoved(state, entry.linkedNpcId) || status === 'estranged') statusKey = 'npc.status.estranged';
+  else if (status === 'coma') statusKey = 'npc.status.coma';
   else if (status === 'missing') statusKey = 'npc.status.missing';
   else if (status === 'injured') statusKey = 'npc.status.injured';
   else if (status === 'dead') statusKey = 'npc.status.dead';
@@ -138,8 +191,12 @@ export function resolveGlossaryNpcRuntime(
   return {
     status,
     isCompanion,
-    relationship,
+    relationship: attitudeStage,
+    attitude,
+    attitudeStage,
+    attitudeInfo,
+    attitudeLabelKey: getAttitudeLabelKey(attitude, fallback.unlockedCaps),
     statusKey,
-    relationshipKey: `npc.relationship.${relationship}`,
+    relationshipKey: `npc.relationship.${legacyRelationship}`,
   };
 }

@@ -4,6 +4,11 @@ import type { GlossaryEntry, GlossaryType } from '../core/glossary';
 import { getUnlockedStages, resolveGlossaryNpcRuntime } from '../core/glossary';
 import type { ModalHost } from './Modals';
 import { escapeHtml } from './Modals';
+import { renderAttitudeMeterHtml } from './attitudeView';
+import { renderInlineRichHtml } from './richInlineHtml';
+import { LORE_FRAGMENT_SETS, REGIONS_META } from '../core/systems/config';
+import { analysisLevel, analysisProgress } from '../core/systems/npcEco';
+import { TOAST_SHARDS_SVG } from './icons';
 
 type FilterKey = 'all' | 'npc' | 'loc' | 'term' | 'item';
 
@@ -16,10 +21,8 @@ const TYPE_COLOR_VAR: Record<GlossaryType, string> = {
 
 /**
  * JRPG 分阶段图鉴（Codex）弹窗：
- * - 列表按首次解锁时间排序，左侧 2px 类型色条，未读条目右侧显示「新」（11px 暖沙金），无红点
- * - 顶部筛选：全部 / 人物 / 地点 / 概念 / 物品（激活态纯色反白）
- * - PC 双栏（左列表右详情）；移动端列表 ↔ 详情原地切换（带「返回列表」）
- * - 查看某条目立即 dispatch MARK_CODEX_READ 清除其 unread
+ * 与存档管理/系统设置/词条悬停卡共享同一套冷雾扁平几何语言
+ * （#1B1F24 实底、单菱形标题底线、内联主分类、无左边框条、反色选中行、详情右上 1:1 碎裂小方片）。
  */
 export function openCodexModal(
   host: ModalHost,
@@ -35,7 +38,7 @@ export function openCodexModal(
 
     const isMobile = window.matchMedia?.('(max-width: 767px)').matches ?? false;
 
-    // 记录本次会话打开图鉴时未读词条的最新追加阶段：用暖沙金细边标出「新解锁的段落」，再次打开已读词条不带
+    // 记录本次会话打开图鉴时未读词条的最新追加阶段
     const highlightStageByEntry = new Map<string, string>();
     for (const [id, prog] of Object.entries(engine.store.getState().codex?.entries ?? {})) {
       if (prog.unread && prog.unlockedStages.length > 0) {
@@ -43,11 +46,11 @@ export function openCodexModal(
       }
     }
 
+    let mainTab: 'glossary' | 'analysis' | 'lore' = 'glossary';
     let filter: FilterKey = 'all';
     let selectedId: string | null = initialEntryId && reg.glossary.has(initialEntryId) ? initialEntryId : null;
     let mobileDetailOpen = !!(initialEntryId && selectedId);
 
-    // 若初始词条存在但已被筛选排除（默认 all 不会），无需处理
     const pickFirstIfNeeded = (): void => {
       const items = filteredEntries();
       if (items.length === 0) {
@@ -83,10 +86,144 @@ export function openCodexModal(
       }
     };
 
+    const renderMainTabsHtml = (): string => {
+      const tabs: Array<{ id: 'glossary' | 'analysis' | 'lore'; label: string }> = [
+        { id: 'glossary', label: reg.t('glossary.codex.title') },
+        { id: 'analysis', label: '魔物解析' },
+        { id: 'lore', label: '灾变残页' },
+      ];
+      return `<div class="codex-main-tabs" role="tablist">${tabs
+        .map(
+          (t) =>
+            `<button type="button" role="tab" aria-selected="${mainTab === t.id}" class="codex-main-tab${mainTab === t.id ? ' is-active' : ''}" data-main-tab="${t.id}">${escapeHtml(t.label)}</button>`,
+        )
+        .join('')}</div>`;
+    };
+
+    const renderAnalysisTabHtml = (): string => {
+      const s = engine.store.getState();
+      const ENEMIES = [{ id: 'feral_dog', name: '雾蚀流浪犬' }];
+      const cards = ENEMIES.map((e, idx) => {
+        const entry = s.enemyAnalysis[e.id];
+        const lv = analysisLevel(entry);
+        const prog = analysisProgress(entry);
+        const maxProg = 8;
+        const pct = Math.max(0, Math.min(100, Math.round((prog / maxProg) * 100)));
+        const lvLabels = ['未识', '初步', '摸透', '完全解析'];
+        const accent = lv >= 3 ? '#CFA66B' : lv >= 1 ? '#7BA3B5' : '#7C858E';
+        const rows: Array<{ k: string; v: string; unlocked: boolean }> = [
+          {
+            k: '生命与倾向',
+            v: lv >= 1 ? '生命上限 32 · 低伏扑咬 / 狂暴蓄力' : '遭遇或观察一次后记录',
+            unlocked: lv >= 1,
+          },
+          {
+            k: '伤害与破绽',
+            v: lv >= 2 ? '攻击 5~7（蓄力约 14~16） · 破绽格 2' : '解析度达到 Lv 2 后记录',
+            unlocked: lv >= 2,
+          },
+          {
+            k: '弱点笔记',
+            v:
+              lv >= 3
+                ? '包铁短杖贴身挥击可将它击退拉开距离；微光冲击能打断蓄力并重置雾气计数；破绽归零后下回合撤退必成。对该敌人伤害 +12%。'
+                : '解析度达到 Lv 3 后记录',
+            unlocked: lv >= 3,
+          },
+        ];
+        const num = String(idx + 1).padStart(2, '0');
+        return `<article class="cx-dossier${lv >= 3 ? ' is-complete' : ''}" style="--cx-accent:${accent}">
+          <div class="cx-dossier-head">
+            <span class="cx-dossier-shards" aria-hidden="true">${TOAST_SHARDS_SVG}</span>
+            <div class="cx-dossier-title-group">
+              <span class="cx-dossier-eyebrow">档案 ${num}</span>
+              <h3 class="cx-dossier-name">${escapeHtml(e.name)}</h3>
+            </div>
+            <div class="cx-dossier-lv">
+              <span class="cx-dossier-lv-num">LV ${lv}</span>
+              <span class="cx-dossier-lv-text">${lvLabels[lv]}</span>
+            </div>
+          </div>
+          <div class="cx-dossier-body">
+            <div class="cx-progress-row">
+              <div class="cx-progress-track"><span style="width:${pct}%"></span></div>
+              <span class="cx-progress-num">${prog} / ${maxProg}</span>
+            </div>
+            <div class="cx-stats">
+              <div class="cx-stat"><span class="cx-stat-label">遭遇</span><span class="cx-stat-val">${entry?.encounters ?? 0}</span></div>
+              <div class="cx-stat"><span class="cx-stat-label">击败</span><span class="cx-stat-val">${entry?.defeats ?? 0}</span></div>
+              <div class="cx-stat"><span class="cx-stat-label">线索</span><span class="cx-stat-val">${entry?.clueCount ?? 0}</span></div>
+            </div>
+            <div class="cx-intel-list">
+              ${rows
+                .map(
+                  (r) => `<div class="cx-intel-row${r.unlocked ? ' is-unlocked' : ''}">
+                    <span class="cx-intel-key">${escapeHtml(r.k)}</span>
+                    <span class="cx-intel-val">${escapeHtml(r.v)}</span>
+                  </div>`,
+                )
+                .join('')}
+            </div>
+          </div>
+        </article>`;
+      }).join('');
+      return `<div class="cx-tab-scroll">${cards}</div>`;
+    };
+
+    const renderLoreTabHtml = (): string => {
+      const s = engine.store.getState();
+      const unlocked = LORE_FRAGMENT_SETS
+        .map((set) => {
+          const have = set.fragmentIds.filter((f) => s.loreFragments.includes(f)).length;
+          const total = set.fragmentIds.length;
+          const done = Boolean(s.player.flags[`${set.unlockCardId}_done`]);
+          return { set, have, total, done };
+        })
+        .filter((x) => x.have > 0 || x.done);
+
+      if (unlocked.length === 0) {
+        return `<p class="codex-empty">尚未收集到灾变残页。</p>`;
+      }
+
+      const rows = unlocked
+        .map(({ set, have, total, done }, idx) => {
+          const ready = have >= total;
+          const regionName = REGIONS_META.find((r) => r.id === set.targetRegionId)?.name ?? set.targetRegionId;
+          const cardTitle =
+            set.unlockCardId === 'hidden_tower_record'
+              ? '塔下坠落的旧记录'
+              : set.unlockCardId === 'hidden_sorting_corner'
+                ? '反锁的分拣角'
+                : '值班室暗格';
+          const num = String(idx + 1).padStart(2, '0');
+          const pips = Array.from(
+            { length: total },
+            (_, i) => `<span class="cx-pip${i < have ? ' is-lit' : ''}"></span>`,
+          ).join('');
+          const status = done
+            ? '<span class="cx-lore-status is-done">已触发</span>'
+            : ready
+              ? '<span class="cx-lore-status is-ready">线索已齐</span>'
+              : `<span class="cx-lore-count">${have} / ${total}</span>`;
+          return `<div class="cx-lore-row${ready || done ? ' is-ready' : ''}">
+            <span class="cx-lore-index">${num}</span>
+            <div class="cx-lore-info">
+              <span class="cx-lore-title">${escapeHtml(set.title)}</span>
+              <span class="cx-lore-meta">${escapeHtml(regionName)} · 「${escapeHtml(cardTitle)}」</span>
+            </div>
+            <div class="cx-lore-progress">
+              <span class="cx-pips" aria-hidden="true">${pips}</span>
+              ${status}
+            </div>
+          </div>`;
+        })
+        .join('');
+      return `<div class="cx-tab-scroll cx-lore-list">${rows}</div>`;
+    };
+
     const renderInner = (): void => {
       pickFirstIfNeeded();
 
-      // 若当前展示在详情区，清除该条目的未读状态
       if (selectedId && (!isMobile || mobileDetailOpen)) {
         const prog = engine.store.getState().codex?.entries[selectedId];
         if (prog?.unread) {
@@ -130,28 +267,45 @@ export function openCodexModal(
         .join('');
 
       const detailHtml = activeEntry ? renderDetailHtml(reg, engine, activeEntry, highlightStageByEntry.get(activeEntry.id)) : '';
+      const detailAccent = activeEntry ? TYPE_COLOR_VAR[activeEntry.type] : '#7BA3B5';
 
       modal.innerHTML = `
         <div class="codex-head">
           <div class="codex-title-wrap">
             ${isMobile && mobileDetailOpen ? `<button type="button" class="codex-back-btn" data-codex-back="1">${escapeHtml(reg.t('glossary.codex.back'))}</button>` : ''}
-            <h2 class="codex-title">${escapeHtml(reg.t('glossary.codex.title'))}</h2>
+            ${renderMainTabsHtml()}
           </div>
           <div class="codex-head-right">
-            ${unreadCountHtml(engine)}
-            <button type="button" class="codex-close-btn" data-codex-close="1">${escapeHtml(reg.t('glossary.codex.close'))}</button>
+            <button type="button" class="modal-close-btn" data-codex-close="1" aria-label="${escapeHtml(reg.t('glossary.codex.close'))}">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"><path d="M6 6l12 12M18 6L6 18"/></svg>
+            </button>
           </div>
         </div>
-        <div class="codex-filters">${filterHtml}</div>
         ${
-          totalUnlocked === 0
-            ? `<p class="codex-empty">${escapeHtml(reg.t('glossary.codex.empty'))}</p>`
-            : `<div class="codex-body ${isMobile && mobileDetailOpen ? 'is-detail-open' : ''}">
-                <aside class="codex-list">${listHtml || `<p class="codex-empty">${escapeHtml(reg.t('glossary.codex.empty'))}</p>`}</aside>
-                <section class="codex-detail">${detailHtml}</section>
-              </div>`
+          mainTab === 'analysis'
+            ? renderAnalysisTabHtml()
+            : mainTab === 'lore'
+              ? renderLoreTabHtml()
+              : `<div class="codex-glossary-body">
+                  ${
+                    totalUnlocked === 0
+                      ? `<div class="codex-filters">${filterHtml}</div><p class="codex-empty">${escapeHtml(reg.t('glossary.codex.empty'))}</p>`
+                      : `<div class="codex-body ${isMobile && mobileDetailOpen ? 'is-detail-open' : ''}">
+                          <div class="codex-filters">${filterHtml}</div>
+                          <aside class="codex-list">${listHtml || `<p class="codex-empty">${escapeHtml(reg.t('glossary.codex.empty'))}</p>`}</aside>
+                          <section class="codex-detail" style="--codex-accent:${detailAccent}">${detailHtml}</section>
+                        </div>`
+                  }
+                </div>`
         }
       `;
+
+      modal.querySelectorAll<HTMLButtonElement>('[data-main-tab]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          mainTab = btn.dataset.mainTab as 'glossary' | 'analysis' | 'lore';
+          render();
+        });
+      });
 
       modal.querySelectorAll<HTMLElement>('[data-filter]').forEach((btn) => {
         btn.addEventListener('click', () => {
@@ -175,9 +329,7 @@ export function openCodexModal(
       });
     };
 
-    // 外部 Esc 由 App.handleKeydown 关闭弹窗，此处监听 DOM 移除后释放订阅并回调
     const unsubStore = engine.store.subscribe(() => {
-      // 避免在 render 内 dispatch MARK_CODEX_READ 时无限递归：只有非选中未读变化才重绘
       if (!modal.isConnected) {
         cleanup();
         return;
@@ -208,15 +360,8 @@ export function openCodexModal(
     });
     mo.observe(document.body, { childList: true, subtree: true });
 
-    // 防止 render() 中 MARK_CODEX_READ 引起重入：使用微任务标记或直接在 render 前记录签名
     render();
   });
-}
-
-function unreadCountHtml(engine: GameEngine): string {
-  const count = Object.values(engine.store.getState().codex?.entries ?? {}).filter((e) => e.unread).length;
-  if (count === 0) return '';
-  return `<span class="codex-unread-count" title="">${count}</span>`;
 }
 
 function renderDetailHtml(reg: ContentRegistry, engine: GameEngine, entry: GlossaryEntry, highlightStageId?: string): string {
@@ -228,7 +373,8 @@ function renderDetailHtml(reg: ContentRegistry, engine: GameEngine, entry: Gloss
   const npcMeta = entry.linkedNpcId ? reg.npcs.tryGet(entry.linkedNpcId) : undefined;
   const npcInfo = resolveGlossaryNpcRuntime(entry, state, npcMeta);
   const npcStatusHtml = npcInfo
-    ? `<div class="codex-live-status"><span class="codex-live-label">${escapeHtml(reg.t('glossary.card.npc_status', { status: reg.t(npcInfo.statusKey) }))}</span><span class="codex-live-rel">${escapeHtml(reg.t(npcInfo.relationshipKey))}</span></div>`
+    ? `<div class="codex-live-status"><span class="codex-live-label">${escapeHtml(reg.t('glossary.card.npc_status', { status: reg.t(npcInfo.statusKey) }))}</span></div>
+       <div class="codex-attitude" data-field="npc-attitude">${renderAttitudeMeterHtml(reg, title, npcInfo.attitudeInfo)}</div>`
     : '';
 
   const progress = state.codex?.entries[entry.id];
@@ -236,19 +382,21 @@ function renderDetailHtml(reg: ContentRegistry, engine: GameEngine, entry: Gloss
 
   const stagesHtml = stages
     .map((st, idx) => {
-      // 最后一个（最新追加）的段落左侧带 2px 暖沙金细边以示区分
       const latest = (highlightStageId ? st.id === highlightStageId : idx === stages.length - 1) ? ' is-latest' : '';
-      return `<div class="codex-stage${latest}"><p>${escapeHtml(reg.t(st.textKey))}</p></div>`;
+      return `<div class="codex-stage${latest}"><p>${renderInlineRichHtml(reg, reg.t(st.textKey), false)}</p></div>`;
     })
     .join('');
 
   return `
-    <div class="codex-detail-head" style="--codex-accent:${TYPE_COLOR_VAR[entry.type]}">
-      <span class="codex-detail-title">${escapeHtml(title)}</span>
+    <div class="codex-detail-head">
+      <span class="codex-detail-shards" aria-hidden="true">${TOAST_SHARDS_SVG}</span>
       <span class="codex-detail-type">${escapeHtml(typeLabel)}</span>
+      <span class="codex-detail-title">${escapeHtml(title)}</span>
     </div>
-    ${npcStatusHtml}
-    <p class="codex-base-desc">${escapeHtml(baseDesc)}</p>
-    <div class="codex-stages">${stagesHtml}</div>
+    <div class="codex-detail-content">
+      ${npcStatusHtml}
+      <p class="codex-base-desc">${renderInlineRichHtml(reg, baseDesc, false)}</p>
+      ${stages.length > 0 ? `<div class="codex-stages">${stagesHtml}</div>` : ''}
+    </div>
   `;
 }

@@ -21,21 +21,23 @@ const node: EventNode = {
     {
       id: 'dorm_eat_bread',
       labelKey: 'prologue.node.prologue_dorm_chat.c_eat_bread',
-      condition: { hasItem: 'warm_bread', count: 1 },
+      condition: { all: [{ hasItem: 'warm_bread', count: 1 }, { not: { hasFlag: 'talked_poplar_town' } }] },
       echoLog: false,
       effects: [{ type: 'useItem', itemId: 'warm_bread' }],
     },
     {
       id: 'dorm_chat_town',
       labelKey: 'prologue.node.prologue_dorm_chat.c_chat_town',
+      npcId: 'noah',
+      advancesStory: true,
       condition: { not: { hasFlag: 'talked_poplar_town' } },
       echoLog: false,
       effects: [
-        { type: 'modifyNpcAffection', npcId: 'noah', delta: 5 },
         { type: 'setFlag', key: 'talked_poplar_town', value: true },
         {
           type: 'emitLog',
           style: 'narrative',
+          clearBefore: true,
           keys: [
             'prologue.node.prologue_dorm_chat.log_town_1',
             'prologue.node.prologue_dorm_chat.log_town_2',
@@ -43,20 +45,23 @@ const node: EventNode = {
             'prologue.node.prologue_dorm_chat.log_town_4',
           ],
         },
+        { type: 'modifyNpcAffection', npcId: 'noah', delta: 5 },
       ],
     },
     {
       id: 'dorm_chat_ask_lamp',
       labelKey: 'prologue.node.prologue_dorm_chat.c_ask_lamp',
+      npcId: 'noah',
+      advancesStory: true,
       condition: { all: [{ hasFlag: 'talked_poplar_town' }, { not: { hasFlag: 'asked_noah_lamp' } }] },
       echoLog: false,
       effects: [
-        { type: 'modifyNpcAffection', npcId: 'noah', delta: 2 },
         { type: 'setFlag', key: 'asked_noah_lamp', value: true },
         { type: 'setFlag', key: 'mentioned_train_lamp', value: true },
         {
           type: 'emitLog',
           style: 'narrative',
+          clearBefore: true,
           keys: [
             'prologue.node.prologue_dorm_chat.log_ask_1',
             'prologue.node.prologue_dorm_chat.log_ask_2',
@@ -65,11 +70,13 @@ const node: EventNode = {
             'prologue.node.prologue_dorm_chat.log_ask_5',
           ],
         },
+        { type: 'modifyNpcAffection', npcId: 'noah', delta: 2 },
       ],
     },
     {
       id: 'dorm_rest',
       labelKey: 'prologue.node.prologue_dorm_chat.c_rest',
+      advancesStory: true,
       condition: { hasFlag: 'asked_noah_lamp' },
       echoLog: false,
       effects: [{ type: 'gotoNode', nodeId: 'prologue_day2_morning' }],

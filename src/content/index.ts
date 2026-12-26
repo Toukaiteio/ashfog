@@ -13,9 +13,13 @@ import {
   TriggerDefSchema,
 } from '../core/schemas';
 import type { EventNode, ItemDef, ScavengePoolDef, StatDef, TagDef, TriggerDef } from '../core/types';
+import type { CombatEnemyDef } from '../core/combat';
+import { z } from 'zod';
 import type { NpcDefinition } from '../core/npc/types';
 import { GlossaryEntrySchema } from '../core/glossary';
 import { AchievementDefinitionSchema, type AchievementDefinition } from '../core/achievements';
+import { QuestDefinitionSchema, type QuestDefinition } from '../core/quests';
+import { BuffDefSchema } from '../core/buffs';
 
 /**
  * 自动发现注册：只需在对应目录新增一个文件并 export default 数据对象，
@@ -27,12 +31,29 @@ const tagModules = import.meta.glob('./tags/*.ts', { eager: true, import: 'defau
 const nodeModules = {
   ...import.meta.glob('./prologue/*.ts', { eager: true, import: 'default' }),
   ...import.meta.glob('./nodes/*.ts', { eager: true, import: 'default' }),
+  ...import.meta.glob('./dorm/*.ts', { eager: true, import: 'default' }),
 };
 const triggerModules = import.meta.glob('./triggers/*.ts', { eager: true, import: 'default' });
 const npcModules = import.meta.glob('./npcs/*.ts', { eager: true, import: 'default' });
 const glossaryModules = import.meta.glob('./glossary/*.ts', { eager: true, import: 'default' });
 const achievementModules = import.meta.glob('./achievements/*.ts', { eager: true, import: 'default' });
 const scavengeModules = import.meta.glob('./scavenge/*.ts', { eager: true, import: 'default' });
+const questModules = import.meta.glob('./quests/*.ts', { eager: true, import: 'default' });
+const enemyModules = import.meta.glob('./enemies/*.ts', { eager: true, import: 'default' });
+const buffModules = import.meta.glob('./buffs/*.ts', { eager: true, import: 'default' });
+
+const EnemySchema = z.object({
+  id: z.string().min(1),
+  nameKey: z.string().min(1),
+  maxHp: z.number().int().positive(),
+  minAtk: z.number().int().nonnegative(),
+  maxAtk: z.number().int().nonnegative(),
+  corruptionOnHit: z.number().int().nonnegative().optional(),
+  fogCreature: z.boolean().optional(),
+  lootItemId: z.string().optional(),
+  lootCount: z.number().int().positive().optional(),
+  traitKeys: z.array(z.string()),
+});
 
 export function createContentRegistry(locale = 'zh-CN'): ContentRegistry {
   const reg = new ContentRegistry(new I18n({ defaultLocale: locale, fallbackLocale: 'zh-CN' }));
@@ -74,6 +95,17 @@ export function createContentRegistry(locale = 'zh-CN'): ContentRegistry {
   for (const raw of Object.values(scavengeModules)) {
     const def: ScavengePoolDef = ScavengePoolDefSchema.parse(raw);
     reg.scavengePools.register(def);
+  }
+  for (const raw of Object.values(questModules)) {
+    const def: QuestDefinition = QuestDefinitionSchema.parse(raw);
+    reg.quests.register(def);
+  }
+  for (const raw of Object.values(enemyModules)) {
+    const def: CombatEnemyDef = EnemySchema.parse(raw);
+    reg.enemies.register(def);
+  }
+  for (const raw of Object.values(buffModules)) {
+    reg.buffs.register(BuffDefSchema.parse(raw));
   }
 
   validateContentIntegrity(reg, locale);

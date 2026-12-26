@@ -1,0 +1,199 @@
+/* 右栏情报卡、目标与任务面板 */
+.intel-cards {
+  display: grid;
+  grid-template-columns: none;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+
+.intel-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 0;
+  padding: 10px 8px;
+  background: rgba(255, 255, 255, 0.035);
+  text-align: center;
+}
+
+.intel-card-label {
+  font-size: 11px;
+  line-height: 1.2;
+  color: #7C858E;
+  white-space: nowrap;
+}
+
+.intel-card-val {
+  font-family: var(--font-num);
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.intel-card-val.tone-danger { color: #C94A4A; }
+.intel-card-val.tone-warn { color: #C87D32; }
+.intel-card-val.tone-safe { color: #4E8C69; }
+.intel-card-val.tone-arcane { color: #4A8F99; }
+.intel-card-val.tone-neutral { color: #E6EDF3; }
+
+.objective-list {
+  position: relative;
+  list-style: none;
+  margin: 0;
+  padding: 10px 12px;
+  background: rgba(207, 166, 107, 0.06);
+  border-left: 0;
+  outline: 1px solid transparent;
+  outline-offset: 4px;
+}
+
+.objective-list li {
+  padding: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  background: transparent;
+  color: #E6EDF3;
+}
+
+.objective-list li + li {
+  margin-top: 6px;
+}
+
+.objective-list.quest-panel {
+  padding: 0;
+  background: transparent;
+  border-left: 0;
+}
+
+.objective-list.quest-panel .quest-item {
+  margin-top: 0;
+  padding: 0;
+  background: rgba(255, 255, 255, 0.03);
+  border: 0;
+  transition: background-color 180ms var(--ease-snap), opacity 200ms linear;
+}
+
+.objective-list.quest-panel .quest-item + .quest-item {
+  margin-top: 6px;
+}
+
+.objective-list.quest-panel .quest-item-main {
+  background: rgba(207, 166, 107, 0.075);
+}
+
+.objective-list.quest-panel .quest-item-side {
+  background: rgba(255, 255, 255, 0.028);
+}
+
+.quest-item-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 11px;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  outline: none;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 100ms linear;
+}
+
+.quest-item-head:hover {
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.quest-item-title {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: #E6EDF3;
+  min-width: 0;
+}
+
+.quest-item-side .quest-item-title {
+  font-weight: 500;
+  color: #CFD6DC;
+}
+
+.quest-chevron {
+  flex: 0 0 auto;
+  color: #6E7781;
+  transform: rotate(0deg);
+  transition: transform 200ms var(--ease-snap), color 100ms linear;
+}
+
+.quest-item.is-open .quest-chevron {
+  transform: rotate(90deg);
+  color: #9AA3AD;
+}
+
+.quest-item-main.is-open .quest-chevron {
+  color: #CFA66B;
+}
+
+.quest-giver {
+  margin-left: 8px;
+  font-size: 11px;
+  font-weight: 400;
+  color: #7C858E;
+}
+
+.quest-item-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 220ms var(--ease-snap);
+}
+
+.quest-item.is-open .quest-item-collapse {
+  grid-template-rows: 1fr;
+}
+
+.quest-item-desc {
+  overflow: hidden;
+  min-height: 0;
+  padding: 0 11px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: #9AA3AC;
+  opacity: 0;
+  transition: opacity 180ms linear, padding-bottom 220ms var(--ease-snap);
+}
+
+.quest-item.is-open .quest-item-desc {
+  padding-bottom: 9px;
+  opacity: 1;
+}
+
+#objective-section.hud-mod-objective .objective-list.quest-panel,
+#objective-section.hud-mod-objective .objective-list.quest-panel::before,
+#objective-section.hud-mod-objective .objective-list.quest-panel li {
+  animation: none !important;
+}
+
+.quest-item.is-completing,
+.quest-item.is-completing .quest-item-title,
+.quest-item.is-completing .quest-item-desc {
+  animation: none !important;
+}
+
+.quest-item.is-completing {
+  background-color: rgba(78, 140, 105, 0.16) !important;
+}
+
+.quest-item.is-completing .quest-item-title {
+  color: #5CA67D !important;
+}
+
+.quest-item.is-completing .quest-item-desc {
+  color: #7DA891 !important;
+}
+
+.npc-status.tone-coma { color: #7E97A0; }

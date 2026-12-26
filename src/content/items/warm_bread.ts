@@ -5,6 +5,8 @@ const item: ItemDef = {
   kindKey: 'item.kind.food',
   nameKey: 'item.warm_bread.name',
   descKey: 'item.warm_bread.desc',
+  rarity: 'common',
+  category: 'consumable',
   maxStack: 10,
   weight: 0,
   tone: 'safe',

@@ -102,10 +102,9 @@ describe('定稿序章剧本（逐字校验）', () => {
     expect(dict['prologue.node.prologue_day2_disaster.a4']).toBe('诺亚几乎是本能地猛推了我一把。我踉跄着躲开了砸落的碎石，可他自己却被慌乱的人流撞倒在地。');
     expect(dict['prologue.node.prologue_day2_disaster.a5']).toBe('下一秒，刺骨的寒意混着气浪从背后狠狠撞了过来。灰白色的雾墙瞬间吞没了广场，我最后看到的画面，是倒在石板上的诺亚朝我伸出的手，以及他迅速被灰雾淹没的身影。');
     expect(dict['prologue.node.prologue_day2_disaster.a6']).toBe('后脑重重磕在石阶上，意识彻底沉进了黑暗里。');
-    expect(dict['prologue.node.prologue_day2_disaster.b1']).toBe('还没等任何人做出反应，魔力塔顶端传出一声震耳欲聋的巨响。大股浓重的灰白色雾气从塔身的裂口喷涌而出，贴着地面朝广场压了过来。人群瞬间炸开，尖叫声和脚步声乱成一团。');
-    expect(dict['prologue.node.prologue_day2_disaster.b2']).toBe('我跟着慌乱的人群拼命往教学楼方向跑，但一块崩落的石砖突然擦着肩头砸在脚边。我脚下一滑，重重摔在了石阶上。');
-    expect(dict['prologue.node.prologue_day2_disaster.b3']).toBe('下一秒，刺骨的寒意混着气浪从背后狠狠撞了过来，灰白色的雾墙瞬间吞没了整座广场。');
-    expect(dict['prologue.node.prologue_day2_disaster.b4']).toBe('后脑重重磕在石阶上，意识彻底沉进了黑暗里。');
+    expect(dict['prologue.node.prologue_day2_disaster.b1']).toBe('广场中央突然传来一声沉闷的巨响，脚下的石板跟着剧烈一震。');
+    expect(dict['prologue.node.prologue_day2_disaster.b2']).toBe('远处中心魔力塔顶端的灯光猛地暗了下去，紧接着，大片厚重的灰白雾气顺着广场边缘翻涌过来，空气一下子变得又冷又沉。周围的人群瞬间乱作一团，喊声和脚步声混在一起。');
+    expect(dict['prologue.node.prologue_day2_disaster.b3']).toBe('一股气浪混着碎石迎面扑过来，我下意识抬手护住头往旁边躲，脚下却被绊了一下，整个人重重摔进了旁边教学楼一楼的走廊里。后脑磕在冰冷的地砖上，眼前一黑，很快便没了意识。');
     expect(dict['prologue.node.prologue_day2_disaster.c_blackout']).toBe('……');
     expect(dict['prologue.node.awaken_corridor.c_save_noah']).toBe('冲进灰雾覆盖的中央广场，去寻找诺亚');
     expect(dict['prologue.node.awaken_corridor.c_take_bag']).toBe('先捡起诺亚掉落的小布包，在走廊里搜刮可用物资');
@@ -141,7 +140,7 @@ describe('定稿序章剧本（逐字校验）', () => {
     expect(choice.hideEffectBadges).toBe(true);
     expect(choice.effects).toEqual([
       { type: 'feedback', kind: 'shake' },
-      { type: 'blackout', duration: 600 },
+      { type: 'blackout', duration: 2400 },
       { type: 'setNpcStatus', npcId: 'noah', status: 'missing' },
       { type: 'modifyStat', target: 'hp', delta: -15 },
       { type: 'modifyStat', target: 'corruption', delta: 12 },

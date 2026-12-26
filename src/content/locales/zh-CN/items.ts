@@ -45,6 +45,12 @@ const messages = {
     material: "材料",
     ticket: "车票",
     toiletry: "洗护用品",
+    herb: "草药",
+    junk: "杂物",
+    drink: "饮品",
+    fuel_extra: "魔石材料",
+    tool: "工具",
+    equipment: "装备",
   },
   log: {
     ember_use: "你砸碎了一块魔法石用来取暖，周围的灰雾退开了一些，污染 -4。",

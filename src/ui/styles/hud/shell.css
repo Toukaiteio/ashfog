@@ -1,0 +1,131 @@
+/* 游戏主壳层、序章沉浸模式、黑幕与入场 */
+html:has(.game-page),
+body:has(.game-page) {
+  overflow: hidden;
+  height: 100%;
+  width: 100%;
+}
+
+.game-page {
+  position: relative;
+  z-index: 1;
+  height: 100vh;
+  width: 100vw;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  background: transparent;
+  color: var(--text-main);
+  font-size: 15px;
+  padding: 0 !important;
+  margin: 0 !important;
+  max-width: none !important;
+}
+
+.game-page::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background: rgba(14, 17, 20, 0.28);
+  pointer-events: none;
+}
+
+.game-page.is-hud-locked .game-topbar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 40;
+}
+
+.game-page.is-hud-locked .topbar-left,
+.game-page.is-hud-locked .m-strip-wrap,
+.game-page.is-hud-locked .m-tabbar {
+  display: none !important;
+}
+
+.game-page.is-hud-locked .desktop-top-links {
+  margin-left: auto;
+}
+
+.game-page [hidden] {
+  display: none !important;
+}
+
+.game-page.is-hud-locked .center-inner {
+
+  margin: 0 auto;
+  padding: 100px 32px 24px;
+}
+
+.blackout-curtain {
+  position: fixed;
+  inset: 0;
+  z-index: 650;
+  background: #0B0D0F;
+  opacity: 0;
+  pointer-events: all;
+}
+
+.blackout-curtain.is-playing {
+  animation-name: blackout-curtain;
+  animation-timing-function: linear;
+  animation-fill-mode: both;
+}
+
+@keyframes blackout-curtain {
+  0% { opacity: 0; }
+  24% { opacity: 1; }
+  66% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+.game-page.hud-reveal .game-topbar {
+  animation: hud-reveal-down 320ms var(--ease-snap) both;
+}
+
+.game-page.hud-reveal .left-col {
+  animation: hud-reveal-left 360ms var(--ease-snap) 100ms both;
+}
+
+.game-page.hud-reveal .right-col {
+  animation: hud-reveal-right 360ms var(--ease-snap) 200ms both;
+}
+
+.game-page.hud-reveal .m-strip-wrap {
+  animation: hud-reveal-down 320ms var(--ease-snap) 100ms both;
+}
+
+.game-page.hud-reveal .m-tabbar {
+  animation: hud-reveal-up 320ms var(--ease-snap) 200ms both;
+}
+
+@keyframes hud-reveal-down {
+  from { opacity: 0; transform: translate3d(0, -8px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes hud-reveal-up {
+  from { opacity: 0; transform: translate3d(0, 8px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes hud-reveal-left {
+  from { opacity: 0; transform: translate3d(-10px, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes hud-reveal-right {
+  from { opacity: 0; transform: translate3d(10px, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+.game-columns.rail-reveal-right .right-col > * {
+  animation: rail-content-in 420ms cubic-bezier(0.25, 0.46, 0.45, 0.94) both;
+}
+
+@keyframes rail-content-in {
+  from { opacity: 0; transform: translate3d(10px, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}

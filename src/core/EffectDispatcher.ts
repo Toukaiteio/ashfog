@@ -4,7 +4,21 @@ import type { EventBus } from './EventBus';
 import type { StateStore } from './StateStore';
 import { RNG } from './RNG';
 import { DEFAULT_PLAYER_NAME, normalizePlayerName } from './defaults';
-import { clampNpcAffection, ensureNpcRuntime, isNpcPermanentlyRemoved, refreshNpcRelationship } from './npc/state';
+import { ensureNpcRuntime, isNpcPermanentlyRemoved, refreshNpcRelationship } from './npc/state';
+import {
+  applyAttitudeDelta,
+  getAttitudeConfig,
+  getAttitudeCounter,
+  processAttitudeUnlockRules,
+  setAttitudeCounter,
+  setNpcAttitude,
+  unlockNpcCapRuntime,
+  type AttitudeCapId,
+  type AttitudeChangeResult,
+  type UnlockCapResult,
+} from './relationship/AttitudeSystem';
+import { getTideInfo, isOutdoorNode } from './exploration/tide';
+import { NOAH_BAG_ITEM_ID, NOAH_BAG_STARTER_LOOT, ownsItemAnywhere } from './equipment';
 
 export const MAX_LOG_ENTRIES = 300;
 
@@ -15,6 +29,9 @@ const RELATIONSHIP_RANK: Record<string, number> = {
   friend: 2,
   close: 3,
   partner: 4,
+  above_friend: 3,
+  like: 4,
+  adore: 4,
 };
 
 
@@ -26,6 +43,24 @@ export interface EffectRuntime {
   reg: ContentRegistry;
   rng: RNG;
   appendLog(key: string, style: LogStyle, params?: Record<string, string | number>, beatStart?: boolean): LogEntry;
+  /** 野外单卡事件流钩子（GameEngine 注入，可选） */
+  deckHooks?: {
+    onEnterRegion?(regionId: string): void;
+    onLeaveRegion?(regionId: string): void;
+    onEnterNode?(nodeId: string, prevNodeId: string): void;
+    onLeaveNode?(nodeId: string, nextNodeId: string): void;
+  };
+}
+
+export interface SimulationHooks {
+  afterTimeElapsed?(minutes: number): void;
+  afterItemUsed?(): void;
+  onEnterComa?(npcId: string): void;
+  startCombat?(enemyId: string, initialDamage?: number, opts?: { distance?: 'far' | 'close'; poisePenalty?: number }): void;
+  exploreOutskirts?(): void;
+  modifyLampFuel?(hours: number): void;
+  modifyNoahCorruption?(delta: number, set?: number): void;
+  onDayAdvance?(days: number): void;
 }
 
 /**
@@ -33,10 +68,16 @@ export interface EffectRuntime {
  * 每个 effect.type 对应一个处理器，支持外部通过 registerHandler 扩展新的效果类型，
  * 无需修改 switch 分支或 UI。
  */
+const WILD_DECK_REGIONS: ReadonlySet<string> = new Set(['dorm_outskirts', 'campus_shop', 'teaching_corridor']);
+
 export class EffectDispatcher {
   private handlers = new Map<string, EffectHandler>();
+  /** 野外单卡事件流钩子（由 GameEngine 在构造后注入） */
+  deckHooks?: EffectRuntime['deckHooks'];
   /** 防止 useItem 效果递归触发自身 */
   private readonly activeItemUses = new Set<string>();
+  /** 外部注入的世界模拟钩子（续航/诺亚污染/战斗启动） */
+  simHooks: SimulationHooks = {};
 
   constructor(private readonly runtime: Omit<EffectRuntime, 'appendLog'> & { appendLog: EffectRuntime['appendLog'] }) {
     this.registerBuiltins();
@@ -47,10 +88,12 @@ export class EffectDispatcher {
   }
 
   dispatch(effects: readonly Effect[]): void {
+    // 构造后注入的 deckHooks 合入 runtime 传给处理器
+    const rt = { ...this.runtime, deckHooks: this.deckHooks ?? this.runtime.deckHooks } as EffectRuntime;
     for (const effect of effects) {
       const handler = this.handlers.get(effect.type);
       if (!handler) throw new Error(`[EffectDispatcher] 未注册的效果类型: ${(effect as Effect).type}`);
-      handler(effect, this.runtime as EffectRuntime);
+      handler(effect, rt);
     }
   }
 
@@ -67,11 +110,15 @@ export class EffectDispatcher {
       let variance = 0;
       if (e.variance && e.variance > 0) variance = rt.rng.int(-e.variance, e.variance);
 
+      const tideMul = e.target === 'corruption' && (e.delta ?? 0) > 0 && isOutdoorNode(rt.store.getState().locationId)
+        ? getTideInfo(rt.store.getState().time).fogMultiplier
+        : 1;
+      const effectiveDelta = e.delta !== undefined && tideMul !== 1 ? Math.round(e.delta * tideMul) : e.delta;
       rt.store.mutate((s) => {
         if (e.set !== undefined) {
           s.stats[e.target] = e.set;
         } else {
-          s.stats[e.target] = (s.stats[e.target] ?? 0) + (e.delta ?? 0);
+          s.stats[e.target] = (s.stats[e.target] ?? 0) + (effectiveDelta ?? 0);
         }
         s.stats[e.target] = Math.max(min, Math.min(max, Math.round(s.stats[e.target] + variance)));
       });
@@ -153,18 +200,38 @@ export class EffectDispatcher {
 
     this.registerHandler('advanceTime', (raw, rt) => {
       const e = raw as Extract<Effect, { type: 'advanceTime' }>;
+      const prevTime = rt.store.getState().time;
       rt.store.mutate((s) => {
         s.time += e.minutes;
       });
-      rt.bus.emit('TIME_ADVANCED', { delta: e.minutes, total: rt.store.getState().time });
+      const nextTime = rt.store.getState().time;
+      rt.bus.emit('TIME_ADVANCED', { delta: e.minutes, total: nextTime });
+      this.triggerDayAdvanceIfNeeded(prevTime, nextTime);
+      this.simHooks.afterTimeElapsed?.(e.minutes);
     });
 
     this.registerHandler('setFlag', (raw, rt) => {
       const e = raw as Extract<Effect, { type: 'setFlag' }>;
+      let unlockedEntries: Array<{ npcId: string; capId: AttitudeCapId; ruleId: string }> = [];
       rt.store.mutate((s) => {
-        if (e.scope === 'world') s.flags[e.key] = e.value;
-        else s.player.flags[e.key] = e.value;
+        const val =
+          e.value === '__time__'
+            ? s.time
+            : e.value === '__day__'
+              ? Math.floor(s.time / 1440) + 1
+              : e.value;
+        if (e.scope === 'world') s.flags[e.key] = val;
+        else s.player.flags[e.key] = val;
+        const ruleRes = processAttitudeUnlockRules(s);
+        unlockedEntries = ruleRes.unlockedByRule.map((entry) => ({ ...entry }));
       });
+      const seen = new Set<string>();
+      for (const entry of unlockedEntries) {
+        if (seen.has(entry.npcId)) continue;
+        seen.add(entry.npcId);
+        this.logAttitudeStageChange(rt, entry.npcId);
+        this.checkRelationshipCodexStages(entry.npcId);
+      }
     });
 
     this.registerHandler('gotoNode', (raw, rt) => {
@@ -176,20 +243,30 @@ export class EffectDispatcher {
         s.phase = node.phase;
         s.objectiveKey = node.world?.objectives[0] ?? null;
       });
+      // 野外单卡事件流：离开旧区域清空卡堆，进入卡堆区域生成新卡堆
+      if (prev !== e.nodeId) {
+        rt.deckHooks?.onLeaveNode?.(prev, e.nodeId);
+        rt.deckHooks?.onEnterNode?.(e.nodeId, prev);
+      }
+      if (WILD_DECK_REGIONS.has(prev) && prev !== e.nodeId) rt.deckHooks?.onLeaveRegion?.(prev);
+      if (WILD_DECK_REGIONS.has(e.nodeId) && prev !== e.nodeId) rt.deckHooks?.onEnterRegion?.(e.nodeId);
       rt.bus.emit('NODE_ENTERED', { nodeId: e.nodeId, previousId: prev });
     });
 
     this.registerHandler('emitLog', (raw, rt) => {
       const e = raw as Extract<Effect, { type: 'emitLog' }>;
       const style = e.style ?? 'narrative';
+      if (e.clearBefore) {
+        rt.bus.emit('LOG_CLEARED', {});
+      }
       // 支持单段 key 与多段 keys（多段视为同一次交互节拍，仅组首段加 beatStart 留白区隔）
       if (e.keys && e.keys.length > 0) {
         e.keys.forEach((key, idx) => {
-          rt.appendLog(key, style, e.params, idx === 0);
+          rt.appendLog(key, style, e.params, idx === 0 && !e.clearBefore);
         });
         return;
       }
-      if (e.key) rt.appendLog(e.key, style, e.params, true);
+      if (e.key) rt.appendLog(e.key, style, e.params, !e.clearBefore);
     });
 
     this.registerHandler('feedback', (raw, rt) => {
@@ -199,19 +276,93 @@ export class EffectDispatcher {
       else if (e.kind === 'pop') rt.bus.emit('FEEDBACK_POP', {});
     });
 
-    this.registerHandler('modifyNpcAffection', (raw, rt) => {
-      const e = raw as Extract<Effect, { type: 'modifyNpcAffection' }>;
+    const handleModifyNpcAttitude = (
+      raw: Effect,
+      rt: EffectRuntime,
+    ): void => {
+      const e = raw as Extract<Effect, { type: 'modifyNpcAffection' | 'modifyNpcAttitude' }>;
       const def = rt.reg.npcs.tryGet(e.npcId);
       if (!def) return;
+      let result: AttitudeChangeResult | null = null;
       rt.store.mutate((s) => {
         if (isNpcPermanentlyRemoved(s, e.npcId)) return;
         const npc = ensureNpcRuntime(s.npcs, def);
-        npc.affection = clampNpcAffection(
-          e.set !== undefined ? e.set : npc.affection + (e.delta ?? 0),
-        );
-        refreshNpcRelationship(def, npc);
+        const cfg = getAttitudeConfig(e.npcId);
+        result =
+          e.set !== undefined
+            ? setNpcAttitude(npc, e.set, cfg)
+            : applyAttitudeDelta(npc, e.delta ?? 0, { canDemote: e.canDemote === true, source: e.source }, cfg);
       });
-      this.checkRelationshipCodexStages(e.npcId);
+      if (result) {
+        const res = result as AttitudeChangeResult;
+        if (res.stageChanged) {
+          this.logAttitudeStageChange(rt, e.npcId);
+        }
+        this.checkRelationshipCodexStages(e.npcId);
+      }
+    };
+    this.registerHandler('modifyNpcAffection', handleModifyNpcAttitude);
+    this.registerHandler('modifyNpcAttitude', handleModifyNpcAttitude);
+
+    this.registerHandler('unlockNpcCap', (raw, rt) => {
+      const e = raw as Extract<Effect, { type: 'unlockNpcCap' }>;
+      const def = rt.reg.npcs.tryGet(e.npcId);
+      if (!def) return;
+      let result: UnlockCapResult | null = null;
+      rt.store.mutate((s) => {
+        if (isNpcPermanentlyRemoved(s, e.npcId)) return;
+        const npc = ensureNpcRuntime(s.npcs, def);
+        result = unlockNpcCapRuntime(npc, e.capId, getAttitudeConfig(e.npcId));
+      });
+      if (result) {
+        const res = result as UnlockCapResult;
+        if (res.newlyUnlocked || res.stageChanged) {
+          this.logAttitudeStageChange(rt, e.npcId);
+          this.checkRelationshipCodexStages(e.npcId);
+        }
+      }
+    });
+
+    this.registerHandler('attitudeCounter', (raw, rt) => {
+      const e = raw as Extract<Effect, { type: 'attitudeCounter' }>;
+      const def = rt.reg.npcs.tryGet(e.npcId);
+      if (!def) return;
+      let newlyUnlockedCaps: AttitudeCapId[] = [];
+      let stageChangedNpcIds: string[] = [];
+      rt.store.mutate((s) => {
+        if (isNpcPermanentlyRemoved(s, e.npcId)) return;
+        const npc = ensureNpcRuntime(s.npcs, def);
+        const prev = getAttitudeCounter(s, npc, e.counter);
+        const next = Math.max(0, prev + (e.delta ?? 1));
+        setAttitudeCounter(s, npc, e.counter, next);
+        const beforeStages = new Map<string, string>();
+        for (const [npcId, runtime] of Object.entries(s.npcs)) {
+          beforeStages.set(npcId, runtime.attitudeStage ?? runtime.relationship ?? 'friend');
+        }
+        const ruleRes = processAttitudeUnlockRules(s, e.npcId, getAttitudeConfig(e.npcId));
+        newlyUnlockedCaps = ruleRes.newlyUnlockedCaps;
+        stageChangedNpcIds = [];
+        for (const [npcId, runtime] of Object.entries(s.npcs)) {
+          const now = runtime.attitudeStage ?? runtime.relationship ?? 'friend';
+          if (beforeStages.get(npcId) !== now) stageChangedNpcIds.push(npcId);
+        }
+      });
+      const relevantUnlock =
+        newlyUnlockedCaps.length > 0 && (!e.capId || newlyUnlockedCaps.includes(e.capId));
+      if (relevantUnlock && e.unlockLogKeys && e.unlockLogKeys.length > 0) {
+        const style = e.unlockLogStyle ?? 'narrative';
+        e.unlockLogKeys.forEach((key, idx) => {
+          rt.appendLog(key, style, undefined, idx === 0);
+        });
+      }
+      if (relevantUnlock) {
+        this.logAttitudeStageChange(rt, e.npcId);
+      }
+      if (stageChangedNpcIds.length > 0) {
+        for (const npcId of stageChangedNpcIds) {
+          this.checkRelationshipCodexStages(npcId);
+        }
+      }
     });
 
     this.registerHandler('setNpcMet', (raw, rt) => {
@@ -234,9 +385,10 @@ export class EffectDispatcher {
         if (isNpcPermanentlyRemoved(s, e.npcId)) return;
         const npc = ensureNpcRuntime(s.npcs, def);
         npc.status = e.status;
-        if (e.status === 'missing' || e.status === 'dead' || e.status === 'estranged') npc.isCompanion = false;
+        if (e.status === 'missing' || e.status === 'dead' || e.status === 'estranged' || e.status === 'coma') npc.isCompanion = false;
         refreshNpcRelationship(def, npc);
       });
+      if (e.status === 'coma') this.simHooks.onEnterComa?.(e.npcId);
     });
 
     this.registerHandler('setNpcCompanion', (raw, rt) => {
@@ -247,7 +399,10 @@ export class EffectDispatcher {
         if (isNpcPermanentlyRemoved(s, e.npcId)) return;
         const npc = ensureNpcRuntime(s.npcs, def);
         npc.isCompanion = e.isCompanion;
-        if (e.isCompanion) npc.met = true;
+        if (e.isCompanion) {
+          npc.met = true;
+          if (npc.status === 'coma') npc.status = 'normal';
+        }
         refreshNpcRelationship(def, npc);
       });
       this.checkRelationshipCodexStages(e.npcId);
@@ -263,7 +418,163 @@ export class EffectDispatcher {
         npc.isCompanion = false;
         if (npc.status !== 'dead') npc.status = 'estranged';
         s.player.flags[`${e.npcId}_permanently_removed`] = true;
+        // 发布者永久离场后，其名下进行中的 NPC 委托自动失败关闭
+        if (s.quests) {
+          for (const [qid, prog] of Object.entries(s.quests)) {
+            if (prog.status === 'active' && rt.reg.quests.tryGet(qid)?.giverNpcId === e.npcId) {
+              prog.status = 'failed';
+              prog.completedAt = s.time;
+            }
+          }
+        }
       });
+    });
+
+    this.registerHandler('acceptQuest', (raw, rt) => {
+      const e = raw as Extract<Effect, { type: 'acceptQuest' }>;
+      if (!rt.reg.quests.tryGet(e.questId)) return;
+      let accepted = false;
+      rt.store.mutate((s) => {
+        if (!s.quests) s.quests = {};
+        if (s.quests[e.questId]) return;
+        s.quests[e.questId] = { status: 'active', acceptedAt: s.time };
+        accepted = true;
+      });
+      if (accepted) {
+        // 接取任务时确保目标 HUD 模块已解锁（已解锁则幂等忽略）
+        this.dispatch([{ type: 'unlockHudModules', modules: ['objective'] }]);
+        rt.bus.emit('QUEST_UPDATED', { questId: e.questId, action: 'accepted' });
+      }
+    });
+
+    this.registerHandler('completeQuest', (raw, rt) => {
+      const e = raw as Extract<Effect, { type: 'completeQuest' }>;
+      if (!rt.reg.quests.tryGet(e.questId)) return;
+      let completed = false;
+      rt.store.mutate((s) => {
+        const cur = s.quests?.[e.questId];
+        if (!cur || cur.status !== 'active') return;
+        cur.status = 'completed';
+        cur.completedAt = s.time;
+        completed = true;
+      });
+      if (completed) rt.bus.emit('QUEST_UPDATED', { questId: e.questId, action: 'completed' });
+    });
+
+    this.registerHandler('failQuest', (raw, rt) => {
+      const e = raw as Extract<Effect, { type: 'failQuest' }>;
+      if (!rt.reg.quests.tryGet(e.questId)) return;
+      let failed = false;
+      rt.store.mutate((s) => {
+        if (!s.quests) s.quests = {};
+        const cur = s.quests[e.questId];
+        if (cur && cur.status !== 'active') return;
+        s.quests[e.questId] = { status: 'failed', acceptedAt: cur?.acceptedAt ?? s.time, completedAt: s.time };
+        failed = true;
+      });
+      if (failed) rt.bus.emit('QUEST_UPDATED', { questId: e.questId, action: 'failed' });
+    });
+
+    this.registerHandler('addBuff', (raw, rt) => {
+      const e = raw as Extract<Effect, { type: 'addBuff' }>;
+      const def = rt.reg.buffs.tryGet(e.buffId);
+      if (!def) return;
+      let added = false;
+      rt.store.mutate((s) => {
+        s.buffs = s.buffs ?? [];
+        if (s.buffs.some((b) => b.id === e.buffId)) return;
+        s.buffs = [...s.buffs, { id: e.buffId, appliedAt: s.time }];
+        added = true;
+      });
+      if (added) {
+        rt.bus.emit('BUFFS_UPDATED', {});
+        // 每个 Buff 自动解锁对应图鉴词条
+        if (rt.reg.glossary.has(def.glossaryId) && !rt.store.getState().codex?.entries[def.glossaryId]) {
+          this.dispatch([{ type: 'unlockGlossary', entryId: def.glossaryId }]);
+        }
+      }
+    });
+
+    this.registerHandler('equipItem', (raw, rt) => {
+      const e = raw as Extract<Effect, { type: 'equipItem' }>;
+      const item = rt.reg.items.tryGet(e.itemId);
+      if (!item?.slot || item.category !== 'equipment') return;
+      const s = rt.store.getState();
+      if ((s.inventory[e.itemId] ?? 0) <= 0) return;
+      const slot = item.slot;
+      rt.store.mutate((st) => {
+        st.equipment ??= {};
+        const old = st.equipment[slot];
+        const inv = st.inventory;
+        inv[e.itemId] = (inv[e.itemId] ?? 0) - 1;
+        if (inv[e.itemId] <= 0) delete inv[e.itemId];
+        if (old) inv[old.itemId] = (inv[old.itemId] ?? 0) + 1;
+        st.equipment[slot] = {
+          itemId: e.itemId,
+          durability: item.durability ?? item.maxDurability ?? 100,
+          maxDurability: item.maxDurability ?? 100,
+        };
+      });
+    });
+
+    this.registerHandler('unequipItem', (raw, rt) => {
+      const e = raw as Extract<Effect, { type: 'unequipItem' }>;
+      rt.store.mutate((st) => {
+        const cur = st.equipment?.[e.slot];
+        if (!cur) return;
+        delete st.equipment[e.slot];
+        st.inventory[cur.itemId] = (st.inventory[cur.itemId] ?? 0) + 1;
+      });
+    });
+
+    this.registerHandler('grantNoahBag', (_raw, rt) => {
+      const s = rt.store.getState();
+      if (ownsItemAnywhere(s, NOAH_BAG_ITEM_ID) || s.player.flags.ever_owned_noah_bag === true) return;
+      rt.store.mutate((st) => {
+        st.equipment ??= {};
+        st.bagContents ??= {};
+        if (!st.equipment.backpack) {
+          st.equipment.backpack = { itemId: NOAH_BAG_ITEM_ID, durability: 100, maxDurability: 100 };
+        } else {
+          st.inventory[NOAH_BAG_ITEM_ID] = (st.inventory[NOAH_BAG_ITEM_ID] ?? 0) + 1;
+        }
+        for (const [id, n] of Object.entries(NOAH_BAG_STARTER_LOOT)) {
+          st.bagContents[id] = (st.bagContents[id] ?? 0) + n;
+        }
+        st.player.flags.ever_owned_noah_bag = true;
+      });
+    });
+
+    this.registerHandler('setEquipmentDurability', (raw, rt) => {
+      const e = raw as Extract<Effect, { type: 'setEquipmentDurability' }>;
+      rt.store.mutate((st) => {
+        const cur = st.equipment?.[e.slot];
+        if (!cur) return;
+        cur.durability = Math.max(0, Math.min(cur.maxDurability, Math.round(e.durability)));
+      });
+    });
+
+    this.registerHandler('sleepUntilMorning', (_raw, rt) => {
+      const prev = rt.store.getState().time;
+      const nextDayStart = (Math.floor(prev / 1440) + 1) * 1440;
+      const target = nextDayStart + 7 * 60;
+      rt.store.mutate((st) => {
+        st.time = target;
+      });
+      rt.bus.emit('TIME_ADVANCED', { delta: target - prev, total: target });
+      this.triggerDayAdvanceIfNeeded(prev, target);
+      this.simHooks.afterTimeElapsed?.(target - prev);
+    });
+
+    this.registerHandler('removeBuff', (raw, rt) => {
+      const e = raw as Extract<Effect, { type: 'removeBuff' }>;
+      let removed = false;
+      rt.store.mutate((s) => {
+        if (!s.buffs?.some((b) => b.id === e.buffId)) return;
+        s.buffs = s.buffs.filter((b) => b.id !== e.buffId);
+        removed = true;
+      });
+      if (removed) rt.bus.emit('BUFFS_UPDATED', {});
     });
 
     this.registerHandler('unlockAchievement', (raw, rt) => {
@@ -319,6 +630,8 @@ export class EffectDispatcher {
         s.time = e.minutes;
       });
       rt.bus.emit('TIME_ADVANCED', { delta: e.minutes - prev, total: e.minutes });
+      this.triggerDayAdvanceIfNeeded(prev, e.minutes);
+      if (e.minutes > prev) this.simHooks.afterTimeElapsed?.(e.minutes - prev);
     });
 
     this.registerHandler('unlockGlossary', (raw, rt) => {
@@ -386,20 +699,106 @@ export class EffectDispatcher {
       } finally {
         this.activeItemUses.delete(e.itemId);
       }
+      this.simHooks.afterItemUsed?.();
+    });
+
+    this.registerHandler('modifyLampFuel', (raw, rt) => {
+      const e = raw as Extract<Effect, { type: 'modifyLampFuel' }>;
+      if (this.simHooks.modifyLampFuel) this.simHooks.modifyLampFuel(e.hours);
+      else {
+        rt.store.mutate((s) => { s.dormLampFuelHours = Math.max(0, s.dormLampFuelHours + e.hours); });
+      }
+    });
+
+    this.registerHandler('modifyNoahCorruption', (raw, rt) => {
+      const e = raw as Extract<Effect, { type: 'modifyNoahCorruption' }>;
+      if (this.simHooks.modifyNoahCorruption) {
+        if (e.set !== undefined) {
+          const cur = rt.store.getState().noahCorruption ?? 0;
+          this.simHooks.modifyNoahCorruption(e.set - cur);
+        } else {
+          this.simHooks.modifyNoahCorruption(e.delta ?? 0);
+        }
+      } else {
+        rt.store.mutate((s) => {
+          s.noahCorruption = e.set !== undefined
+            ? Math.max(0, Math.min(100, e.set))
+            : Math.max(0, Math.min(100, (s.noahCorruption ?? 0) + (e.delta ?? 0)));
+        });
+      }
+    });
+
+    this.registerHandler('learnSpell', (raw, rt) => {
+      const e = raw as Extract<Effect, { type: 'learnSpell' }>;
+      rt.store.mutate((s) => {
+        if (!s.learnedSpells) s.learnedSpells = [];
+        if (!s.learnedSpells.includes(e.spellId)) s.learnedSpells.push(e.spellId);
+      });
+    });
+
+    this.registerHandler('updateRegionIntel', (raw, rt) => {
+      const e = raw as Extract<Effect, { type: 'updateRegionIntel' }>;
+      rt.store.mutate((s) => {
+        if (!s.regionIntel) s.regionIntel = {};
+        const cur = s.regionIntel[e.regionId] ?? { intelLevel: 'unknown', exploration: 0 };
+        const rank = { unknown: 0, rumored: 1, visited: 2 };
+        const nextLevel = e.intelLevel && rank[e.intelLevel] >= rank[cur.intelLevel] ? e.intelLevel : cur.intelLevel;
+        s.regionIntel[e.regionId] = {
+          intelLevel: nextLevel,
+          exploration: e.exploration !== undefined ? e.exploration : cur.exploration,
+          rumoredFog: e.rumoredFog ?? cur.rumoredFog,
+          noteKey: e.noteKey ?? cur.noteKey,
+        };
+      });
+      rt.bus.emit('REGION_INTEL_UPDATED', { regionId: e.regionId });
+    });
+
+    this.registerHandler('startCombat', (raw) => {
+      const e = raw as Extract<Effect, { type: 'startCombat' }>;
+      this.simHooks.startCombat?.(e.enemyId, e.initialDamage);
+    });
+
+    this.registerHandler('exploreOutskirts', (_raw) => {
+      this.simHooks.exploreOutskirts?.();
     });
 
     this.registerHandler('blackout', (raw, rt) => {
       const e = raw as Extract<Effect, { type: 'blackout' }>;
-      rt.bus.emit('CINEMATIC_BLACKOUT', { duration: e.duration ?? 600 });
+      rt.bus.emit('CINEMATIC_BLACKOUT', { duration: e.duration ?? 2400 });
     });
   }
 
-  /** 当指定 NPC 的关系阶段达到词条阶段 unlockWhenRelationship 阈值时，自动解锁对应图鉴追加段落（已解锁自动忽略） */
-  private checkRelationshipCodexStages(npcId: string): void {
+  private triggerDayAdvanceIfNeeded(prevTime: number, nextTime: number): void {
+    if (!(nextTime > prevTime)) return;
+    const prevDay = Math.floor(prevTime / 1440);
+    const nextDay = Math.floor(nextTime / 1440);
+    if (nextDay > prevDay) this.simHooks.onDayAdvance?.(nextDay - prevDay);
+  }
+
+  private logAttitudeStageChange(rt: EffectRuntime, npcId: string): void {
+    const def = rt.reg.npcs.tryGet(npcId);
+    if (!def) return;
+    rt.appendLog('attitude.stage_change', 'system', { name: def.name });
+  }
+
+  /** 词条阶段兼容等级：朋友细分为 陌生(0)/熟识(1)/朋友(2)，朋友之上(3)，喜欢/爱慕(4) */
+  private codexRelationshipRank(npc: GameState['npcs'][string]): number {
+    const v = Math.floor(typeof npc.attitude === 'number' ? npc.attitude : npc.affection ?? 0);
+    const stage = npc.attitudeStage ?? npc.relationship;
+    if (stage === 'like' || stage === 'adore') return 4;
+    if (stage === 'above_friend') return 3;
+    if (v >= 40) return 2;
+    if (v >= 20) return 1;
+    if (stage === 'friend') return 0;
+    return RELATIONSHIP_RANK[stage] ?? 0;
+  }
+
+  /** 当指定 NPC 的态度/关系阶段达到词条阶段 unlockWhenRelationship 阈值时，自动解锁对应图鉴追加段落（已解锁自动忽略） */
+  checkRelationshipCodexStages(npcId: string): void {
     const rt = this.runtime;
     const npc = rt.store.getState().npcs[npcId];
     if (!npc) return;
-    const rank = RELATIONSHIP_RANK[npc.relationship] ?? 0;
+    const rank = this.codexRelationshipRank(npc);
 
     const toUnlock: Array<{ type: 'unlockGlossaryStage'; entryId: string; stageId: string }> = [];
     for (const entry of rt.reg.glossary.all()) {

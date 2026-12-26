@@ -22,6 +22,7 @@ const node: EventNode = {
     {
       id: 'candy_take',
       labelKey: `${P}.c_take`,
+      npcId: 'noah',
       condition: { not: { hasFlag: 'plaza_candy_done' } },
       echoLog: false,
       effects: [
@@ -34,6 +35,7 @@ const node: EventNode = {
     {
       id: 'candy_mouth',
       labelKey: `${P}.c_mouth`,
+      npcId: 'noah',
       condition: { not: { hasFlag: 'plaza_candy_done' } },
       warningKey: 'ui.warning.major_story_impact',
       echoLog: false,
@@ -52,6 +54,7 @@ const node: EventNode = {
     {
       id: 'candy_wait',
       labelKey: `${P}.c_wait`,
+      advancesStory: true,
       condition: { hasFlag: 'plaza_candy_done' },
       echoLog: false,
       effects: [{ type: 'gotoNode', nodeId: 'prologue_day2_disaster' }],

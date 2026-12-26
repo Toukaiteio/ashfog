@@ -1,0 +1,225 @@
+/* 三态拖拽、储物格与拆分数量条 */
+.game-page:has(.bag-ext-grid) .pack-slot[data-item-id]:not(.is-bag):not(.is-ghost),
+.pack-slot[data-item-id][data-stack-index]:not(.is-bag):not(.is-ghost),
+.bag-slot[data-item-id] {
+  cursor: grab;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: none;
+}
+.pack-drag-source {
+  opacity: 0.4 !important;
+}
+.pack-slot.pack-drag-ghost,
+.bag-slot.pack-drag-ghost {
+  position: fixed;
+  z-index: 900;
+  margin: 0;
+  pointer-events: none;
+  opacity: 0.88;
+  background: #191D21;
+  overflow: hidden;
+}
+.bag-extension.is-drop-target,
+.bag-ext-grid.is-drop-target,
+.pack-grid.is-drop-target {
+  outline: 1px dashed rgba(220, 226, 232, 0.5);
+  outline-offset: 3px;
+}
+.is-dragging-pack-item {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.storage-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1px;
+  align-content: start;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.storage-grid .pack-slot {
+  min-height: 44px;
+  padding: 8px 10px;
+  gap: 4px;
+  background: #22282E;
+}
+
+.storage-grid .pack-slot.is-empty {
+  background: #161A1F;
+}
+
+.storage-grid .pack-slot[data-rarity='practical'] { background: color-mix(in srgb, #5e8b8a 16%, #22282e); }
+.storage-grid .pack-slot[data-rarity='rare'] { background: color-mix(in srgb, #b59a6a 16%, #22282e); }
+.storage-grid .pack-slot[data-rarity='unique'] { background: color-mix(in srgb, #e6e2d8 14%, #22282e); }
+.storage-grid .pack-slot.is-ghost { background: #161A1F; }
+
+@media (hover: hover) {
+  .storage-grid .pack-slot:not(.is-empty):not(.is-ghost):hover,
+  .storage-grid .pack-slot:not(.is-empty):not(.is-ghost):focus-visible {
+    background: #2B323A;
+  }
+}
+.storage-grid-scroll {
+  max-height: 46vh;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: #2E343B transparent;
+  padding-right: 2px;
+}
+.storage-grid .pack-slot.is-empty {
+  pointer-events: auto;
+}
+.storage-slot[data-item-id] {
+  cursor: grab;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: none;
+}
+.storage-slot.is-drop-target {
+  outline: 1px dashed rgba(220, 226, 232, 0.6);
+  outline-offset: 2px;
+}
+.storage-drag-source {
+  opacity: 0.4 !important;
+}
+
+.drag-mode-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+.drag-mode-btn {
+  padding: 0 0 3px;
+  font-size: 11px;
+  line-height: 1.2;
+  letter-spacing: 0.06em;
+  color: #5C6570;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid transparent;
+  border-radius: 0;
+  outline: none;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 100ms linear, border-color 100ms linear;
+}
+.drag-mode-btn:hover,
+.drag-mode-btn:focus-visible {
+  color: #CFD6DC;
+}
+.drag-mode-btn.is-active,
+.drag-mode-btn[aria-pressed='true'] {
+  color: #D5DBE0;
+  font-weight: 500;
+  background: transparent;
+  border-bottom-color: rgba(213, 219, 224, 0.55);
+}
+.m-pack-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.m-pack-head .m-view-caption {
+  margin: 0;
+}
+.m-pack-head .pack-capacity {
+  margin-left: auto;
+}
+.modal-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.storage-col.is-drop-target,
+.storage-grid.is-drop-target {
+  outline: 1px dashed rgba(220, 226, 232, 0.5);
+  outline-offset: 3px;
+}
+.split-qty-bar {
+  position: fixed;
+  z-index: 960;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  max-width: calc(100vw - 24px);
+  padding: 8px 10px;
+  background: #262B30;
+  border: 1px solid #DCE2E8;
+  color: #E6EDF3;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.split-qty-bar.is-centered {
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  max-width: calc(100vw - 32px);
+}
+.split-qty-name {
+  max-width: 180px;
+  color: #F0F4F8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.split-qty-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.split-step-btn,
+.split-confirm-btn,
+.split-cancel-btn {
+  padding: 2px 8px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: #DCE2E8;
+  background: transparent;
+  border: 1px solid #59616A;
+  border-radius: 0;
+  outline: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.split-step-btn {
+  min-width: 24px;
+  padding: 2px 6px;
+  text-align: center;
+}
+.split-step-btn:hover:not(:disabled),
+.split-step-btn:focus-visible:not(:disabled),
+.split-cancel-btn:hover,
+.split-cancel-btn:focus-visible {
+  color: #F0F4F8;
+  border-color: #8B949E;
+  background: rgba(255, 255, 255, 0.08);
+}
+.split-step-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.split-confirm-btn {
+  color: #F0F4F8;
+  border-color: #DCE2E8;
+  background: rgba(255, 255, 255, 0.1);
+}
+.split-confirm-btn:hover,
+.split-confirm-btn:focus-visible {
+  background: #DCE2E8;
+  color: #161A1E;
+}
+.split-qty-value {
+  min-width: 26px;
+  text-align: center;
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  color: #F0F4F8;
+}

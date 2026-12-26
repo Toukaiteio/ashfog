@@ -10,9 +10,53 @@ import { SaveManager } from './SaveManager';
 import { evaluateCondition, explainCondition } from './ConditionEvaluator';
 import { CURRENT_SCHEMA_VERSION } from './version';
 import { createLockedHudMap, DEFAULT_PLAYER_GENDER, DEFAULT_PLAYER_NAME, PLAYER_NAME_MAX_LENGTH } from './defaults';
-import { ensureAllNpcRuntimes, isNpcPermanentlyRemoved } from './npc/state';
-import { parseRichText, tokensToPlainText } from './text/richTextParser';
+import { ensureAllNpcRuntimes, ensureNpcRuntime, isNpcPermanentlyRemoved } from './npc/state';
+import {
+  applyAttitudeDelta,
+  applyDailyAttitudeDecay,
+  getAttitudeConfig,
+  getAttitudeCounter,
+  hasReadyAttitudeUnlockRule,
+  processAttitudeUnlockRules,
+  setActiveAttitudeState,
+  setAttitudeCounter,
+  unlockNpcCapRuntime,
+  type AttitudeCapId,
+  type AttitudeChangeResult,
+  type AttitudeModifyOptions,
+  type UnlockCapResult,
+} from './relationship/AttitudeSystem';
+import { annotateRichText } from './text/richAnnotations';
 import { createEmptyCodex } from './glossary';
+import { WorldSimulation } from './WorldSimulation';
+import { CombatController } from './combat/CombatController';
+import { createInitialRegionIntel } from './exploration';
+import { LocationCardEngine } from './exploration/LocationCardEngine';
+import { ExploreDeckEngine } from './exploration/ExploreDeckEngine';
+import { refreshNpcDynamic, onHorlTrialEnded } from './systems/npcEco';
+import { ExploreDeckEngineV2 } from './systems/deckEngineV2';
+import { EXPLORE_REGION_IDS, regionMetaByNodeId, regionMetaById } from './systems/config';
+import { runPostSleepHooks, onEnterHallEvacCheck, checkEvacOmenProgress } from './systems/evacAndFoothold';
+import {
+  NOAH_BAG_ITEM_ID,
+  NOAH_BAG_SLOTS,
+  bagContentsUsed,
+  computeTotalLoad,
+  createDefaultEquipment,
+  isNoahBagEquipped,
+  mainPackFreeSlots,
+} from './equipment';
+import type { Effect, EquipSlot, ItemContainerId } from './types';
+import { STORAGE_SLOTS, getStorageSlots } from './storageGrid';
+import {
+  aggregateStacks,
+  normalizeContainerLayouts,
+  samePositions,
+  sameStackList,
+  sameStorageSlots,
+  storagePositionsFromSlots,
+} from './itemStacks';
+import { planStackMove, type StackMoveParams, type StackMovePlan } from './stackMove';
 
 function createEmptyState(seed: number): GameState {
   return {
@@ -28,6 +72,35 @@ function createEmptyState(seed: number): GameState {
     npcs: {},
     codex: createEmptyCodex(),
     achievements: {},
+    quests: {},
+    buffs: [],
+    dormLampFuelHours: 72,
+    noahCorruption: 0,
+    storage: {},
+    storagePositions: {},
+    noahDeepTalkCount: 0,
+    noahCoopSurviveCount: 0,
+    learnedSpells: [],
+    regionIntel: createInitialRegionIntel(),
+    combat: null,
+    exploreDeck: null,
+    exploreDeckV2: null,
+    archetypeSlots: { actives: ['micro_bolt', ''], passive: '' },
+    npcDynamic: { lastRefreshDay: 0, linaDemandIds: [], linaOfferIds: [], veraEmergencyCooldownUntilDay: 0, hallScoutingByRegion: {}, hallTrialPassed: false },
+    enemyAnalysis: {},
+    loreFragments: [],
+    vigilLight: null,
+    playerTraits: [],
+    exploreRunCount: 0,
+    exploreCardCooldowns: {},
+    regionRewards50: [],
+    evacStep: 0,
+    locationCards: {},
+    equipment: createDefaultEquipment(),
+    bagContents: {},
+    inventoryStacks: [],
+    bagStacks: [],
+    storageSlots: new Array(STORAGE_SLOTS).fill(null),
     stats: {},
     inventory: {},
     tags: [],
@@ -50,8 +123,14 @@ export class GameEngine {
   readonly effects: EffectDispatcher;
   readonly triggers: TriggerSystem;
   readonly rng: RNG;
+  readonly simulation: WorldSimulation;
+  readonly combat: CombatController;
+  readonly cardEngine: LocationCardEngine;
+  readonly deckEngine: ExploreDeckEngine;
+  readonly deckEngineV2: ExploreDeckEngineV2;
 
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
+  private syncingDerived = false;
   private autoSaveEnabled = true;
 
   constructor(
@@ -70,6 +149,52 @@ export class GameEngine {
       appendLog: (key, style, params, beatStart) => this.appendLog(key, style, params, beatStart),
     });
     this.triggers = new TriggerSystem(this.bus, this.store, this.reg, this.effects);
+    this.simulation = new WorldSimulation(this.store, this.bus, this.reg, this.effects);
+    this.combat = new CombatController(this.store, this.bus, this.reg, this.effects, this.rng);
+    this.cardEngine = new LocationCardEngine(this.store, this.bus, this.reg, this.effects);
+    this.deckEngine = new ExploreDeckEngine(this);
+    this.deckEngineV2 = new ExploreDeckEngineV2(this);
+    refreshNpcDynamic(this);
+    this.effects.deckHooks = {
+      onEnterNode: (nodeId, prevNodeId) => {
+        this.onEnteredCardNode(nodeId, prevNodeId);
+      },
+      onLeaveNode: (nodeId, nextNodeId) => {
+        // 离开 12 个探索区时清理对应的探索卡堆（模式为 region 才清理）
+        const meta = regionMetaByNodeId(nodeId);
+        if (meta && nextNodeId !== meta.nodeId) {
+          const cur = this.store.getState().exploreDeckV2;
+          if (cur && cur.mode === 'region' && cur.regionId === meta.id && !this.store.getState().combat) {
+            this.deckEngineV2.leaveRegion();
+          }
+        }
+      },
+    };
+    this.bus.on('COMBAT_ENDED', ({ result }) => {
+      this.cardEngine.onCombatEnded(result);
+      const curV2 = this.store.getState().exploreDeckV2;
+      if (curV2 && curV2.pendingCombat) {
+        this.deckEngineV2.onCombatEnded(result);
+      }
+      onHorlTrialEnded(this, result);
+    });
+    this.bus.on('SLEPT_WITH_VIGIL', () => {
+      // sleepWithVigil 已触发 runPostSleepHooks
+    });
+    this.effects.simHooks = {
+      afterTimeElapsed: (minutes) => this.simulation.afterTimeElapsed(minutes),
+      afterItemUsed: () => this.simulation.afterItemUsed(),
+      onEnterComa: (npcId) => this.simulation.onEnterComa(npcId),
+      startCombat: (enemyId, initialDamage, opts) => this.combat.start(enemyId, initialDamage, opts),
+      exploreOutskirts: () => this.runOutskirtsSearch(),
+      modifyLampFuel: (hours) => this.simulation.modifyLampFuel(hours),
+      modifyNoahCorruption: (delta) => this.simulation.modifyNoahCorruption(delta),
+      onDayAdvance: (days) => {
+        this.onDayAdvance(days);
+        refreshNpcDynamic(this);
+        checkEvacOmenProgress(this, Math.floor(this.store.getState().time / 1440) + 1);
+      },
+    };
     this.registerCommands();
   }
 
@@ -90,7 +215,7 @@ export class GameEngine {
         evaluateCondition(v.condition, { state: this.store.getState(), reg: this.reg }),
       );
       for (const key of variant ? variant.textKeys : node.textKeys) {
-        this.appendLog(key, node.phase === 'prologue' ? 'narrative' : 'system');
+        this.appendLog(key, node.bodyLogStyle ?? (node.phase === 'prologue' ? 'narrative' : 'system'));
       }
       for (const ct of node.conditionalText ?? []) {
         if (evaluateCondition(ct.condition, { state: this.store.getState(), reg: this.reg })) {
@@ -100,6 +225,8 @@ export class GameEngine {
       if (node.onEnterEffects?.length) {
         this.effects.dispatch(node.onEnterEffects);
       }
+      this.simulation.onNodeEntered();
+      this.scheduleAutoSave();
     });
 
     this.bus.on('HUD_MODULES_UNLOCKED', () => {
@@ -131,6 +258,7 @@ export class GameEngine {
 
     this.store.subscribe((state) => {
       this.rng.setState(state.rngState);
+      this.syncDerivedState(state);
     });
   }
 
@@ -138,6 +266,61 @@ export class GameEngine {
     this.triggers.stop();
     this.bus.clear();
     if (this.saveTimer) clearTimeout(this.saveTimer);
+  }
+
+  private onEnteredCardNode(nodeId: string, prevNodeId: string): void {
+    void prevNodeId;
+    const meta = regionMetaByNodeId(nodeId);
+    if (meta && EXPLORE_REGION_IDS.has(meta.id)) {
+      if (meta.requiredItemId && (this.store.getState().inventory[meta.requiredItemId] ?? 0) <= 0) {
+        return;
+      }
+      this.deckEngineV2.enterRegion(meta.id);
+      refreshNpcDynamic(this);
+    } else if (nodeId === 'dorm_hall') {
+      refreshNpcDynamic(this);
+      onEnterHallEvacCheck(this);
+    } else if (nodeId === 'dorm_hub' || nodeId === 'exile_drain_room') {
+      refreshNpcDynamic(this);
+      if (nodeId === 'dorm_hub') checkEvacOmenProgress(this, Math.floor(this.store.getState().time / 1440) + 1);
+    }
+  }
+
+  private performSleepVigil(mode: 'lit' | 'dim' | 'dark'): boolean {
+    const s = this.store.getState();
+    if (s.combat) return false;
+    const costItem = mode === 'lit' ? 'stone_shard' : mode === 'dim' ? 'mat_dust' : null;
+    if (costItem && (s.inventory[costItem] ?? 0) <= 0) return false;
+    const prev = s.time;
+    const target = (Math.floor(prev / 1440) + 1) * 1440 + 7 * 60;
+    const ratio = mode === 'lit' ? 1 : mode === 'dim' ? 0.8 : 0.55;
+    const nut = s.stats.nutrition ?? 100;
+    const nutMul = nut < 40 ? 0.7 : nut >= 75 ? 1.15 : 1;
+    const mult = ratio * nutMul;
+    const effects: Effect[] = [];
+    if (costItem) effects.push({ type: 'removeItem', itemId: costItem, count: 1 });
+    effects.push({ type: 'modifyStat', target: 'hunger', delta: -10 });
+    effects.push({ type: 'modifyStat', target: 'thirst', delta: -10 });
+    effects.push({ type: 'modifyStat', target: 'hp', set: Math.min(100, Math.round((s.stats.hp ?? 100) + (100 - (s.stats.hp ?? 0)) * mult)) });
+    effects.push({ type: 'modifyStat', target: 'aether', set: Math.min(100, Math.round((s.stats.aether ?? 0) + (100 - (s.stats.aether ?? 0)) * mult)) });
+    this.store.mutate((st) => { st.vigilLight = mode; });
+    this.effects.dispatch([{ type: 'setTime', minutes: target }]);
+    this.effects.dispatch(effects);
+    runPostSleepHooks(this);
+    this.scheduleAutoSave();
+    return true;
+  }
+
+  /** 进入宿舍 6 分区之一：带钥匙联动（307 寝室解锁标记） */
+  private openExploreRegionById(regionId: string): void {
+    const meta = regionMetaById(regionId);
+    if (!meta) return;
+    if (meta.requiredItemId && (this.store.getState().inventory[meta.requiredItemId] ?? 0) <= 0) return;
+    if (regionId === 'corridor_dorm' && (this.store.getState().inventory.dorm_spare_key ?? 0) > 0) {
+      this.store.mutate((st) => { st.player.flags.can_unlock_307 = true; });
+    }
+    this.effects.dispatch([{ type: 'gotoNode', nodeId: meta.nodeId }]);
+    this.deckEngineV2.enterRegion(regionId);
   }
 
   currentNode(): EventNode {
@@ -152,6 +335,7 @@ export class GameEngine {
     const state = this.store.getState();
     const result: Array<{ choice: EventNode['choices'][number]; enabled: boolean; lockReason: string | null }> = [];
     for (const choice of node.choices) {
+      if (state.combat) break;
       // 永久离场 NPC 相关的同伴邀请/好感互动等选项直接跳过
       if (this.choiceBlockedByRemovedNpc(choice)) continue;
       const enabled = choice.condition ? evaluateCondition(choice.condition, { state, reg: this.reg }) : true;
@@ -169,9 +353,8 @@ export class GameEngine {
   appendLog(key: string, style: LogStyle = 'narrative', params?: Record<string, string | number>, beatStart = false): LogEntry {
     let entry!: LogEntry;
     const rawText = this.reg.t(key, params);
-    // 先完成 i18n 插值（{playerName} 等），再做 RichText 解析；存档 text 字段保持纯文本
-    const richText = rawText.includes('[[') ? rawText : undefined;
-    const plainText = richText ? tokensToPlainText(parseRichText(richText)) : rawText;
+    // 先完成 i18n 插值（{playerName} 等），再做 RichText 解析与特殊名自动标注；存档 text 字段保持纯文本
+    const { richText, plainText } = annotateRichText(this.reg, rawText);
     this.store.mutate((s) => {
       s.logSeq += 1;
       entry = {
@@ -249,6 +432,94 @@ export class GameEngine {
       this.loadState(this.saves.load(slotId), slotId);
       return true;
     });
+    this.commands.register('PLACEHOLDER_EXIT', (cmd: { type: 'PLACEHOLDER_EXIT'; placeholderKey: string }) => {
+      const text = this.reg.t(cmd.placeholderKey);
+      if (!text || text.startsWith('[missing:')) return false;
+      this.appendLog(cmd.placeholderKey, 'system');
+      return true;
+    });
+    this.commands.register('INSPECT_ITEM', (cmd) => this.inspectItem(cmd.itemId));
+    this.commands.register('TRANSFER_ITEM', (cmd) =>
+      this.transferItem(cmd.itemId, cmd.toStorage, cmd.count ?? (this.store.getState()[cmd.toStorage ? 'inventory' : 'storage'][cmd.itemId] ?? 0)),
+    );
+    this.commands.register('STORAGE_TRANSFER_ALL', (cmd) => this.transferAll(cmd.toStorage, cmd.container));
+    this.commands.register('BARTER_ITEM', (cmd) => this.barterItem(cmd.tradeId));
+    this.commands.register('EQUIP_ITEM', (cmd) => this.equipItem(cmd.itemId));
+    this.commands.register('UNEQUIP_ITEM', (cmd) => this.unequipItem(cmd.slot));
+    this.commands.register('MOVE_ITEM', (cmd) =>
+      this.moveItem(cmd.itemId, cmd.from, cmd.to, cmd.count, cmd.fromSlot, cmd.toSlot, cmd.targetItemId, {
+        fromStack: cmd.fromStack,
+        targetStack: cmd.targetStack,
+        toEmptySlot: cmd.toEmptySlot,
+      }),
+    );
+    this.commands.register('GIVE_GIFT', (cmd) => this.giveGift(cmd.itemId));
+    this.commands.register('COMBAT_ACTION', (cmd) => {
+      const r = this.combat.performAction(cmd.action, { spellId: cmd.spellId, itemId: cmd.itemId });
+      this.scheduleAutoSave();
+      return r;
+    });
+    this.commands.register('COMBAT_SUPPORT', (cmd) => {
+      const r = this.combat.noahSupport(cmd.kind);
+      this.scheduleAutoSave();
+      return r;
+    });
+    this.commands.register('COMBAT_COVER', () => {
+      const r = this.combat.coverNoah();
+      this.scheduleAutoSave();
+      return r;
+    });
+    this.commands.register('TOGGLE_CARD', (cmd) => {
+      this.cardEngine.toggleCard(cmd.cardId);
+      this.scheduleAutoSave();
+      return true;
+    });
+    this.commands.register('CHOOSE_CARD', (cmd) => {
+      const r = this.cardEngine.choose(cmd.cardId, cmd.choiceId);
+      this.scheduleAutoSave();
+      return r;
+    });
+    this.commands.register('EXPLORE_V2_CHOOSE', (cmd: { type: 'EXPLORE_V2_CHOOSE'; choiceId: string }) => {
+      const ok = this.deckEngineV2.choose(cmd.choiceId);
+      this.scheduleAutoSave();
+      return ok;
+    });
+    this.commands.register('EXPLORE_V2_ADVANCE', () => {
+      const r = this.deckEngineV2.advance();
+      this.scheduleAutoSave();
+      return r;
+    });
+    this.commands.register('EXPLORE_V2_RETREAT', () => {
+      const r = this.deckEngineV2.retreat();
+      this.scheduleAutoSave();
+      return r.ok;
+    });
+    this.commands.register('OPEN_EXPLORE_REGION', (cmd: { type: 'OPEN_EXPLORE_REGION'; regionId: string }) => {
+      this.openExploreRegionById(cmd.regionId);
+      this.scheduleAutoSave();
+      return true;
+    });
+    this.commands.register('FOOTHOLD_DECK', () => {
+      const r = this.deckEngineV2.openFootholdDeck();
+      this.scheduleAutoSave();
+      return r;
+    });
+    this.commands.register('SET_VIGIL', (cmd: { type: 'SET_VIGIL'; mode: 'lit' | 'dim' | 'dark' }) => {
+      this.store.mutate((s) => { s.vigilLight = cmd.mode; });
+      return true;
+    });
+    this.commands.register('SLEEP_VIGIL', (cmd: { type: 'SLEEP_VIGIL'; mode: 'lit' | 'dim' | 'dark' }) => {
+      return this.performSleepVigil(cmd.mode);
+    });
+    this.commands.register('REFRESH_NPC_ECO', () => {
+      refreshNpcDynamic(this);
+      return true;
+    });
+    this.commands.register('COLLECT_REGION', () => {
+      const r = this.cardEngine.collectOneKey();
+      this.scheduleAutoSave();
+      return r;
+    });
   }
 
   private newGame(seed?: number): void {
@@ -261,30 +532,119 @@ export class GameEngine {
     ensureAllNpcRuntimes(state.npcs, this.reg.npcs.all());
     state.rngState = actualSeed;
     this.rng.setState(actualSeed);
+    state.stats.load = computeTotalLoad(this.reg, state);
     this.store.replace(state);
     this.bus.emit('GAME_STARTED', { isNew: true });
     this.effects.dispatch([{ type: 'gotoNode', nodeId: this.reg.startNodeId }]);
     this.scheduleAutoSave();
   }
 
+  /** 统一态度增减入口（单向态度阶段系统）：支持 canDemote 降阶与来源标记 */
+  modifyNpcAttitude(
+    npcId: string,
+    rawDelta: number,
+    options: AttitudeModifyOptions = {},
+  ): AttitudeChangeResult | null {
+    const def = this.reg.npcs.tryGet(npcId);
+    if (!def) return null;
+    let result: AttitudeChangeResult | null = null;
+    this.store.mutate((s) => {
+      if (isNpcPermanentlyRemoved(s, npcId)) return;
+      const npc = ensureNpcRuntime(s.npcs, def);
+      result = applyAttitudeDelta(npc, rawDelta, options, getAttitudeConfig(npcId));
+    });
+    if (result) {
+      const res = result as AttitudeChangeResult;
+      if (res.stageChanged) {
+        this.appendLog('attitude.stage_change', 'system', { name: def.name });
+        this.effects.checkRelationshipCodexStages(npcId);
+      }
+    }
+    return result;
+  }
+
+  /** 仅解锁指定 NPC 的指定上限位（绝不顺延解锁其它阶段上限） */
+  unlockNpcCap(npcId: string, capId: AttitudeCapId): boolean {
+    const def = this.reg.npcs.tryGet(npcId);
+    if (!def) return false;
+    let result: UnlockCapResult | null = null;
+    this.store.mutate((s) => {
+      if (isNpcPermanentlyRemoved(s, npcId)) return;
+      const npc = ensureNpcRuntime(s.npcs, def);
+      result = unlockNpcCapRuntime(npc, capId, getAttitudeConfig(npcId));
+    });
+    if (result) {
+      const res = result as UnlockCapResult;
+      if (res.newlyUnlocked || res.stageChanged) {
+        this.appendLog('attitude.stage_change', 'system', { name: def.name });
+        this.effects.checkRelationshipCodexStages(npcId);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** 态度计数钩子（入夜长谈 / 共同高危探索撤离等）：累计后自动检查解锁规则 */
+  incrementAttitudeCounter(npcId: string, counterKey: string, delta = 1): number {
+    const def = this.reg.npcs.tryGet(npcId);
+    if (!def) return 0;
+    let nextCount = 0;
+    let newlyUnlocked: AttitudeCapId[] = [];
+    this.store.mutate((s) => {
+      if (isNpcPermanentlyRemoved(s, npcId)) {
+        const existing = s.npcs[npcId];
+        nextCount = existing ? getAttitudeCounter(s, existing, counterKey) : 0;
+        return;
+      }
+      const npc = ensureNpcRuntime(s.npcs, def);
+      nextCount = Math.max(0, getAttitudeCounter(s, npc, counterKey) + delta);
+      setAttitudeCounter(s, npc, counterKey, nextCount);
+      const ruleRes = processAttitudeUnlockRules(s, npcId, getAttitudeConfig(npcId));
+      newlyUnlocked = ruleRes.newlyUnlockedCaps;
+    });
+    if (newlyUnlocked.length > 0) {
+      this.appendLog('attitude.stage_change', 'system', { name: def.name });
+      this.effects.checkRelationshipCodexStages(npcId);
+    }
+    return nextCount;
+  }
+
+  /** 每日跨天结算：只执行自然衰减，不降阶且不低于阶段衰减下限 */
+  onDayAdvance(days = 1): void {
+    if (!Number.isFinite(days) || days <= 0) return;
+    this.store.mutate((s) => {
+      for (const runtime of Object.values(s.npcs)) {
+        if (!runtime) continue;
+        applyDailyAttitudeDecay(runtime, days, getAttitudeConfig(runtime.id));
+      }
+    });
+  }
+
   private choose(choiceId: string): boolean {
+    if (this.store.getState().combat) return false;
     const node = this.currentNode();
     const found = node.choices.find((c) => c.id === choiceId);
     if (!found || this.choiceBlockedByRemovedNpc(found)) return false;
     const state = this.store.getState();
     const enabled = found.condition ? evaluateCondition(found.condition, { state, reg: this.reg }) : true;
+    if (choiceId === 'exile_go_drain_survey') {
+      this.deckEngineV2.enterRegion('drain_stone_room');
+      this.scheduleAutoSave();
+      return true;
+    }
     if (!enabled) {
       this.bus.emit('FEEDBACK_FLASH', { tone: 'warn' });
       return false;
     }
 
     // 带代价/高风险选项：通过事件总线发出震动与红闪反馈，由 UI 订阅呈现
-    const hasHeavyCost = found.effects.some(
+    const resolvedEffects = this.getChoiceEffects(found);
+    const hasHeavyCost = resolvedEffects.some(
       (e) =>
         (e.type === 'modifyStat' && ((e.target === 'corruption' && (e.delta ?? 0) >= 5) || (e.target === 'hp' && (e.delta ?? 0) < 0))) ||
         e.type === 'addTag',
     );
-    const hasExplicitFeedback = found.effects.some((e) => e.type === 'feedback');
+    const hasExplicitFeedback = resolvedEffects.some((e) => e.type === 'feedback');
     if (!hasExplicitFeedback && (found.risk === 'danger' || hasHeavyCost)) {
       this.bus.emit('FEEDBACK_SHAKE', {});
       this.bus.emit('FEEDBACK_FLASH', { tone: 'danger' });
@@ -294,14 +654,40 @@ export class GameEngine {
     if (found.echoLog !== false) {
       this.appendLog('ui.log.choice_taken', 'system', { text: this.reg.t(found.labelKey) });
     }
-    this.effects.dispatch(found.effects);
+    this.effects.dispatch(resolvedEffects);
+    if (resolvedEffects.some((e) => e.type === 'sleepUntilMorning')) {
+      this.store.mutate((st) => { st.vigilLight = st.vigilLight ?? 'lit'; });
+      runPostSleepHooks(this);
+    }
     this.scheduleAutoSave();
     return true;
+  }
+
+  /** 合并选项基础效果与当前状态命中的 conditionalEffects（条件在点击时刻求值） */
+  getChoiceEffects(choice: EventChoice): EventChoice['effects'] {
+    const state = this.store.getState();
+    const extra = (choice.conditionalEffects ?? [])
+      .filter((group) => evaluateCondition(group.condition, { state, reg: this.reg }))
+      .flatMap((group) => group.effects);
+    return [...choice.effects, ...extra];
+  }
+
+  /** 当前节点中可点击的未实装区域占位出口（不跳转，仅输出 placeholderKey 日志） */
+  placeholderExits(node: EventNode = this.currentNode()) {
+    const state = this.store.getState();
+    if (!state.unlockedHud.map && state.phase !== 'world') return [];
+    return (node.world?.exits ?? []).filter((ex) => {
+      if (state.combat) return false;
+      if (!ex.placeholderKey) return false;
+      if (ex.condition && !evaluateCondition(ex.condition, { state, reg: this.reg })) return false;
+      return true;
+    });
   }
 
   /** 当前节点可通行的周边出口（校验 unlockedHud.map 或主世界阶段、条件满足且目标节点存在） */
   travelableExits(node: EventNode = this.currentNode()) {
     const state = this.store.getState();
+    if (state.combat) return [];
     const mapAllowed = state.unlockedHud.map || state.phase === 'world';
     if (!mapAllowed || !node.world) return [];
     return node.world.exits.filter((ex) => {
@@ -328,6 +714,7 @@ export class GameEngine {
       (e) =>
         (e.type === 'setNpcCompanion' ||
           e.type === 'modifyNpcAffection' ||
+          e.type === 'modifyNpcAttitude' ||
           e.type === 'setNpcMet' ||
           e.type === 'setNpcStatus') &&
         isNpcPermanentlyRemoved(s, e.npcId),
@@ -360,6 +747,410 @@ export class GameEngine {
     return entries[entries.length - 1].itemId;
   }
 
+  private runOutskirtsSearch(): void {
+    const s = this.store.getState();
+    const finds = [
+      { id: 'box', flag: 'dorm_found_box' },
+      { id: 'flyer', flag: 'dorm_found_flyer' },
+      { id: 'vending', flag: 'dorm_found_vending' },
+      { id: 'dog', flag: 'dorm_found_dog' },
+    ].filter((f) => !s.player.flags[f.flag]);
+    if (finds.length === 0) return;
+    const picked = finds[this.rng.int(0, finds.length - 1)];
+    this.store.mutate((st) => {
+      st.player.flags.outskirts_active_find = picked.id;
+    });
+    const cur = s.regionIntel.dorm_outskirts?.exploration ?? 0;
+    this.effects.dispatch([{ type: 'updateRegionIntel', regionId: 'dorm_outskirts', intelLevel: 'visited', exploration: Math.min(100, cur + 25) }]);
+  }
+
+  /** 检视彩蛋物品（不消耗物品） */
+  private inspectItem(itemId: string): boolean {
+    const item = this.reg.items.tryGet(itemId);
+    if (!item?.inspectAction) return false;
+    if ((this.store.getState().inventory[itemId] ?? 0) <= 0) return false;
+    const ins = item.inspectAction;
+    if (ins.logKey) this.appendLog(ins.logKey, 'narrative', undefined, true);
+    if (ins.effects?.length) this.effects.dispatch(ins.effects);
+    this.scheduleAutoSave();
+    return true;
+  }
+
+  /** 背包 <-> 宿舍储物箱 转移物品（储物箱容量上限 40 种/格） */
+  transferItem(itemId: string, toStorage: boolean, count: number): boolean {
+    if (count <= 0) return false;
+    return this.moveItem(itemId, toStorage ? 'inventory' : 'storage', toStorage ? 'storage' : 'inventory', count);
+  }
+
+  /**
+   * 批量存取：container 指定操作的容器列（默认 inventory 保持原有行为）
+   * - 全部存入：inventory / bag 仅存入各自容器；storage 汇总主背包 + 诺亚的包
+   * - 全部取出：bag / storage 均优先放入主背包，装满后再放入已装备的诺亚的包；inventory 保留旧行为仅取回主背包
+   */
+  private transferAll(
+    toStorage: boolean,
+    container: 'inventory' | 'bag' | 'storage' = 'inventory',
+  ): boolean {
+    let any = false;
+    const transferFrom = (src: 'inventory' | 'bag' | 'storage', dst: 'inventory' | 'bag' | 'storage'): void => {
+      const s = this.store.getState();
+      const map = src === 'inventory' ? s.inventory : src === 'bag' ? (s.bagContents ?? {}) : (s.storage ?? {});
+      for (const [id, count] of Object.entries({ ...map })) {
+        if (count <= 0) continue;
+        if (this.moveItem(id, src, dst, count)) any = true;
+        else break;
+      }
+    };
+    if (toStorage) {
+      if (container === 'inventory' || container === 'storage') transferFrom('inventory', 'storage');
+      if ((container === 'bag' || container === 'storage') && isNoahBagEquipped(this.store.getState())) {
+        transferFrom('bag', 'storage');
+      }
+    } else {
+      const targets: Array<'inventory' | 'bag'> =
+        container === 'inventory' ? ['inventory'] : ['inventory', 'bag'];
+      for (const target of targets) {
+        if (target === 'bag' && !isNoahBagEquipped(this.store.getState())) continue;
+        transferFrom('storage', target);
+      }
+    }
+    return any;
+  }
+
+  /** 莉娜以物易物（交换配方数据内嵌单一来源，并在 UI 渲染） */
+  static readonly BARTER_TRADES = [
+    { id: 'stone_for_can', costItem: 'stone_shard', costCount: 1, gainItem: 'energy_can', gainCount: 1 },
+    { id: 'junk_for_water', costItem: 'campus_junk', costCount: 1, gainItem: 'moss_water', gainCount: 2 },
+    { id: 'rations_for_stick', costItem: 'rations', costCount: 1, gainItem: 'wooden_stick', gainCount: 1 },
+    { id: 'stone_for_dress_box', costItem: 'stone_shard', costCount: 2, gainItem: 'item_wrapped_dress_box', gainCount: 1, limitFlag: 'barter_dress_box_done', noteKey: 'equipment.note.lina_dress_box' },
+  ] as const;
+
+  private barterItem(tradeId: string): boolean {
+    const trade = GameEngine.BARTER_TRADES.find((t) => t.id === tradeId) as (typeof GameEngine.BARTER_TRADES)[number] & { limitFlag?: string };
+    if (!trade) return false;
+    const s = this.store.getState();
+    if (trade.limitFlag && s.player.flags[trade.limitFlag] === true) return false;
+    if ((s.inventory[trade.costItem] ?? 0) < trade.costCount) return false;
+    const effects: Effect[] = [
+      { type: 'removeItem', itemId: trade.costItem, count: trade.costCount },
+      { type: 'addItem', itemId: trade.gainItem, count: trade.gainCount },
+      { type: 'modifyNpcAffection', npcId: 'lina', delta: 2 },
+    ];
+    if (trade.limitFlag) effects.push({ type: 'setFlag', key: trade.limitFlag, value: true });
+    this.effects.dispatch(effects);
+    if (!s.achievements.ach_barter_first) {
+      this.effects.dispatch([{ type: 'unlockAchievement', id: 'ach_barter_first' }]);
+    }
+    this.scheduleAutoSave();
+    return true;
+  }
+
+  private emitToast(textKey: string): void {
+    this.bus.emit('UI_TOAST', { textKey });
+  }
+
+  private syncDerivedState(_state: GameState): void {
+    if (this.syncingDerived) return;
+    this.syncingDerived = true;
+    try {
+      const current = this.store.getState();
+      setActiveAttitudeState(current);
+      const normalized = normalizeContainerLayouts(current);
+      const layoutChanged =
+        !sameStackList(current.inventoryStacks, normalized.inventoryStacks) ||
+        !sameStackList(current.bagStacks, normalized.bagStacks) ||
+        !sameStorageSlots(current.storageSlots, normalized.storageSlots) ||
+        !samePositions(current.storagePositions, normalized.storagePositions);
+      if (layoutChanged) {
+        this.store.mutate((s) => {
+          s.inventoryStacks = normalized.inventoryStacks;
+          s.bagStacks = normalized.bagStacks;
+          s.storageSlots = normalized.storageSlots;
+          s.storagePositions = normalized.storagePositions;
+        });
+      }
+      const latest = this.store.getState();
+      if (latest.stats && Object.keys(latest.stats).length > 0) {
+        const load = computeTotalLoad(this.reg, latest);
+        if ((latest.stats.load ?? 0) !== load) {
+          this.store.mutate((s) => { s.stats.load = load; });
+        }
+      }
+      this.checkDressMorningEvent(this.store.getState());
+      if (hasReadyAttitudeUnlockRule(this.store.getState())) {
+        let entries: Array<{ npcId: string }> = [];
+        this.store.mutate((s) => {
+          const ruleRes = processAttitudeUnlockRules(s);
+          entries = ruleRes.unlockedByRule.map((e) => ({ npcId: e.npcId }));
+        });
+        const seen = new Set<string>();
+        for (const entry of entries) {
+          if (seen.has(entry.npcId)) continue;
+          seen.add(entry.npcId);
+          const def = this.reg.npcs.tryGet(entry.npcId);
+          if (def) this.appendLog('attitude.stage_change', 'system', { name: def.name });
+          this.effects.checkRelationshipCodexStages(entry.npcId);
+        }
+      }
+    } finally {
+      this.syncingDerived = false;
+    }
+  }
+
+  private checkDressMorningEvent(state: GameState): void {
+    if (state.noahDressGiftedDay === undefined) return;
+    if (state.player.flags.noah_dress_morning_done === true) return;
+    const day = Math.floor(state.time / 1440) + 1;
+    if (day <= state.noahDressGiftedDay) return;
+    if (state.locationId !== 'dorm_hub') return;
+    const noah = state.npcs.noah;
+    if (!noah || noah.status !== 'normal') return;
+    if (isNpcPermanentlyRemoved(state, 'noah') || state.player.flags.noah_permanently_removed === true) return;
+    this.effects.dispatch([
+      {
+        type: 'emitLog',
+        style: 'narrative',
+        keys: [
+          'equipment.gift.gift_morning_1',
+          'equipment.gift.gift_morning_2',
+          'equipment.gift.gift_morning_3',
+          'equipment.gift.gift_morning_4',
+          'equipment.gift.gift_morning_5',
+        ],
+      },
+      { type: 'modifyNpcAffection', npcId: 'noah', delta: 12 },
+      { type: 'setFlag', key: 'noah_dress_morning_done', value: true },
+      { type: 'unlockNpcCap', npcId: 'noah', capId: 'cap_friend_60' },
+      { type: 'unlockAchievement', id: 'ach_unexpected_fit' },
+    ]);
+  }
+
+  private equipItem(itemId: string): boolean {
+    const item = this.reg.items.tryGet(itemId);
+    if (!item?.slot || item.category !== 'equipment') return false;
+    const s = this.store.getState();
+    if ((s.inventory[itemId] ?? 0) <= 0) return false;
+    const slot = item.slot;
+    const old = s.equipment?.[slot];
+    if (old?.itemId === NOAH_BAG_ITEM_ID) {
+      const need = Math.max(1, bagContentsUsed(s));
+      if (mainPackFreeSlots(s) + 1 < need) {
+        this.emitToast('equipment.ui.err_no_space');
+        return false;
+      }
+    }
+    this.store.mutate((st) => {
+      st.equipment ??= {};
+      const cur = st.equipment[slot];
+      const inv = st.inventory;
+      inv[itemId] = (inv[itemId] ?? 0) - 1;
+      if (inv[itemId] <= 0) delete inv[itemId];
+      if (cur) inv[cur.itemId] = (inv[cur.itemId] ?? 0) + 1;
+      st.equipment[slot] = {
+        itemId,
+        durability: item.durability ?? item.maxDurability ?? 100,
+        maxDurability: item.maxDurability ?? 100,
+      };
+    });
+    this.scheduleAutoSave();
+    return true;
+  }
+
+  private unequipItem(slot: EquipSlot): boolean {
+    const s = this.store.getState();
+    const entry = s.equipment?.[slot];
+    if (!entry) return false;
+    if (entry.itemId === NOAH_BAG_ITEM_ID) {
+      const need = Math.max(1, bagContentsUsed(s));
+      if (mainPackFreeSlots(s) < need) {
+        this.emitToast('equipment.ui.err_unequip_no_space');
+        return false;
+      }
+    } else if (mainPackFreeSlots(s) < 1) {
+      this.emitToast('equipment.ui.err_no_space');
+      return false;
+    }
+    this.store.mutate((st) => {
+      if (!st.equipment?.[slot]) return;
+      delete st.equipment[slot];
+      st.inventory[entry.itemId] = (st.inventory[entry.itemId] ?? 0) + 1;
+    });
+    this.scheduleAutoSave();
+    return true;
+  }
+
+  private moveItem(
+    itemId: string,
+    from: ItemContainerId,
+    to: ItemContainerId,
+    count?: number,
+    fromSlot?: number,
+    toSlot?: number,
+    targetItemId?: string,
+    stackOpts?: { fromStack?: number; targetStack?: number; toEmptySlot?: boolean },
+  ): boolean {
+    const hasGridHint =
+      fromSlot !== undefined ||
+      toSlot !== undefined ||
+      targetItemId !== undefined ||
+      stackOpts?.fromStack !== undefined ||
+      stackOpts?.targetStack !== undefined ||
+      stackOpts?.toEmptySlot === true;
+    if (hasGridHint) {
+      return this.moveItemInGrid(itemId, from, to, count, fromSlot, toSlot, targetItemId, stackOpts);
+    }
+    if (from === to) return false;
+    const s = this.store.getState();
+    const item = this.reg.items.tryGet(itemId);
+    if (!item) return false;
+    const bagInInventory = (s.inventory?.[NOAH_BAG_ITEM_ID] ?? 0) > 0;
+    if (to === 'bag' && !isNoahBagEquipped(s)) return false;
+    if (from === 'bag' && !isNoahBagEquipped(s) && !bagInInventory) return false;
+
+    const getMap = (st: GameState, container: ItemContainerId) =>
+      container === 'inventory' ? st.inventory : container === 'bag' ? st.bagContents : st.storage;
+    const srcMap = getMap(s, from);
+    const available = srcMap[itemId] ?? 0;
+    if (available <= 0) return false;
+    const moveCount = Math.max(1, Math.min(count ?? available, available));
+    const maxStack = item.maxStack ?? 999;
+
+    if (to === 'inventory') {
+      if (!(itemId in s.inventory)) {
+        let need = itemId === NOAH_BAG_ITEM_ID ? Math.max(1, bagContentsUsed(s)) : 1;
+        // 未装备的包在主背包中时，取出包内物品只是从虚化占位转为实体格：N>=2 不额外占格
+        if (from === 'bag' && !isNoahBagEquipped(s) && bagContentsUsed(s) >= 2) need = 0;
+        if (mainPackFreeSlots(s) < need) {
+          this.emitToast('equipment.ui.err_no_space');
+          return false;
+        }
+      }
+    } else if (to === 'storage') {
+      const storageSlotsNow = getStorageSlots(s);
+      const usedStorage = storageSlotsNow.filter(Boolean).length;
+      const storageHasItem = storageSlotsNow.some((occ) => occ?.itemId === itemId);
+      if (!storageHasItem && usedStorage >= STORAGE_SLOTS) return false;
+    } else if (to === 'bag') {
+      if (!(itemId in s.bagContents) && bagContentsUsed(s) >= NOAH_BAG_SLOTS) {
+        this.emitToast('equipment.ui.bag_full');
+        return false;
+      }
+    }
+
+    let moved = 0;
+    this.store.mutate((st) => {
+      const src = getMap(st, from);
+      const dst = getMap(st, to);
+      moved = Math.min(moveCount, src[itemId] ?? 0);
+      if (moved <= 0) return;
+      const left = (src[itemId] ?? 0) - moved;
+      if (left <= 0) delete src[itemId];
+      else src[itemId] = left;
+      dst[itemId] = Math.min(maxStack, (dst[itemId] ?? 0) + moved);
+    });
+    if (moved > 0) {
+      this.bus.emit('BUFFS_UPDATED', {});
+      this.scheduleAutoSave();
+    }
+    return moved > 0;
+  }
+
+  /** 供 UI 在弹出拆分/拖拽前做无副作用校验 */
+  canMoveItem(params: StackMoveParams): boolean {
+    if (!this.reg.items.tryGet(params.itemId)) return false;
+    return planStackMove(this.store.getState(), params).ok;
+  }
+
+  private applyStackPlan(st: GameState, plan: StackMovePlan): void {
+    if (plan.inventory) {
+      st.inventoryStacks = plan.inventory.map((s) => ({ ...s }));
+      st.inventory = aggregateStacks(plan.inventory);
+    }
+    if (plan.bag) {
+      st.bagStacks = plan.bag.map((s) => ({ ...s }));
+      st.bagContents = aggregateStacks(plan.bag);
+    }
+    if (plan.storage) {
+      st.storageSlots = plan.storage.map((s) => (s ? { ...s } : null));
+      st.storage = aggregateStacks(plan.storage);
+      st.storagePositions = storagePositionsFromSlots(plan.storage);
+    }
+  }
+
+  /** 堆叠拖拽：整组/单个/拆分剥离、同容器空格拆分、跨容器合并/交换/精确落位 */
+  private moveItemInGrid(
+    itemId: string,
+    from: ItemContainerId,
+    to: ItemContainerId,
+    count?: number,
+    fromSlot?: number,
+    toSlot?: number,
+    targetItemId?: string,
+    stackOpts?: { fromStack?: number; targetStack?: number; toEmptySlot?: boolean },
+  ): boolean {
+    if (!this.reg.items.tryGet(itemId)) return false;
+    const s = this.store.getState();
+    const plan = planStackMove(s, {
+      itemId,
+      from,
+      to,
+      count,
+      fromSlot,
+      toSlot,
+      targetItemId,
+      fromStack: stackOpts?.fromStack,
+      targetStack: stackOpts?.targetStack,
+      toEmptySlot: stackOpts?.toEmptySlot,
+    });
+    if (!plan.ok) {
+      if (plan.errorKey) this.emitToast(plan.errorKey);
+      return false;
+    }
+    this.store.mutate((st) => this.applyStackPlan(st, plan));
+    this.bus.emit('BUFFS_UPDATED', {});
+    this.scheduleAutoSave();
+    return true;
+  }
+
+  private giveGift(itemId: string): boolean {
+    const state = this.store.getState();
+    const item = this.reg.items.tryGet(itemId);
+    if (!item) return false;
+    if (!(item.tags ?? []).includes('giftable') && item.id !== 'item_wrapped_dress_box') return false;
+    if ((state.inventory[itemId] ?? 0) <= 0) return false;
+    const noah = state.npcs.noah;
+    if (!noah || noah.status !== 'normal') return false;
+    if (isNpcPermanentlyRemoved(state, 'noah') || state.player.flags.noah_permanently_removed === true) return false;
+    if (state.locationId !== 'dorm_hub' && state.locationId !== 'dorm_hall') return false;
+
+    if (itemId === 'item_wrapped_dress_box' && state.player.flags.noah_gifted_dress_box !== true) {
+      const day = Math.floor(state.time / 1440) + 1;
+      this.effects.dispatch([
+        { type: 'removeItem', itemId, count: 1 },
+        {
+          type: 'emitLog',
+          style: 'narrative',
+          keys: ['equipment.gift.gift_box_1', 'equipment.gift.gift_box_2', 'equipment.gift.gift_box_3'],
+        },
+        { type: 'setFlag', key: 'noah_gifted_dress_box', value: true },
+        { type: 'modifyNpcAffection', npcId: 'noah', delta: 5 },
+      ]);
+      this.store.mutate((st) => {
+        st.noahDressGiftedDay = day;
+      });
+      this.scheduleAutoSave();
+      return true;
+    }
+
+    this.effects.dispatch([
+      { type: 'removeItem', itemId, count: 1 },
+      { type: 'emitLog', style: 'narrative', key: 'equipment.gift.gift_accepted' },
+      { type: 'modifyNpcAffection', npcId: 'noah', delta: 2 },
+    ]);
+    this.scheduleAutoSave();
+    return true;
+  }
+
   private submitName(rawName: string): boolean {
     const node = this.currentNode();
     const naming = node.naming;
@@ -380,21 +1171,24 @@ export class GameEngine {
 
   private loadState(state: GameState, slotId: string): void {
     const next = structuredClone(state);
-    next.npcs ??= {};
-    next.codex ??= createEmptyCodex();
-    next.codex.entries ??= {};
-    next.achievements ??= {};
-    const defaultHud = createLockedHudMap();
-    next.unlockedHud = { ...defaultHud, ...(next.unlockedHud ?? {}) };
-    next.objectiveKey ??= null;
-    for (const stat of this.reg.orderedStats()) {
-      if (typeof next.stats[stat.id] !== 'number') next.stats[stat.id] = stat.initial;
-    }
+    const normalized = normalizeContainerLayouts(next);
+    next.inventoryStacks = normalized.inventoryStacks;
+    next.bagStacks = normalized.bagStacks;
+    next.storageSlots = normalized.storageSlots;
+    next.storagePositions = normalized.storagePositions;
+    next.stats.load = computeTotalLoad(this.reg, next);
+    this.cardEngine.ensureInitialized();
+    this.simulation.syncLampBuffs();
     ensureAllNpcRuntimes(next.npcs, this.reg.npcs.all());
     this.store.replace(next);
+    refreshNpcDynamic(this);
     this.rng.setState(next.rngState);
     this.bus.emit('LOAD_COMPLETED', { slotId });
-    this.appendLog('ui.log.loaded', 'system');
+    const loadedText = this.reg.t('ui.log.loaded');
+    const logs = this.store.getState().log;
+    if (logs[logs.length - 1]?.text !== loadedText) {
+      this.appendLog('ui.log.loaded', 'system');
+    }
   }
 
   private scheduleAutoSave(): void {

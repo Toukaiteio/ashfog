@@ -1,0 +1,18 @@
+/* 静音按钮与时段标签 */
+.sound-toggle-btn,
+.m-sound-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0 !important;
+}
+
+.sound-toggle-btn svg,
+.m-sound-btn svg {
+  width: 15px;
+  height: 15px;
+  display: inline-block;
+  vertical-align: -3px;
+}

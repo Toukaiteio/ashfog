@@ -6,10 +6,20 @@ import { evaluateCondition } from '../core/ConditionEvaluator';
 import { escapeHtml, openSavesModal, openSettingsModal } from './Modals';
 import type { ModalHost } from './Modals';
 import { runTitleTransition } from './TitleAtmosphere';
-import { PACK_SLOTS, occupiedPackSlots } from './packConfig';
+import { PACK_SLOTS } from './packConfig';
+import { mainPackUsedSlots } from '../core/equipment';
+import {
+  bindEquipmentDelegation,
+  renderBagExtensionHtml,
+  renderEquipmentGridHtml,
+  renderMainPackGridHtml,
+} from './equipmentView';
 import { iconMarkup } from './components/Icon';
 import { renderNpcRowsHtml } from './npcView';
+import { renderObjectivesHtml, reconcileObjectiveList, usesQuestPanel } from './questView';
+import { renderBuffBarHtml, renderRegionIntelListHtml, isExitPolluted } from './hudExtras';
 import { renderInlineRichHtml } from './richInlineHtml';
+import { bindDragModeDelegation, renderDragModeSwitchHtml } from './dragControls';
 
 interface StripStatRefs {
   root: HTMLElement;
@@ -20,9 +30,15 @@ interface StripStatRefs {
   ghostTimer: ReturnType<typeof setTimeout> | null;
 }
 
+const STAT_MAIN_MS = 950;
+const STAT_GHOST_DELAY_MS = 420;
+const STAT_GHOST_MS = 850;
+const STAT_NUM_MS = 900;
+const STAT_FLOAT_MS = 1400;
+const EASE_STAT = 'cubic-bezier(0.33, 1, 0.68, 1)';
+
 type MobileView = 'action' | 'pack' | 'area';
 
-const EASE = 'cubic-bezier(0.16, 1, 0.3, 1)';
 
 /**
  * 移动端竖屏 UI 控制器：
@@ -37,6 +53,7 @@ export class MobileHud {
   private infoText = '';
   private statRefs = new Map<string, StripStatRefs>();
   private hudInitialized = false;
+  private blackoutFrozen = false;
   private lastUnlockedHud: Partial<Record<HudModule, boolean>> = {};
   private seenAreaModules = new Set<HudModule>(['objective', 'npc', 'map', 'environment']);
   private seenPackModules = new Set<HudModule>();
@@ -135,12 +152,43 @@ export class MobileHud {
     return this.menuOpen || this.activeView !== 'action';
   }
 
+  /** 黑幕遮挡期间冻结属性条/数字变化，揭开时统一结算 */
+  setBlackoutFreeze(frozen: boolean): void {
+    if (this.blackoutFrozen === frozen) return;
+    this.blackoutFrozen = frozen;
+    if (!frozen) this.refresh(this.engine.store.getState());
+  }
+
   refresh(state: GameState, initial = false): void {
     this.renderStrip(state.stats, initial, state.unlockedHud.vitals);
-    this.renderSurvivalStrip(state.stats, state.unlockedHud.survival);
+    this.renderSurvivalStrip(state.stats, state.unlockedHud.survival, initial);
     this.renderTabbar(state);
     this.syncMobileChrome(state, initial);
-    if (this.activeView !== 'action') this.renderPanel(this.activeView, state);
+    this.renderMobileBuffBar(state);
+    if (this.activeView !== 'action') this.renderPanel(this.activeView, state, initial);
+  }
+
+  private renderMobileBuffBar(state: GameState): void {
+    const wrap = document.getElementById('m-survival-strip');
+    if (!wrap) return;
+    let bar = document.getElementById('m-buff-bar');
+    const inArea = state.locationId === 'dorm_hub' || state.locationId === 'dorm_hall' || state.locationId === 'dorm_outskirts' || state.dormLampFuelHours !== 72;
+    if (!inArea || !state.unlockedHud.survival) {
+      if (bar) bar.remove();
+      return;
+    }
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.id = 'm-buff-bar';
+      bar.className = 'buff-bar is-mobile';
+      wrap.insertAdjacentElement('afterend', bar);
+    }
+    const html = renderBuffBarHtml(this.engine);
+    if (!html) {
+      bar.remove();
+      return;
+    }
+    if (bar.innerHTML !== html) bar.innerHTML = html;
   }
 
   private clearTabGlow(view: MobileView): void {
@@ -224,7 +272,7 @@ export class MobileHud {
     if (!el || !this.motionAllowed()) return;
     el.classList.remove('hud-mod-enter', 'hud-mod-glow');
     void el.offsetWidth;
-    el.classList.add('hud-mod-enter', 'hud-mod-glow');
+    el.classList.add('hud-mod-enter');
     const tKey = `chrome:${key}`;
     const prev = this.glowTimers.get(tKey);
     if (prev) clearTimeout(prev);
@@ -252,7 +300,7 @@ export class MobileHud {
     const world = this.engine.currentNode().world;
 
     const packMeta = document.getElementById('m-tab-pack');
-    if (packMeta) packMeta.textContent = `${occupiedPackSlots(state.inventory)}/${PACK_SLOTS}`;
+    if (packMeta) packMeta.textContent = `${mainPackUsedSlots(state)}/${PACK_SLOTS}`;
 
     const safetyMeta = document.getElementById('m-tab-safety');
     if (safetyMeta) {
@@ -277,7 +325,7 @@ export class MobileHud {
     }
   }
 
-  /* ---------- 4 列紧凑属性带（仅核心属性，图标替代文字 + 数值） ---------- */
+  /* ---------- 4 列属性带（图标 + 小字标签 / 数值 + 上限 / 轨道条，点按弹出说明） ---------- */
   private renderStrip(stats: Record<string, number>, initial: boolean, vitalsUnlocked = true): void {
     const reg = this.engine.reg;
     const host = document.getElementById('m-stat-strip');
@@ -296,7 +344,7 @@ export class MobileHud {
         el.className = 'm-stat-cell';
         el.dataset.statId = def.id;
         el.innerHTML = `
-          <span class="m-stat-main-row">${iconMarkup({ name: def.icon ?? 'circle', size: 14, className: `stat-icon tone-${def.tone}` })}<span class="m-stat-val"><span class="stat-num-text" data-val="${val}">${val}</span></span></span>
+          <span class="m-stat-main-row">${iconMarkup({ name: def.icon ?? 'circle', size: 14, className: `stat-icon tone-${def.tone}` })}<span class="m-stat-name">${escapeHtml(reg.t(def.nameKey))}</span><span class="m-stat-val"><span class="stat-num-text" data-val="${val}">${val}</span><span class="m-stat-max">/${def.max}</span></span></span>
           <span class="m-stat-bar"><span class="stat-ghost" data-tone="${def.tone}"></span><span class="stat-main" data-tone="${def.tone}"></span></span>
           <span class="stat-float-slot"></span>
         `;
@@ -327,7 +375,7 @@ export class MobileHud {
       if (!refs) continue;
       const next = stats[def.id] ?? def.initial;
       const prev = refs.value;
-      if (next === prev) continue;
+      if (next === prev || (this.blackoutFrozen && !initial)) continue;
       refs.value = next;
       const pct = Math.max(0, Math.min(100, ((next - def.min) / (def.max - def.min || 1)) * 100));
       const prevPct = Math.max(0, Math.min(100, ((prev - def.min) / (def.max - def.min || 1)) * 100));
@@ -344,26 +392,31 @@ export class MobileHud {
         continue;
       }
 
-      refs.mainFill.style.transition = 'none';
-      refs.mainFill.style.width = `${pct}%`;
+      const shownVal = Number(refs.valText.textContent) || prev;
+      const shownPct = Math.max(0, Math.min(100, ((shownVal - def.min) / (def.max - def.min || 1)) * 100));
       if (refs.ghostTimer) clearTimeout(refs.ghostTimer);
+      refs.mainFill.style.transition = `width ${STAT_MAIN_MS}ms ${EASE_STAT}`;
+      void refs.mainFill.offsetWidth;
+      refs.mainFill.style.width = `${pct}%`;
       refs.ghostFill.style.transition = 'none';
-      refs.ghostFill.style.width = `${prevPct}%`;
+      refs.ghostFill.style.width = `${Math.max(prevPct, shownPct)}%`;
       void refs.ghostFill.offsetWidth;
       refs.ghostTimer = setTimeout(() => {
-        refs.ghostFill.style.transition = `width 380ms ${EASE}`;
+        refs.ghostTimer = null;
+        if (!refs.root.isConnected) return;
+        refs.ghostFill.style.transition = `width ${STAT_GHOST_MS}ms ${EASE_STAT}`;
         refs.ghostFill.style.width = `${pct}%`;
-      }, 180);
+      }, STAT_GHOST_DELAY_MS);
 
       this.animateNumber(refs.valText, prev, next);
-      this.spawnFloat(refs.root, delta, def.tone, isHarm);
+      if (delta !== 0) this.spawnFloat(refs.root, delta, def.tone, isHarm);
     }
   }
 
   /* ---------- 生存指标细条带（仅 survival 模块解锁后显示，无图标，支持残影与浮标） ---------- */
   private survivalRefs = new Map<string, { root: HTMLElement; valText: HTMLElement; mainFill: HTMLElement; ghostFill: HTMLElement; value: number; ghostTimer: ReturnType<typeof setTimeout> | null }>();
 
-  private renderSurvivalStrip(stats: Record<string, number>, unlocked: boolean): void {
+  private renderSurvivalStrip(stats: Record<string, number>, unlocked: boolean, initial = false): void {
     const host = document.getElementById('m-survival-strip');
     if (!host) return;
     if (!unlocked) {
@@ -413,7 +466,7 @@ export class MobileHud {
       if (!refs) continue;
       const next = stats[def.id] ?? def.initial;
       const prev = refs.value;
-      if (next === prev) continue;
+      if (next === prev || (this.blackoutFrozen && !initial)) continue;
       refs.value = next;
       const pct = Math.max(0, Math.min(100, ((next - def.min) / (def.max - def.min || 1)) * 100));
       const prevPct = Math.max(0, Math.min(100, ((prev - def.min) / (def.max - def.min || 1)) * 100));
@@ -430,33 +483,48 @@ export class MobileHud {
         continue;
       }
 
-      refs.mainFill.style.transition = 'none';
-      refs.mainFill.style.width = `${pct}%`;
+      const shownVal = Number(refs.valText.textContent) || prev;
+      const shownPct = Math.max(0, Math.min(100, ((shownVal - def.min) / (def.max - def.min || 1)) * 100));
       if (refs.ghostTimer) clearTimeout(refs.ghostTimer);
+      refs.mainFill.style.transition = `width ${STAT_MAIN_MS}ms ${EASE_STAT}`;
+      void refs.mainFill.offsetWidth;
+      refs.mainFill.style.width = `${pct}%`;
       refs.ghostFill.style.transition = 'none';
-      refs.ghostFill.style.width = `${prevPct}%`;
+      refs.ghostFill.style.width = `${Math.max(prevPct, shownPct)}%`;
       void refs.ghostFill.offsetWidth;
       refs.ghostTimer = setTimeout(() => {
-        refs.ghostFill.style.transition = `width 380ms ${EASE}`;
+        refs.ghostTimer = null;
+        if (!refs.root.isConnected) return;
+        refs.ghostFill.style.transition = `width ${STAT_GHOST_MS}ms ${EASE_STAT}`;
         refs.ghostFill.style.width = `${pct}%`;
-      }, 180);
+      }, STAT_GHOST_DELAY_MS);
       this.animateNumber(refs.valText, prev, next);
-      this.spawnFloat(refs.root, delta, def.tone, isHarm);
+      if (delta !== 0) this.spawnFloat(refs.root, delta, def.tone, isHarm);
     }
   }
 
   private animateNumber(el: HTMLElement, from: number, to: number): void {
+    const prevRaf = Number(el.dataset.numRaf || '0');
+    if (prevRaf) cancelAnimationFrame(prevRaf);
     el.dataset.val = String(to);
-    const duration = 240;
+    if (from === to) {
+      el.textContent = String(to);
+      delete el.dataset.numRaf;
+      return;
+    }
+    const duration = STAT_NUM_MS;
     const start = performance.now();
     const frame = (now: number) => {
       const t = Math.min(1, (now - start) / duration);
-      const eased = 1 - (1 - t) ** 4;
+      const eased = t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
       el.textContent = String(Math.round(from + (to - from) * eased));
-      if (t < 1 && el.isConnected) requestAnimationFrame(frame);
-      else el.textContent = String(to);
+      if (t < 1 && el.isConnected) el.dataset.numRaf = String(requestAnimationFrame(frame));
+      else {
+        el.textContent = String(to);
+        delete el.dataset.numRaf;
+      }
     };
-    requestAnimationFrame(frame);
+    el.dataset.numRaf = String(requestAnimationFrame(frame));
   }
 
   private spawnFloat(row: HTMLElement, delta: number, tone: string, isHarm: boolean): void {
@@ -468,8 +536,8 @@ export class MobileHud {
     el.textContent = delta > 0 ? `+${delta}` : String(delta);
     slot.appendChild(el);
     const anim = el.animate(
-      [{ transform: 'translate3d(0, 4px, 0)', opacity: 0 }, { transform: 'translate3d(0, -3px, 0)', opacity: 1, offset: 0.2 }, { transform: 'translate3d(0, -18px, 0)', opacity: 0 }],
-      { duration: 540, easing: EASE },
+      [{ transform: 'translate3d(0, 4px, 0)', opacity: 0 }, { transform: 'translate3d(0, -2px, 0)', opacity: 1, offset: 0.16 }, { transform: 'translate3d(0, -8px, 0)', opacity: 1, offset: 0.55 }, { transform: 'translate3d(0, -16px, 0)', opacity: 0 }],
+      { duration: STAT_FLOAT_MS, easing: EASE_STAT },
     );
     anim.onfinish = () => el.remove();
   }
@@ -581,9 +649,9 @@ export class MobileHud {
     el.classList.add('m-view-enter');
   }
 
-  private renderPanel(view: Exclude<MobileView, 'action'>, state: GameState): void {
+  private renderPanel(view: Exclude<MobileView, 'action'>, state: GameState, initial = false): void {
     if (view === 'pack') this.renderPackPanel(state);
-    else this.renderAreaPanel(state);
+    else this.renderAreaPanel(state, initial);
   }
 
   private renderPackPanel(state: GameState): void {
@@ -602,15 +670,43 @@ export class MobileHud {
               .join('')}</div>
           </section>`
         : '';
-    host.innerHTML = `${traitsHtml}<div class="pack-grid m-panel-pack-grid">${this.buildPackGridHtml(state.inventory)}</div>`;
+    const equipHtml = `<section class="m-panel-section">
+      <h2 class="m-view-caption">${escapeHtml(reg.t('equipment.ui.wearing_title'))}</h2>
+      <div class="equip-grid">${renderEquipmentGridHtml(this.engine)}</div>
+    </section>`;
+    const bagExtHtml = renderBagExtensionHtml(this.engine);
+    const bagSection = bagExtHtml ? `<section class="m-panel-section">${bagExtHtml}</section>` : '';
+    const packSection = `<section class="m-panel-section">
+      <div class="m-pack-head">
+        <h2 class="m-view-caption">${escapeHtml(reg.t('ui.hud.panel_pack'))}</h2>
+        ${renderDragModeSwitchHtml(reg)}
+        <span class="sec-rule"></span>
+        <span class="pack-capacity">${escapeHtml(reg.t('ui.hud.pack_slots', { used: mainPackUsedSlots(state), total: PACK_SLOTS }))}</span>
+      </div>
+      <div class="pack-grid m-panel-pack-grid">${this.buildPackGridHtml(state.inventory)}</div>
+    </section>`;
+    host.innerHTML = `${traitsHtml}${equipHtml}${packSection}${bagSection}`;
+    bindDragModeDelegation();
+    bindEquipmentDelegation(host, this.engine);
     host.querySelectorAll<HTMLElement>('.pack-slot.is-usable').forEach((el) => {
+      if (el.dataset.equipItem) return;
       el.addEventListener('click', () => {
-        this.engine.dispatch({ type: 'USE_ITEM', itemId: el.dataset.itemId! });
+        const id = el.dataset.itemId!;
+        if (this.engine.reg.items.get(id)?.useEffects?.length) this.engine.dispatch({ type: 'USE_ITEM', itemId: id });
+        else this.engine.dispatch({ type: 'INSPECT_ITEM', itemId: id });
       });
     });
   }
 
-  private renderAreaPanel(state: GameState): void {
+  /** 目标全部退场/无目标时隐藏移动端目标区块（保留正在播放变绿退场动画的条目到动画结束） */
+  syncObjectiveSectionVisibility(): void {
+    const sec = document.querySelector<HTMLElement>('#m-panel-area [data-hud-module="objective"]');
+    if (!sec) return;
+    const list = sec.querySelector('ul.objective-list');
+    if (!list || list.children.length === 0) sec.hidden = true;
+  }
+
+  private renderAreaPanel(state: GameState, initial = false): void {
     const host = document.getElementById('m-panel-area');
     if (!host) return;
     const reg = this.engine.reg;
@@ -633,12 +729,14 @@ export class MobileHud {
           <div class="intel-cards">${intel}</div>
         </section>`
       : '';
-    const objKeys = state.objectiveKey ? [state.objectiveKey] : (w?.objectives ?? []);
-    const objs = objKeys.map((k) => `<li>${escapeHtml(reg.t(k))}</li>`).join('');
-    const objSection = u.objective && objs
-      ? `<section class="m-panel-section" data-hud-module="objective">
+    const questPanel = usesQuestPanel(reg, state);
+    const objs = renderObjectivesHtml(reg, state, w?.objectives ?? []);
+    // 若抽屉已渲染过目标列表，保留正在播放退场动画的节点以便完整播放变绿消失
+    const prevObjHost = host.querySelector('ul.objective-list');
+    const objSection = u.objective
+      ? `<section class="m-panel-section" data-hud-module="objective"${!prevObjHost && !objs ? ' hidden' : ''}>
           <h2 class="m-view-caption">${escapeHtml(reg.t('ui.hud.panel_objectives'))}</h2>
-          <ul class="objective-list">${objs}</ul>
+          <ul class="objective-list${questPanel ? ' quest-panel' : ''}">${prevObjHost ? prevObjHost.innerHTML : objs}</ul>
         </section>`
       : '';
     const npcRows = u.npc ? renderNpcRowsHtml(reg, state) : '';
@@ -657,9 +755,40 @@ export class MobileHud {
 
     host.innerHTML = `${intelSection}${objSection}${npcSection}${mapSection}`;
 
+    const mobileObjList = host.querySelector<HTMLElement>('ul.objective-list');
+    if (mobileObjList) {
+      const sec = mobileObjList.closest('section');
+      const activeCount = reconcileObjectiveList(
+        mobileObjList,
+        objs,
+        questPanel,
+        state,
+        !initial,
+        this.motionAllowed(),
+        () => {
+          if (mobileObjList.children.length === 0 && sec) (sec as HTMLElement).hidden = true;
+        },
+      );
+      if (sec && activeCount === 0 && mobileObjList.children.length === 0) (sec as HTMLElement).hidden = true;
+    }
+
     const listHost = host.querySelector<HTMLElement>('#m-exit-list');
     if (!listHost || !w) return;
+    const placeholderSet = new Set(this.engine.placeholderExits(node));
     for (const ex of w.exits) {
+      if (placeholderSet.has(ex)) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'exit-row is-travel is-placeholder';
+        const statusText = ex.statusKey ? reg.t(ex.statusKey) : reg.t('world.exitStatus.open');
+        btn.innerHTML = `<span class="exit-name">${escapeHtml(reg.t(ex.labelKey))}</span><span class="exit-tag tag-open">${iconMarkup({ name: 'arrow-right', size: 12 })}<span>${escapeHtml(statusText)}</span></span>`;
+        btn.addEventListener('click', () => {
+          if (ex.placeholderKey) this.engine.dispatch({ type: 'PLACEHOLDER_EXIT', placeholderKey: ex.placeholderKey });
+          this.setView('action');
+        });
+        listHost.appendChild(btn);
+        continue;
+      }
       const condOk = ex.condition ? evaluateCondition(ex.condition, { state, reg: this.engine.reg }) : true;
       const labelHtml = ex.richLabelKey ? renderInlineRichHtml(reg, reg.t(ex.richLabelKey)) : escapeHtml(reg.t(ex.labelKey));
       const travelable =
@@ -673,7 +802,8 @@ export class MobileHud {
         btn.type = 'button';
         btn.className = 'exit-row is-travel';
         const statusText = ex.statusKey ? reg.t(ex.statusKey) : reg.t('world.exitStatus.open');
-        btn.innerHTML = `<span class="exit-name">${labelHtml}</span><span class="exit-tag tag-open">${iconMarkup({ name: 'arrow-right', size: 12 })}<span>${escapeHtml(statusText)}</span></span>`;
+        const polluted = isExitPolluted(ex.targetNodeId);
+        btn.innerHTML = `<span class="exit-name">${labelHtml}</span><span class="exit-tag ${polluted ? 'tag-polluted' : 'tag-open'}">${iconMarkup({ name: 'arrow-right', size: 12 })}<span>${escapeHtml(statusText)}</span></span>`;
         btn.addEventListener('click', () => {
           this.engine.dispatch({ type: 'TRAVEL', nodeId: ex.targetNodeId! });
           this.setView('action');
@@ -689,29 +819,27 @@ export class MobileHud {
         listHost.appendChild(row);
       }
     }
+
+    let riSection = host.querySelector('#m-region-intel-section');
+    const inArea = state.unlockedHud.map && (state.locationId === 'dorm_hub' || state.locationId === 'dorm_hall' || state.locationId === 'dorm_outskirts');
+    if (inArea) {
+      if (!riSection) {
+        riSection = document.createElement('section');
+        riSection.id = 'm-region-intel-section';
+        riSection.className = 'm-panel-section m-subsection';
+        riSection.innerHTML = '<div class="region-intel-list"></div>';
+        host.appendChild(riSection);
+      }
+      const box = riSection.querySelector('.region-intel-list');
+      if (box) box.innerHTML = renderRegionIntelListHtml(this.engine, state.locationId);
+    } else if (riSection) {
+      riSection.remove();
+    }
   }
 
-  private buildPackGridHtml(inventory: Record<string, number>): string {
-    const reg = this.engine.reg;
-    const entries = Object.entries(inventory).filter(([, n]) => n > 0).sort(([a], [b]) => a.localeCompare(b));
-    const slots: string[] = [];
-    for (const [itemId, count] of entries) {
-      const item = reg.items.tryGet(itemId);
-      const usable = !!item?.useEffects && item.useEffects.length > 0;
-      const name = escapeHtml(item ? reg.t(item.nameKey) : itemId);
-      const tone = item?.slotTone ?? 'neutral';
-      const kind = item?.kindKey ? item.kindKey.split('.').pop() ?? '' : '';
-      const inner = `<span class="pack-slot-head">${iconMarkup({ name: item?.icon ?? 'package', size: 16, className: 'pack-slot-icon' })}<span class="pack-slot-name">${name}</span></span><span class="pack-slot-count">×${count}</span>`;
-      if (usable) {
-        slots.push(`<button type="button" class="pack-slot is-usable" data-item-id="${escapeHtml(itemId)}" data-slot-tone="${tone}" data-kind="${escapeHtml(kind)}">${inner}</button>`);
-      } else {
-        slots.push(`<div class="pack-slot" data-item-id="${escapeHtml(itemId)}" data-slot-tone="${tone}" data-kind="${escapeHtml(kind)}">${inner}</div>`);
-      }
-    }
-    for (let i = entries.length; i < PACK_SLOTS; i++) {
-      slots.push('<div class="pack-slot is-empty" aria-hidden="true"></div>');
-    }
-    return slots.join('');
+  private buildPackGridHtml(_inventory: Record<string, number>): string {
+    void _inventory;
+    return renderMainPackGridHtml(this.engine);
   }
 
   private motionAllowed(): boolean {

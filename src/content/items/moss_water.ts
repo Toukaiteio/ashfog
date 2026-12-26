@@ -5,6 +5,8 @@ const item: ItemDef = {
   kindKey: 'item.kind.water',
   nameKey: 'item.moss_water.name',
   descKey: 'item.moss_water.desc',
+  rarity: 'common',
+  category: 'consumable',
   maxStack: 20,
   weight: 1,
   useEffects: [

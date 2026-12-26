@@ -5,6 +5,8 @@ const item: ItemDef = {
   kindKey: 'item.kind.medicine',
   nameKey: 'item.saltbane.name',
   descKey: 'item.saltbane.desc',
+  rarity: 'practical',
+  category: 'material',
   maxStack: 20,
   weight: 1,
   useEffects: [

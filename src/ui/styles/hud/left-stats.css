@@ -1,0 +1,258 @@
+/* 左栏核心属性 2×2 仪表块、生存三栏指标、状态词条与浮动反馈 */
+.stat-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px 14px;
+}
+
+.survival-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0 14px;
+  margin-top: 0;
+}
+
+.left-col .col-section:not([hidden]) ~ #survival-section:not([hidden]) {
+  margin-top: 18px;
+}
+
+.survival-card {
+  position: relative;
+  min-width: 0;
+  padding: 2px 0 0;
+  background: transparent;
+  cursor: default;
+}
+
+.survival-card:not(:first-child)::before {
+  content: '';
+  position: absolute;
+  left: -7px;
+  top: 3px;
+  bottom: 1px;
+  width: 1px;
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.survival-main-row {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 1px;
+  margin-bottom: 10px;
+  min-width: 0;
+}
+
+.survival-name {
+  font-size: 11px;
+  line-height: 1.2;
+  letter-spacing: 0.14em;
+  color: #8B949E;
+  white-space: nowrap;
+}
+
+.survival-val {
+  font-family: var(--font-num);
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.1;
+  color: #E6EDF3;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.stat-bar.survival-bar {
+  height: 2px;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.survival-bar .stat-main,
+.survival-bar .stat-ghost {
+  height: 2px;
+}
+
+.survival-card .stat-float-slot {
+  right: 0;
+  top: -6px;
+}
+
+.stat-item {
+  position: relative;
+  padding: 2px 0 0;
+  background: transparent;
+  cursor: default;
+}
+
+.stat-item:nth-child(even)::before {
+  content: '';
+  position: absolute;
+  left: -7px;
+  top: 3px;
+  bottom: 1px;
+  width: 1px;
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.stat-item:nth-child(n+3)::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -8px;
+  height: 1px;
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.stat-main-row {
+  display: grid;
+  grid-template-columns: 13px minmax(0, 1fr);
+  column-gap: 6px;
+  row-gap: 1px;
+  align-items: center;
+  margin-bottom: 10px;
+}
+
+.stat-text-col {
+  display: contents;
+}
+
+.stat-icon {
+  grid-column: 1;
+  grid-row: 1;
+}
+
+.stat-icon.tone-danger { color: #C94A4A; }
+.stat-icon.tone-arcane { color: #4A8F99; }
+.stat-icon.tone-warn { color: #C87D32; }
+.stat-icon.tone-safe { color: #4E8C69; }
+.stat-icon.tone-neutral { color: #7C858E; }
+
+.stat-name {
+  grid-column: 2;
+  grid-row: 1;
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.2;
+  letter-spacing: 0.14em;
+  color: #8B949E;
+  white-space: nowrap;
+}
+
+.stat-val {
+  display: inline-flex;
+  align-items: baseline;
+  grid-column: 1 / -1;
+  grid-row: 2;
+  font-family: var(--font-num);
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.1;
+  color: #E6EDF3;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.stat-max {
+  font-size: 11px;
+  font-weight: 500;
+  color: #6E7781;
+  margin-left: 3px;
+}
+
+.stat-bar {
+  position: relative;
+  height: 2px;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.stat-main,
+.stat-ghost {
+  position: absolute;
+  left: 0;
+  top: 0;
+  height: 2px;
+}
+
+.stat-ghost { opacity: 0.5; z-index: 0; }
+.stat-main { z-index: 1; }
+
+.stat-main[data-tone='danger'], .stat-ghost[data-tone='danger'] { background: var(--danger); }
+.stat-main[data-tone='arcane'], .stat-ghost[data-tone='arcane'] { background: var(--arcane); }
+.stat-main[data-tone='warn'], .stat-ghost[data-tone='warn'] { background: var(--warn); }
+.stat-main[data-tone='safe'], .stat-ghost[data-tone='safe'] { background: var(--safe); }
+.stat-main[data-tone='neutral'], .stat-ghost[data-tone='neutral'] { background: var(--text-sub); }
+
+.stat-float-slot {
+  position: absolute;
+  right: 0;
+  top: -6px;
+  pointer-events: none;
+  z-index: 6;
+}
+
+.delta-pop {
+  position: absolute;
+  right: 0;
+  white-space: nowrap;
+  font-family: var(--font-num);
+  font-size: 12px;
+  font-weight: 800;
+  padding: 0 5px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+}
+.delta-pop.tone-cinnabar { background: var(--danger); color: #FFFFFF; }
+.delta-pop.tone-cinnabar-safe { background: var(--safe); color: #FFFFFF; }
+.delta-pop.tone-indigo { background: var(--arcane); color: #FFFFFF; }
+.delta-pop.tone-ink { background: var(--text-main); color: #181B1E; }
+
+.stat-tooltip {
+  position: absolute;
+  left: 0;
+  top: calc(100% + 8px);
+  width: 220px;
+  background: #D5DBE0;
+  color: #161A1E;
+  padding: 8px 10px;
+  font-size: 12px;
+  line-height: 1.55;
+  z-index: 50;
+  pointer-events: none;
+  opacity: 0;
+  transform: translate3d(0, -4px, 0);
+  transition: opacity 50ms linear, transform 100ms var(--ease-snap);
+}
+
+.stat-item:nth-child(even) .stat-tooltip {
+  left: auto;
+  right: 0;
+}
+
+.stat-item.show-tip .stat-tooltip {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+}
+
+.trait-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.trait-chip {
+  height: 22px;
+  line-height: 22px;
+  padding: 0 8px;
+  font-size: 11.5px;
+  letter-spacing: 0.04em;
+  background: rgba(255, 255, 255, 0.06);
+  color: #D5DBE0;
+  cursor: default;
+  white-space: nowrap;
+}
+
+.trait-chip[data-tone='danger'] { color: var(--danger); }
+.trait-chip[data-tone='arcane'] { color: var(--arcane); }
+.trait-chip[data-tone='warn'] { color: var(--warn); }
+.trait-chip[data-tone='safe'] { color: var(--safe); }

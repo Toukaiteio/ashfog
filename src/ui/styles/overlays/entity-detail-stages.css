@@ -1,0 +1,33 @@
+/* 行内详情卡阶段段落 */
+.edc-stages {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+}
+
+.edc-stage {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: #C2CAD2;
+}
+
+.edc-stage.is-latest {
+  border-left: 2px solid #CFA66B;
+  padding-left: 8px;
+}
+
+.entity-detail-card {
+  max-height: min(62vh, 480px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+html[data-motion='off'] .codex-toast {
+  transition: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .codex-toast { transition: none !important; }
+}

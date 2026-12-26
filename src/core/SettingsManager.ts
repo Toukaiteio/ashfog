@@ -5,6 +5,8 @@ export interface GameSettings {
   textSpeed: 'instant' | 'normal' | 'slow';
   motion: boolean;
   sound: boolean;
+  bgmVolume: number;
+  sfxVolume: number;
   theme: 'night' | 'day';
 }
 
@@ -13,6 +15,8 @@ export const DEFAULT_SETTINGS: GameSettings = {
   textSpeed: 'normal',
   motion: true,
   sound: false,
+  bgmVolume: 60,
+  sfxVolume: 80,
   theme: 'night',
 };
 
@@ -43,7 +47,10 @@ export class SettingsManager {
   }
 
   update(patch: Partial<GameSettings>): GameSettings {
-    this.settings = { ...this.settings, ...patch };
+    const next = { ...this.settings, ...patch };
+    next.bgmVolume = Math.max(0, Math.min(100, Math.round(Number(next.bgmVolume) || 0)));
+    next.sfxVolume = Math.max(0, Math.min(100, Math.round(Number(next.sfxVolume) || 0)));
+    this.settings = next;
     this.storage.setItem(this.key, JSON.stringify(this.settings));
     for (const fn of [...this.listeners]) fn(this.get());
     return this.get();

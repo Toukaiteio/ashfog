@@ -9,12 +9,19 @@ const item: ItemDef = {
   kindKey: 'item.kind.toiletry',
   nameKey: 'item.noah_shampoo.name',
   descKey: 'item.noah_shampoo.desc',
+  rarity: 'rare',
+  category: 'easter_egg',
   maxStack: 1,
   weight: 0.2,
   tone: 'neutral',
   slotTone: 'arcane',
   icon: 'drop',
   tags: ['giftable'],
+  inspectAction: {
+    labelKey: 'buff.actions.inspect',
+    logKey: 'explore.items.log.shampoo_inspect',
+    effects: [{ type: 'unlockAchievement', id: 'ach_shampoo_inspector' }],
+  },
 };
 
 export default item;

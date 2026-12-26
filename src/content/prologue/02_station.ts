@@ -31,6 +31,7 @@ const node: EventNode = {
     {
       id: 'station_board',
       labelKey: 'prologue.node.prologue_station.c_board',
+      advancesStory: true,
       effects: [{ type: 'gotoNode', nodeId: 'prologue_train' }],
     },
   ],

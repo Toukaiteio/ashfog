@@ -1,0 +1,424 @@
+/* 制作弹窗（与存档管理/系统设置/图鉴共享冷雾扁平几何语言） */
+.modal-sheet.craft-modal-sheet {
+  width: min(760px, calc(100vw - 40px));
+  max-width: 760px;
+  height: min(620px, calc(100dvh - 80px));
+  max-height: calc(100dvh - 80px);
+  padding: 28px 34px 26px;
+  background: #1B1F24;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* 顶部栏：内联分类切换 + 单菱形底线 + 统一几何关闭按钮 */
+.craft-head {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding-bottom: 14px;
+  margin-bottom: 20px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  flex-shrink: 0;
+}
+
+.craft-head::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  bottom: -3px;
+  width: 5px;
+  height: 5px;
+  background: rgba(220, 226, 232, 0.58);
+  transform: rotate(45deg);
+  pointer-events: none;
+}
+
+.craft-tabs {
+  display: flex;
+  align-items: baseline;
+  gap: 22px;
+  margin: 0;
+  flex-shrink: 0;
+}
+
+.craft-tab {
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  outline: none;
+  font-size: 18px;
+  font-weight: 500;
+  line-height: 1.3;
+  letter-spacing: 0.05em;
+  color: #6E7781;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 100ms linear;
+}
+
+.craft-tab:hover {
+  background: transparent;
+  color: #CFD6DC;
+}
+
+.craft-tab.is-active {
+  background: transparent;
+  color: #E6EDF3;
+  font-weight: 700;
+}
+
+.craft-head-right {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-shrink: 0;
+}
+
+.craft-nutrition {
+  font-size: 12px;
+  color: #8B949E;
+  white-space: nowrap;
+}
+
+.craft-nutrition.is-low {
+  color: #C94A4A;
+}
+
+.craft-nutrition.is-high {
+  color: #4E8C69;
+}
+
+.craft-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 4px;
+  scrollbar-width: thin;
+  scrollbar-color: #2E343B transparent;
+}
+
+.craft-empty {
+  margin: 28px 0;
+  font-size: 13px;
+  color: #6E7781;
+}
+
+/* 配方列表：紧凑水平双栏行 */
+.craft-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.craft-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 20px;
+  padding: 14px 18px;
+  background: rgba(255, 255, 255, 0.038);
+  transition: background-color 120ms var(--ease-snap);
+}
+
+.craft-row:not(.is-disabled):hover {
+  background: rgba(255, 255, 255, 0.068);
+}
+
+.craft-row.is-disabled {
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.craft-row-main {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.craft-row-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.craft-row-name {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: #E6EDF3;
+}
+
+.craft-row.is-disabled .craft-row-name {
+  color: #9AA3AD;
+  font-weight: 600;
+}
+
+.craft-row-time {
+  font-family: var(--font-num);
+  font-size: 11.5px;
+  color: #7C858E;
+  font-variant-numeric: tabular-nums;
+}
+
+.craft-weight {
+  font-family: var(--font-num);
+  font-size: 11.5px;
+  color: #CFA66B;
+  font-variant-numeric: tabular-nums;
+}
+
+.craft-row-desc {
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: #7C858E;
+}
+
+.craft-row-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin-top: 2px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.craft-mat {
+  color: #8B949E;
+}
+
+.craft-mat.is-ok {
+  color: #7BA3B5;
+}
+
+.craft-mat.is-short {
+  color: #C85A53;
+}
+
+.craft-tool {
+  color: #CFA66B;
+}
+
+.craft-out {
+  color: #7AA68D;
+}
+
+.craft-row-act {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 78px;
+}
+
+.craft-go {
+  min-width: 72px;
+  height: 34px;
+  padding: 0 16px;
+  background: #DCE2E8;
+  color: #161A1E;
+  border: 0;
+  border-radius: 0;
+  outline: none;
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+  transition: background-color 100ms var(--ease-snap);
+}
+
+.craft-go:hover,
+.craft-go:focus-visible {
+  background: #FFFFFF;
+}
+
+.craft-go-disabled {
+  font-size: 12px;
+  color: #5C6570;
+  white-space: nowrap;
+}
+
+/* 术式标签页 */
+.craft-slots-bar {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.craft-slot-box {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 11px 14px;
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.craft-slot-box.is-filled {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.craft-slot-k {
+  font-size: 11px;
+  color: #6E7781;
+  letter-spacing: 0.04em;
+}
+
+.craft-slot-v {
+  font-size: 14px;
+  font-weight: 600;
+  color: #5C6570;
+}
+
+.craft-slot-box.is-filled .craft-slot-v {
+  color: #E6EDF3;
+}
+
+.craft-spell-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.craft-spell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  padding: 13px 16px;
+  background: rgba(255, 255, 255, 0.025);
+  border: 0;
+  border-radius: 0;
+  outline: none;
+  color: #CFD6DC;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 100ms var(--ease-snap), color 80ms linear;
+}
+
+.craft-spell:not(.is-locked):not(.is-equipped):hover {
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.craft-spell.is-equipped {
+  background: #DCE2E8;
+  color: #161A1E;
+}
+
+.craft-spell.is-locked {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.craft-spell-head {
+  width: 100%;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.craft-spell-name {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.craft-spell-kind {
+  font-family: var(--font-num);
+  font-size: 11.5px;
+  color: #7C858E;
+  font-variant-numeric: tabular-nums;
+}
+
+.craft-spell.is-equipped .craft-spell-kind {
+  color: #4A5158;
+}
+
+.craft-spell-desc {
+  font-size: 12px;
+  line-height: 1.5;
+  color: #8B949E;
+}
+
+.craft-spell.is-equipped .craft-spell-desc {
+  color: #3A4148;
+}
+
+.craft-traits-block {
+  margin-top: 22px;
+  padding-top: 16px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.craft-section-label {
+  font-size: 12px;
+  color: #7C858E;
+  margin-bottom: 10px;
+}
+
+.craft-traits-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.craft-trait-chip {
+  padding: 4px 10px;
+  font-size: 12px;
+  color: #CFA66B;
+  background: rgba(207, 166, 107, 0.1);
+}
+
+.craft-trait-empty {
+  font-size: 12.5px;
+  color: #5C6570;
+}
+
+/* 底部结算提示 */
+.craft-notice {
+  margin-top: 14px;
+  padding: 9px 14px;
+  font-size: 12.5px;
+  font-weight: 500;
+  flex-shrink: 0;
+}
+
+.craft-notice.is-good {
+  background: rgba(78, 140, 105, 0.14);
+  color: #8EC0A2;
+}
+
+.craft-notice.is-warn {
+  background: rgba(201, 74, 74, 0.14);
+  color: #E08A84;
+}
+
+@media (max-width: 600px) {
+  .modal-sheet.craft-modal-sheet {
+    width: 100%;
+    max-width: none;
+    height: calc(100dvh - 28px);
+    max-height: none;
+    padding: 20px 18px;
+  }
+  .craft-tabs {
+    gap: 14px;
+  }
+  .craft-tab {
+    font-size: 16px;
+  }
+  .craft-row {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+  .craft-row-act {
+    justify-content: flex-start;
+  }
+  .craft-spell-list {
+    grid-template-columns: 1fr;
+  }
+}

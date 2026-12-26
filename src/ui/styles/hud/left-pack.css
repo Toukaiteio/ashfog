@@ -1,0 +1,260 @@
+/* 左栏背包格与物品提示 */
+.pack-section {
+  flex: 0 0 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.pack-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.pack-head .col-caption {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  color: #8B949E;
+}
+
+.pack-capacity {
+  font-family: var(--font-num);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  color: #6E7781;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.pack-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  align-content: start;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: #2E343B transparent;
+}
+
+.pack-slot {
+  position: relative;
+  min-height: 52px;
+  padding: 10px 12px;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+  align-items: stretch;
+  background: rgba(255, 255, 255, 0.045);
+  border: 0;
+  border-radius: 0;
+  outline: none;
+  text-align: left;
+  font-size: 13px;
+  color: #E6EDF3;
+  overflow: hidden;
+}
+
+.pack-slot-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+}
+
+.pack-slot-bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  min-height: 14px;
+}
+
+.pack-slot[data-slot-tone='warn'] { --slot-color: var(--warn); --slot-icon-color: #A06428; }
+.pack-slot[data-slot-tone='safe'] { --slot-color: var(--safe); --slot-icon-color: #3E7054; }
+.pack-slot[data-slot-tone='arcane'] { --slot-color: var(--arcane); --slot-icon-color: #3B727A; }
+.pack-slot[data-slot-tone='danger'] { --slot-color: var(--danger); --slot-icon-color: #A13B3B; }
+.pack-slot[data-slot-tone='neutral'] { --slot-color: #7C858E; --slot-icon-color: #7C858E; }
+
+.pack-slot.is-usable {
+  cursor: pointer;
+}
+
+.pack-slot-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.pack-slot .pack-slot-icon {
+  color: var(--slot-icon-color, #7C858E);
+  transition: color 100ms linear;
+}
+
+.pack-slot-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.35;
+  color: #E6EDF3;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.pack-slot-count {
+  margin-left: auto;
+  font-family: var(--font-num);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  color: #7C858E;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+#pack-list,
+.m-panel .pack-grid {
+  gap: 1px;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+#pack-list .pack-slot,
+.m-panel .pack-slot {
+  min-height: 46px;
+  padding: 8px 12px;
+  gap: 4px;
+  background: #1A1F24;
+}
+
+#pack-list .pack-slot.is-empty,
+.m-panel .pack-slot.is-empty {
+  background: #15191D;
+}
+
+#pack-list .pack-slot[data-rarity='practical'],
+.m-panel .pack-slot[data-rarity='practical'] {
+  background: color-mix(in srgb, #5e8b8a 16%, #1a1f24);
+}
+
+#pack-list .pack-slot[data-rarity='rare'],
+.m-panel .pack-slot[data-rarity='rare'] {
+  background: color-mix(in srgb, #b59a6a 16%, #1a1f24);
+}
+
+#pack-list .pack-slot[data-rarity='unique'],
+.m-panel .pack-slot[data-rarity='unique'] {
+  background: color-mix(in srgb, #e6e2d8 14%, #1a1f24);
+}
+
+#pack-list .pack-slot.is-ghost,
+.m-panel .pack-slot.is-ghost {
+  background: #15191D;
+}
+
+@media (hover: hover) {
+  #pack-list .pack-slot:not(.is-empty):hover,
+  .m-panel .pack-slot:not(.is-empty):hover {
+    background: #232A31;
+  }
+}
+
+@media (hover: hover) {
+  .pack-slot:not(.is-empty):hover {
+    background: rgba(255, 255, 255, 0.12);
+  }
+  .pack-slot:not(.is-empty):hover .pack-slot-name {
+    color: #FFFFFF;
+  }
+  .pack-slot:not(.is-empty):hover .pack-slot-count {
+    color: #E6EDF3;
+  }
+  .pack-slot:not(.is-empty):hover .pack-slot-icon {
+    color: #E6EDF3;
+  }
+}
+
+.pack-slot:not(.is-empty):focus-visible {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.pack-slot:not(.is-empty):focus-visible .pack-slot-icon {
+  color: #E6EDF3;
+}
+
+.pack-slot.is-empty {
+  background: rgba(255, 255, 255, 0.02);
+  border: 0;
+  pointer-events: auto;
+}
+
+.pack-tooltip {
+  position: fixed;
+  z-index: 450;
+  width: 228px;
+  padding: 10px 12px;
+  background: #DCE2E8;
+  color: #161A1E;
+  pointer-events: none;
+}
+
+.pack-tooltip[hidden] {
+  display: none !important;
+}
+
+.pack-tip-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.pack-tip-name {
+  font-size: 13px;
+  font-weight: 700;
+  color: #161A1E;
+}
+
+.pack-tip-kind {
+  font-size: 11px;
+  color: #5C6570;
+  flex-shrink: 0;
+}
+
+.pack-tip-desc {
+  margin: 0 0 8px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: #2B3238;
+}
+
+.pack-tip-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  font-family: var(--font-num);
+  font-size: 11px;
+  font-weight: 600;
+  color: #3C454E;
+  font-variant-numeric: tabular-nums;
+}
+
+.empty-text {
+  font-size: 12px;
+  color: #6E7781;
+  line-height: 24px;
+}

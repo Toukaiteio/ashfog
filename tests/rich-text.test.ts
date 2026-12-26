@@ -80,13 +80,15 @@ describe('RichText 标记解析器', () => {
 });
 
 describe('词条注册表与动态联动', () => {
-  it('14 个词条（8 个剧情词条 + 6 个物品词条）全部注册，基础描述与阶段文案完整无缺失', () => {
+  it('20 个词条全部注册，基础描述与阶段文案完整无缺失', () => {
     const reg = createContentRegistry('zh-CN');
     const expectedIds = [
       'loc:poplar_town', 'loc:oran_city', 'term:mana_card', 'npc:noah',
       'term:magic_tower', 'term:ashfog', 'loc:dorm_area', 'loc:central_plaza',
       'item:oran_ticket', 'item:warm_bread', 'item:ember_stone', 'item:moss_water', 'item:rations',
       'item:noah_shampoo',
+      'term:ash_erosion', 'term:lamp_shelter', 'term:locker_307',
+      'npc:horl', 'npc:vera', 'npc:lina',
     ];
     expect(reg.glossary.all().length).toBe(expectedIds.length);
     for (const id of expectedIds) {

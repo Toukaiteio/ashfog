@@ -5,6 +5,8 @@ const item: ItemDef = {
   kindKey: 'item.kind.ticket',
   nameKey: 'item.oran_ticket.name',
   descKey: 'item.oran_ticket.desc',
+  rarity: 'practical',
+  category: 'quest',
   maxStack: 5,
   weight: 0,
   tone: 'neutral',

@@ -1,0 +1,87 @@
+/* 区域情报迷雾列表（无左边框条，纯色层次区分） */
+.region-intel-list {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.region-intel-card {
+  padding: 9px 12px;
+  background: rgba(255, 255, 255, 0.025);
+  border: 0;
+}
+
+.region-intel-card.is-unknown {
+  padding: 8px 12px;
+  background: rgba(255, 255, 255, 0.014);
+}
+
+.region-intel-card.is-unknown .ric-name {
+  color: #6E7781;
+  font-weight: 500;
+}
+
+.region-intel-card.is-rumored {
+  background: rgba(207, 166, 107, 0.045);
+}
+
+.region-intel-card.is-visited {
+  background: rgba(255, 255, 255, 0.038);
+}
+
+.ric-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.ric-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #DCE2E8;
+}
+
+.ric-fog {
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.ric-fog.is-unknown { color: #6E7781; }
+.ric-fog.is-rumored { color: #AEB6BF; font-style: italic; }
+.ric-fog.is-low { color: #7AA68D; }
+.ric-fog.is-mid { color: #CFA66B; }
+.ric-fog.is-high { color: #C85A53; }
+.ric-fog.is-safe { color: #5CA67D; }
+
+.ric-meta {
+  margin-top: 3px;
+  font-size: 11px;
+  color: #8B949E;
+  display: flex;
+  justify-content: space-between;
+}
+
+.ric-track {
+  margin-top: 5px;
+  height: 2px;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.ric-fill {
+  height: 100%;
+  background-color: #4A8F99;
+}
+
+.ric-note {
+  margin-top: 5px;
+  font-size: 11px;
+  line-height: 1.55;
+  color: #8B949E;
+}
+
+.is-rumored .ric-note {
+  font-style: italic;
+  color: #A2AAB3;
+}

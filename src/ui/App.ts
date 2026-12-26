@@ -1,6 +1,7 @@
 import type { GameEngine } from '../core/GameEngine';
 import type { SettingsManager } from '../core/SettingsManager';
 import type { SoundPlayer } from '../core/SettingsManager';
+import type { SoundManager } from '../core/audio/SoundManager';
 import type { BadgeView, GameState, NodeNaming, StatDef, ToneColor } from '../core/types';
 import { HUD_MODULES } from '../core/defaults';
 import type { HudModule } from '../core/defaults';
@@ -9,6 +10,7 @@ import { evaluateCondition } from '../core/ConditionEvaluator';
 import { LogRenderer } from './LogRenderer';
 import { EntityDetailController } from './EntityDetailCard';
 import { renderInlineRichHtml } from './richInlineHtml';
+import { annotateRichTokens } from '../core/text/richAnnotations';
 import { openCodexModal } from './CodexModal';
 import { CodexToastQueue } from './CodexToast';
 import { getCodexUnreadCount } from '../core/glossary';
@@ -18,9 +20,28 @@ import { APP_VERSION } from '../core/version';
 import { TitleAtmosphere, runTitleTransition } from './TitleAtmosphere';
 import { MobileHud } from './MobileHud';
 import { PACK_SLOTS } from './packConfig';
+import { EQUIP_SLOTS, NOAH_BAG_ITEM_ID, mainPackUsedSlots } from '../core/equipment';
+import {
+  bindEquipmentDelegation,
+  describeItemForTooltip,
+  getMainPackSlots,
+  itemRarityOf,
+  renderBagExtensionHtml,
+  renderEquipmentGridHtml,
+} from './equipmentView';
 import { PLAYER_NAME_MAX_LENGTH } from '../core/defaults';
 import { renderNpcRowsHtml } from './npcView';
+import { renderObjectivesHtml, reconcileObjectiveList, usesQuestPanel } from './questView';
+import { renderBuffBarHtml, renderNoahCorruptionBarHtml, renderRegionIntelListHtml, isExitPolluted } from './hudExtras';
+import { CombatPanel } from './CombatPanel';
+import { openBarterModal, openGiftModal, openStorageModal } from './featureModals';
+import { bindDragModeDelegation, renderDragModeSwitchHtml } from './dragControls';
+import { ensureAttitudeLockDelegation } from './attitudeView';
 import { iconMarkup } from './components/Icon';
+import { CHOICE_NEXT_SHARDS_SVG, iconMarkup as iconGeo } from './icons';
+import { SingleCardStage } from './SingleCardStage';
+import { HallCommunityView } from './HallCommunityView';
+import { openPortableCraftModal } from './PortableCraftModal';
 
 type Screen = 'title' | 'game';
 
@@ -31,9 +52,16 @@ interface StatRowRefs {
   ghostFill: HTMLElement;
   value: number;
   ghostTimer: ReturnType<typeof setTimeout> | null;
+  numRaf: number | null;
 }
 
 const EASE_IMPACT = 'cubic-bezier(0.16, 1, 0.3, 1)';
+const EASE_STAT = 'cubic-bezier(0.33, 1, 0.68, 1)';
+const STAT_MAIN_MS = 950;
+const STAT_GHOST_DELAY_MS = 420;
+const STAT_GHOST_MS = 850;
+const STAT_NUM_MS = 900;
+const STAT_FLOAT_MS = 1400;
 
 /**
  * 主 UI 控制器（纯表现层）：
@@ -48,6 +76,9 @@ export class App implements ModalHost {
   private logHost: HTMLElement | null = null;
   private entityDetail: EntityDetailController | null = null;
   private codexToast: CodexToastQueue | null = null;
+  private combatPanel: CombatPanel | null = null;
+  private cardStage: SingleCardStage | null = null;
+  private hallCommunity: HallCommunityView | null = null;
   private choiceHost: HTMLElement | null = null;
   private atmosphere = new TitleAtmosphere();
   private titleTransitioning = false;
@@ -68,18 +99,24 @@ export class App implements ModalHost {
   private railRevealTimer: ReturnType<typeof setTimeout> | null = null;
   private hudRevealTimer: ReturnType<typeof setTimeout> | null = null;
   private blackoutTimer: ReturnType<typeof setTimeout> | null = null;
+  private blackoutRevealTimer: ReturnType<typeof setTimeout> | null = null;
+  private blackoutHoldTimer: ReturnType<typeof setTimeout> | null = null;
+  private blackoutFreezing = false;
+  private blackoutSnapshot: Record<string, number> | null = null;
 
   constructor(
     private readonly root: HTMLElement,
     private readonly engine: GameEngine,
     private readonly settings: SettingsManager,
     private readonly sound: SoundPlayer,
+    private readonly soundMgr?: SoundManager,
   ) {
     this.mobileHud = new MobileHud(engine, settings, this, () => this.renderTitle());
   }
 
   mount(): void {
     this.applySettings();
+    bindDragModeDelegation();
     this.settings.subscribe(() => this.applySettings());
 
     this.engine.store.subscribe(() => {
@@ -90,6 +127,13 @@ export class App implements ModalHost {
     // 避免先渲染出选项再被隐藏造成的闪烁
     this.engine.bus.on('NODE_ENTERED', () => {
       this.choicesDirty = true;
+      this.entityDetail?.close();
+      this.logRenderer?.prepareNewNode();
+      this.holdChoicesUntilTextSettled();
+    }, { priority: 100 });
+
+    this.engine.bus.on('LOG_CLEARED', () => {
+      if (this.screen !== 'game') return;
       this.entityDetail?.close();
       this.logRenderer?.prepareNewNode();
       this.holdChoicesUntilTextSettled();
@@ -133,6 +177,9 @@ export class App implements ModalHost {
       this.sound.play('ui.relic');
       this.pulseRelicBanner();
     });
+    this.engine.bus.on('UI_TOAST', ({ textKey }) => {
+      this.notify(this.engine.reg.t(textKey), true);
+    });
     this.engine.bus.on('CINEMATIC_BLACKOUT', ({ duration }) => {
       this.playBlackout(duration);
     });
@@ -141,7 +188,40 @@ export class App implements ModalHost {
       this.engine,
       this.engine.reg,
       () => this.motionEnabled(),
+      (entryId) => {
+        // 确保对应词条已解锁后再打开图鉴面板
+        if (!this.engine.store.getState().codex?.entries[entryId]) {
+          this.engine.effects.dispatch([{ type: 'unlockGlossary', entryId }]);
+        }
+        this.openCodex(entryId);
+      },
     );
+    ensureAttitudeLockDelegation();
+    document.addEventListener('click', (ev) => {
+      const target = ev.target as HTMLElement | null;
+      if (!this.entityDetail) return;
+      if (target?.closest('.attitude-lock-btn, .attitude-cap-tip, .entity-detail-card, .codex-modal-sheet, .split-qty-bar')) return;
+      const row = target?.closest<HTMLElement>('.npc-row[data-entity-id]');
+      if (!row) return;
+      this.entityDetail.openFor(row, 'pinned');
+    });
+    document.addEventListener('click', (ev) => {
+      const target = ev.target as HTMLElement | null;
+      const qHead = target?.closest<HTMLButtonElement>('.quest-item-head');
+      if (qHead) {
+        const item = qHead.closest<HTMLElement>('.quest-item');
+        if (!item) return;
+        const willOpen = !item.classList.contains('is-open');
+        item.classList.toggle('is-open', willOpen);
+        qHead.setAttribute('aria-expanded', String(willOpen));
+        return;
+      }
+      const buffBtn = target?.closest<HTMLElement>('button.buff-tag[data-buff-id]');
+      if (!buffBtn || !this.entityDetail) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      this.entityDetail.openBuffFor(buffBtn, buffBtn.dataset.buffId!);
+    }, true);
     this.engine.bus.on('CODEX_UPDATED', () => this.syncCodexEntry());
     this.engine.bus.on('CODEX_READ', () => this.syncCodexEntry());
 
@@ -153,6 +233,25 @@ export class App implements ModalHost {
     );
 
     window.addEventListener('keydown', (e) => this.handleKeydown(e));
+    // 全局按钮 hover / click 音效委托（覆盖标题页、剧情选项、顶栏、弹窗等全部可交互按钮）
+    let lastHoverBtn: Element | null = null;
+    document.addEventListener('pointerover', (e) => {
+      const btn = (e.target as HTMLElement | null)?.closest('button:not(:disabled), .npc-row, .exit-row.is-travel');
+      if (!btn) { lastHoverBtn = null; return; }
+      if (btn === lastHoverBtn) return;
+      lastHoverBtn = btn;
+      this.soundMgr?.play('ui_hover');
+    }, { passive: true });
+    document.addEventListener('pointerout', (e) => {
+      if (!lastHoverBtn) return;
+      const related = e.relatedTarget as Node | null;
+      if (!related || !lastHoverBtn.contains(related)) lastHoverBtn = null;
+    }, { passive: true });
+    document.addEventListener('click', (e) => {
+      const btn = (e.target as HTMLElement | null)?.closest('button:not(:disabled), .npc-row, .exit-row.is-travel');
+      if (!btn || btn.id === 'btn-sound-toggle' || btn.id === 'btn-m-sound-toggle') return;
+      this.soundMgr?.play('ui_click');
+    }, true);
     this.renderTitle();
   }
 
@@ -164,6 +263,8 @@ export class App implements ModalHost {
     html.dataset.motion = s.motion ? 'on' : 'off';
     const allowMotion = this.motionEnabled();
     this.logRenderer?.configure({ speed: s.textSpeed, motion: allowMotion });
+    this.soundMgr?.setBgmVolume(s.bgmVolume);
+    this.soundMgr?.setSfxVolume(s.sfxVolume);
     this.atmosphere.refreshMotionState();
   }
 
@@ -192,56 +293,110 @@ export class App implements ModalHost {
     const wrap = document.createElement('div');
     wrap.className = 'title-page';
     wrap.innerHTML = `
-      <header class="title-masthead">
-        <span class="title-masthead-code">${escapeHtml(reg.t('ui.game.subtitle'))}</span>
-        <span class="title-masthead-ver">v${escapeHtml(APP_VERSION.split('-')[0])}</span>
-      </header>
-      <section class="title-plate">
+      <section class="title-group">
         <div class="title-mask clip-reveal">
-          <h1 class="title-heading">${escapeHtml(reg.t('ui.game.title'))}</h1>
+          <img class="title-logo" src="/images/logo.png" alt="${escapeHtml(reg.t('ui.game.title'))}" draggable="false" />
         </div>
-      </section>
-      <section class="title-band">
         <nav class="title-index" id="title-menu" aria-label="${escapeHtml(reg.t('ui.game.title'))}"></nav>
       </section>
+      <span class="title-masthead-ver clip-reveal">v${escapeHtml(APP_VERSION.split('-')[0])}</span>
     `;
     const menu = wrap.querySelector<HTMLElement>('#title-menu')!;
 
     const makeItem = (
       label: string,
       onClick: () => void,
-      opts?: { primary?: boolean; id?: string; withTransition?: boolean },
+      opts?: { id?: string; withTransition?: boolean },
     ) => {
       const b = document.createElement('button');
       b.type = 'button';
-      b.className = 'sweep-btn title-row' + (opts?.primary ? ' is-lead' : '');
+      b.className = 'sweep-btn title-sub-row';
       if (opts?.id) b.id = opts.id;
       b.innerHTML = `<span class="sweep-label">${escapeHtml(label)}</span>`;
       b.addEventListener('click', () => {
+        closeDropdown();
         if (opts?.withTransition) this.leaveTitleWithTransition(onClick);
         else onClick();
       });
-      menu.appendChild(b);
       return b;
     };
 
-    makeItem(reg.t('ui.menu.new_game'), () => this.dispatchNewGame(), {
-      primary: true, id: 'btn-new-game', withTransition: true,
+    const actionBar = document.createElement('div');
+    actionBar.className = 'title-action-bar';
+
+    const primaryBtn = document.createElement('button');
+    primaryBtn.type = 'button';
+    primaryBtn.className = 'sweep-btn title-row is-lead';
+    primaryBtn.id = hasSave ? 'btn-continue' : 'btn-new-game';
+    primaryBtn.innerHTML = `<span class="sweep-label">${escapeHtml(reg.t(hasSave ? 'ui.menu.continue' : 'ui.menu.new_game'))}</span><span class="title-lead-shards" aria-hidden="true">${CHOICE_NEXT_SHARDS_SVG}</span>`;
+    primaryBtn.addEventListener('click', () => {
+      this.leaveTitleWithTransition(() => {
+        if (hasSave) this.dispatchContinueGame();
+        else this.dispatchNewGame();
+      });
     });
 
+    const toggleBtn = document.createElement('button');
+    toggleBtn.type = 'button';
+    toggleBtn.className = 'sweep-btn title-more-btn';
+    toggleBtn.id = 'btn-title-more';
+    toggleBtn.setAttribute('aria-label', reg.t('ui.hud.act_menu'));
+    toggleBtn.setAttribute('aria-expanded', 'false');
+    toggleBtn.innerHTML = `<span class="sweep-label title-more-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"><line class="menu-line line-top" x1="3" y1="6" x2="21" y2="6"/><line class="menu-line line-mid" x1="3" y1="12" x2="21" y2="12"/><line class="menu-line line-bot" x1="3" y1="18" x2="21" y2="18"/></svg></span>`;
+
+    const dropdown = document.createElement('div');
+    dropdown.className = 'title-dropdown';
+    dropdown.hidden = true;
+
     if (hasSave) {
-      makeItem(reg.t('ui.menu.continue'), () => this.dispatchContinueGame(), {
-        id: 'btn-continue', withTransition: true,
-      });
+      dropdown.appendChild(makeItem(reg.t('ui.menu.new_game'), () => this.dispatchNewGame(), {
+        id: 'btn-new-game', withTransition: true,
+      }));
     }
-
-    makeItem(reg.t('ui.menu.saves'), () => {
+    dropdown.appendChild(makeItem(reg.t('ui.menu.saves'), () => {
       openSavesModal(this, this.engine, this.engine.saves, reg, false);
-    }, { id: 'btn-open-saves', withTransition: false });
-
-    makeItem(reg.t('ui.menu.settings'), () => {
+    }, { id: 'btn-open-saves', withTransition: false }));
+    dropdown.appendChild(makeItem(reg.t('ui.menu.settings'), () => {
       openSettingsModal(this, this.settings, reg);
-    }, { id: 'btn-open-settings', withTransition: false });
+    }, { id: 'btn-open-settings', withTransition: false }));
+
+    let dropdownCloseTimer: number | null = null;
+    const closeDropdown = () => {
+      if (dropdown.hidden) return;
+      dropdown.classList.remove('is-open');
+      toggleBtn.setAttribute('aria-expanded', 'false');
+      if (dropdownCloseTimer !== null) window.clearTimeout(dropdownCloseTimer);
+      dropdownCloseTimer = window.setTimeout(() => {
+        dropdownCloseTimer = null;
+        if (!dropdown.classList.contains('is-open')) dropdown.hidden = true;
+      }, 170);
+    };
+
+    toggleBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const willOpen = !dropdown.classList.contains('is-open');
+      if (willOpen) {
+        if (dropdownCloseTimer !== null) {
+          window.clearTimeout(dropdownCloseTimer);
+          dropdownCloseTimer = null;
+        }
+        dropdown.hidden = false;
+        void dropdown.offsetWidth;
+        dropdown.classList.add('is-open');
+        toggleBtn.setAttribute('aria-expanded', 'true');
+      } else {
+        closeDropdown();
+      }
+    });
+
+    wrap.addEventListener('click', (e) => {
+      if (!dropdown.hidden && !menu.contains(e.target as Node)) closeDropdown();
+    });
+
+    actionBar.appendChild(primaryBtn);
+    actionBar.appendChild(toggleBtn);
+    menu.appendChild(actionBar);
+    menu.appendChild(dropdown);
 
     menu.addEventListener('keydown', (e) => {
       if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
@@ -257,6 +412,7 @@ export class App implements ModalHost {
     Array.from(menu.querySelectorAll<HTMLElement>('.title-row')).forEach((el, i) => {
       el.style.setProperty('--clip-delay', `${60 + i * 60}ms`);
     });
+    toggleBtn.style.setProperty('--clip-delay', '60ms');
 
     this.root.appendChild(wrap);
     this.atmosphere.setMode('title');
@@ -323,6 +479,7 @@ export class App implements ModalHost {
           <div class="top-env" id="top-env" data-hud-module="environment" hidden></div>
         </div>
         <div class="m-menu-wrap">
+          <button type="button" class="top-link m-sound-btn" id="btn-m-sound-toggle" aria-label="声音"></button>
           <button type="button" class="top-link m-menu-trigger" id="btn-m-menu" aria-label="${escapeHtml(reg.t('ui.hud.act_menu'))}" aria-expanded="false" aria-controls="m-menu-pop">${iconMarkup({ name: 'list', size: 14 })}<span class="top-link-text">${escapeHtml(reg.t('ui.hud.act_menu'))}</span></button>
           <div class="m-menu-pop" id="m-menu-pop" hidden>
             <button type="button" class="m-menu-item m-menu-codex" data-m-act="codex" hidden><span class="m-menu-codex-label">${escapeHtml(reg.t('glossary.codex.title'))}</span><span class="m-menu-codex-count" data-codex-count hidden></span></button>
@@ -333,6 +490,8 @@ export class App implements ModalHost {
           </div>
         </div>
         <nav class="top-links desktop-top-links">
+          <button type="button" class="top-link sound-toggle-btn" id="btn-sound-toggle" aria-label="声音" title="声音"></button>
+          <button type="button" class="top-link" id="btn-top-craft">${iconMarkup({ name: 'list', size: 14 })}<span class="top-link-text">制作</span></button>
           <button type="button" class="top-link" id="btn-top-codex" hidden>${iconMarkup({ name: 'book-open', size: 14 })}<span class="top-link-text">${escapeHtml(reg.t('glossary.codex.title'))}</span><span class="top-link-count" id="btn-top-codex-count" hidden></span></button>
           <button type="button" class="top-link" id="btn-top-save">${iconMarkup({ name: 'floppy-disk', size: 14 })}<span class="top-link-text">${escapeHtml(reg.t('ui.hud.act_save'))}</span></button>
           <button type="button" class="top-link" id="btn-top-saves">${iconMarkup({ name: 'archive', size: 14 })}<span class="top-link-text">${escapeHtml(reg.t('ui.hud.act_saves'))}</span></button>
@@ -354,17 +513,27 @@ export class App implements ModalHost {
           </section>
           <section class="col-section" id="survival-section" data-hud-module="survival" hidden>
             <div class="survival-stats" id="survival-stats"></div>
+            <div class="buff-bar" id="buff-bar" hidden></div>
           </section>
           <section class="col-section" id="traits-section" hidden>
-            <h2 class="col-caption">${escapeHtml(reg.t('ui.hud.tags_title'))}</h2>
+            <h2 class="col-caption">${escapeHtml(reg.t('ui.hud.tags_title'))}<span class="sec-rule"></span></h2>
             <div class="trait-chips" id="trait-chips"></div>
+          </section>
+          <section class="col-section equipment-section" id="equipment-section" data-hud-module="inventory" hidden>
+            <h2 class="col-caption">${escapeHtml(reg.t('equipment.ui.wearing_title'))}<span class="sec-rule"></span><span class="sec-meta" id="equip-count"></span></h2>
+            <div class="equip-grid" id="equipment-grid"></div>
           </section>
           <section class="col-section pack-section" id="pack-section" data-hud-module="inventory" hidden>
             <div class="pack-head">
               <h2 class="col-caption">${escapeHtml(reg.t('ui.hud.panel_pack'))}</h2>
+              ${renderDragModeSwitchHtml(reg)}
+              <span class="sec-rule"></span>
               <span class="pack-capacity" id="pack-capacity"></span>
             </div>
-            <div class="pack-grid" id="pack-list"></div>
+            <div class="pack-scroll">
+              <div class="pack-grid" id="pack-list"></div>
+              <div class="bag-extension" id="bag-extension" hidden></div>
+            </div>
           </section>
         </aside>
 
@@ -382,20 +551,22 @@ export class App implements ModalHost {
 
         <aside class="hud-col right-col" id="right-rail">
           <section class="col-section" id="intel-section" data-hud-module="environment" hidden>
-            <h2 class="col-caption">${escapeHtml(reg.t('ui.hud.panel_world'))}</h2>
+            <h2 class="col-caption">${escapeHtml(reg.t('ui.hud.panel_world'))}<span class="sec-rule"></span></h2>
             <div class="intel-cards" id="world-intel"></div>
           </section>
           <section class="col-section" id="objective-section" data-hud-module="objective" hidden>
-            <h2 class="col-caption">${escapeHtml(reg.t('ui.hud.panel_objectives'))}</h2>
+            <h2 class="col-caption">${escapeHtml(reg.t('ui.hud.panel_objectives'))}<span class="sec-rule"></span></h2>
             <ul class="objective-list" id="world-objectives"></ul>
           </section>
           <section class="col-section" id="npc-section" data-hud-module="npc" hidden>
-            <h2 class="col-caption">${escapeHtml(reg.t('ui.hud.panel_npcs'))}</h2>
+            <h2 class="col-caption">${escapeHtml(reg.t('ui.hud.panel_npcs'))}<span class="sec-rule"></span></h2>
             <div class="npc-list" id="npc-list"></div>
+            <div class="noah-corruption-slot" id="noah-corruption-slot"></div>
           </section>
           <section class="col-section exits-section" id="exits-section" data-hud-module="map" hidden>
-            <h2 class="col-caption">${escapeHtml(reg.t('ui.hud.panel_exits'))}</h2>
+            <h2 class="col-caption">${escapeHtml(reg.t('ui.hud.panel_exits'))}<span class="sec-rule"></span></h2>
             <div class="exit-list" id="world-exits"></div>
+            <div class="region-intel-list" id="region-intel-list"></div>
           </section>
         </aside>
       </div>
@@ -423,6 +594,22 @@ export class App implements ModalHost {
     this.mobileHud.reset();
     this.mobileHud.bind(shell);
 
+    const soundBtns = Array.from(shell.querySelectorAll<HTMLButtonElement>('#btn-sound-toggle, #btn-m-sound-toggle'));
+    const syncIcons = () => {
+      const html = iconGeo(this.soundMgr?.isMuted() ? 'sound_off' : 'sound_on');
+      for (const b of soundBtns) b.innerHTML = html;
+    };
+    syncIcons();
+    for (const b of soundBtns) {
+      b.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.soundMgr?.toggleMuted();
+        syncIcons();
+        this.soundMgr?.play('ui_click');
+      });
+    }
+
+    bindEquipmentDelegation(shell, this.engine);
     this.logHost = shell.querySelector('#log-box');
     this.choiceHost = shell.querySelector('#choice-list');
     this.logRenderer = new LogRenderer(this.logHost!, {
@@ -435,10 +622,14 @@ export class App implements ModalHost {
       onScroll: () => {},
     }, {
       isInteractive: (token) => this.entityDetail?.isTokenInteractive(token) ?? false,
+      annotateTokens: (tokens) => annotateRichTokens(reg, tokens),
     });
     this.logRenderer.configure({ speed: this.settings.get().textSpeed, motion: this.motionEnabled() });
 
     shell.querySelector('#btn-top-codex')?.addEventListener('click', () => this.openCodex());
+    shell.querySelector('#btn-top-craft')?.addEventListener('click', () => {
+      openPortableCraftModal(this, this.engine);
+    });
     this.syncCodexEntry();
 
     const saveBtn = shell.querySelector<HTMLButtonElement>('#btn-top-save')!;
@@ -498,6 +689,18 @@ export class App implements ModalHost {
       clearTimeout(this.blackoutTimer);
       this.blackoutTimer = null;
     }
+    if (this.blackoutRevealTimer) {
+      clearTimeout(this.blackoutRevealTimer);
+      this.blackoutRevealTimer = null;
+    }
+    if (this.blackoutHoldTimer) {
+      clearTimeout(this.blackoutHoldTimer);
+      this.blackoutHoldTimer = null;
+    }
+    this.blackoutFreezing = false;
+    this.blackoutSnapshot = null;
+    this.mobileHud.setBlackoutFreeze(false);
+    this.logRenderer?.resume();
     document.querySelectorAll('.blackout-curtain').forEach((el) => el.remove());
   }
 
@@ -547,8 +750,13 @@ export class App implements ModalHost {
 
     this.renderCompactStats(state.stats, initial || this.statRefs.size === 0);
     this.renderTraits(state.tags);
-    this.renderPack(state.inventory);
-    this.renderWorldSide();
+    this.renderEquipment();
+    this.renderPack(state);
+    this.renderWorldSide(initial);
+    this.renderBuffAndNoahExtra(state);
+    this.syncLocationCardsView(state);
+    this.syncCombatPanel();
+    document.body.classList.toggle('sc-in-combat', Boolean(state.combat));
     this.renderNpcSide(state);
     this.syncCodexEntry();
     this.mobileHud.refresh(state, initial);
@@ -562,6 +770,10 @@ export class App implements ModalHost {
       this.lastChoiceSig = sig;
       this.currentViews = nextViews;
       const typingNow = this.choicesAwaitingText || (this.logRenderer?.isTyping() ?? false);
+      if (state.exploreDeckV2 || (state.combat && state.locationId !== 'dorm_hall' && state.locationId !== 'dorm_hub')) {
+        this.choiceHost!.innerHTML = '';
+        return;
+      }
       if (typingNow && this.motionEnabled()) {
         this.choiceHost?.setAttribute('data-waiting', '1');
         this.choiceHost?.classList.remove('is-revealed');
@@ -574,7 +786,9 @@ export class App implements ModalHost {
   /* ---------- 左栏：2×2 核心属性 + 3 列生存指标（残影条 + 浮标） ---------- */
   private createStatCard(def: StatDef, stats: Record<string, number>, survival: boolean): HTMLElement {
     const reg = this.engine.reg;
-    const val = stats[def.id] ?? def.initial;
+    const val = this.blackoutFreezing && this.blackoutSnapshot?.[def.id] !== undefined
+      ? this.blackoutSnapshot[def.id]
+      : stats[def.id] ?? def.initial;
     const row = document.createElement('div');
     row.className = survival ? 'survival-card' : 'stat-item';
     row.dataset.statId = def.id;
@@ -612,7 +826,7 @@ export class App implements ModalHost {
       row.addEventListener('pointerleave', () => row.classList.remove('show-tip'));
     }
 
-    this.statRefs.set(def.id, { root: row, valText, mainFill, ghostFill, value: val, ghostTimer: null });
+    this.statRefs.set(def.id, { root: row, valText, mainFill, ghostFill, value: val, ghostTimer: null, numRaf: null });
     return row;
   }
 
@@ -634,53 +848,94 @@ export class App implements ModalHost {
       const refs = this.statRefs.get(def.id);
       if (!refs) continue;
       const next = stats[def.id] ?? def.initial;
-      const prev = refs.value;
-      if (next === prev) continue;
-      refs.value = next;
-
-      const pct = Math.max(0, Math.min(100, ((next - def.min) / (def.max - def.min || 1)) * 100));
-      const prevPct = Math.max(0, Math.min(100, ((prev - def.min) / (def.max - def.min || 1)) * 100));
-      const delta = next - prev;
-      const isHarm = (def.id === 'corruption' && delta > 0) || (def.polarity === 'positive' && delta < 0);
-
-      if (!this.motionEnabled() || initial) {
-        refs.mainFill.style.transition = 'none';
-        refs.ghostFill.style.transition = 'none';
-        refs.mainFill.style.width = `${pct}%`;
-        refs.ghostFill.style.width = `${pct}%`;
-        refs.valText.textContent = String(next);
-        refs.valText.dataset.val = String(next);
-        continue;
-      }
-
-      refs.mainFill.style.transition = 'none';
-      refs.mainFill.style.width = `${pct}%`;
-      if (refs.ghostTimer) clearTimeout(refs.ghostTimer);
-      refs.ghostFill.style.transition = 'none';
-      refs.ghostFill.style.width = `${prevPct}%`;
-      void refs.ghostFill.offsetWidth;
-      refs.ghostTimer = setTimeout(() => {
-        refs.ghostFill.style.transition = `width 380ms ${EASE_IMPACT}`;
-        refs.ghostFill.style.width = `${pct}%`;
-      }, 180);
-
-      this.animateNumber(refs.valText, prev, next);
-      this.spawnDeltaFloat(refs.root, delta, def.tone, isHarm);
+      // 黑幕遮挡期间冻结属性变化，等揭开时再按当前显示值平滑过渡过去
+      if (this.blackoutFreezing && !initial) continue;
+      if (next === refs.value) continue;
+      this.applyStatChange(def, next, initial);
     }
   }
 
+  private applyStatChange(def: StatDef, next: number, initial: boolean): void {
+    const refs = this.statRefs.get(def.id);
+    if (!refs) return;
+    const prev = refs.value;
+    const pct = Math.max(0, Math.min(100, ((next - def.min) / (def.max - def.min || 1)) * 100));
+    const prevPct = Math.max(0, Math.min(100, ((prev - def.min) / (def.max - def.min || 1)) * 100));
+    const delta = next - prev;
+    const isHarm = (def.id === 'corruption' && delta > 0) || (def.polarity === 'positive' && delta < 0);
+
+    this.cancelStatTimers(refs);
+    refs.value = next;
+
+    if (!this.motionEnabled() || initial) {
+      refs.mainFill.style.transition = 'none';
+      refs.ghostFill.style.transition = 'none';
+      refs.mainFill.style.width = `${pct}%`;
+      refs.ghostFill.style.width = `${pct}%`;
+      refs.valText.textContent = String(next);
+      refs.valText.dataset.val = String(next);
+      return;
+    }
+
+    const parsedShown = Number(refs.valText.textContent);
+    const shownVal = Number.isFinite(parsedShown) && refs.valText.textContent !== '' ? parsedShown : prev;
+    const shownPct = Math.max(0, Math.min(100, ((shownVal - def.min) / (def.max - def.min || 1)) * 100));
+
+    // 主条先平滑移动到新位置，残影条停留片刻后再追随，形成清晰可读的衰减层次
+    refs.mainFill.style.transition = `width ${STAT_MAIN_MS}ms ${EASE_STAT}`;
+    void refs.mainFill.offsetWidth;
+    refs.mainFill.style.width = `${pct}%`;
+
+    refs.ghostFill.style.transition = 'none';
+    refs.ghostFill.style.width = `${Math.max(prevPct, shownPct)}%`;
+    void refs.ghostFill.offsetWidth;
+    refs.ghostTimer = setTimeout(() => {
+      refs.ghostTimer = null;
+      if (!refs.root.isConnected) return;
+      refs.ghostFill.style.transition = `width ${STAT_GHOST_MS}ms ${EASE_STAT}`;
+      refs.ghostFill.style.width = `${pct}%`;
+    }, STAT_GHOST_DELAY_MS);
+
+    this.animateNumber(refs.valText, shownVal, next);
+    if (delta !== 0) this.spawnDeltaFloat(refs.root, delta, def.tone, isHarm);
+  }
+
+  private cancelStatTimers(refs: StatRowRefs): void {
+    if (refs.ghostTimer) {
+      clearTimeout(refs.ghostTimer);
+      refs.ghostTimer = null;
+    }
+    if (refs.numRaf !== null) {
+      cancelAnimationFrame(refs.numRaf);
+      refs.numRaf = null;
+    }
+    const rafId = Number(refs.valText.dataset.numRaf || '0');
+    if (rafId) cancelAnimationFrame(rafId);
+    delete refs.valText.dataset.numRaf;
+  }
+
   private animateNumber(el: HTMLElement, from: number, to: number): void {
+    const prevRaf = Number(el.dataset.numRaf || '0');
+    if (prevRaf) cancelAnimationFrame(prevRaf);
     el.dataset.val = String(to);
-    const duration = 240;
+    if (from === to) {
+      el.textContent = String(to);
+      delete el.dataset.numRaf;
+      return;
+    }
+    const duration = STAT_NUM_MS;
     const start = performance.now();
     const frame = (now: number) => {
       const t = Math.min(1, (now - start) / duration);
-      const eased = 1 - (1 - t) ** 4;
+      const eased = t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
       el.textContent = String(Math.round(from + (to - from) * eased));
-      if (t < 1 && el.isConnected) requestAnimationFrame(frame);
-      else el.textContent = String(to);
+      if (t < 1 && el.isConnected) el.dataset.numRaf = String(requestAnimationFrame(frame));
+      else {
+        el.textContent = String(to);
+        delete el.dataset.numRaf;
+      }
     };
-    requestAnimationFrame(frame);
+    el.dataset.numRaf = String(requestAnimationFrame(frame));
   }
 
   private spawnDeltaFloat(row: HTMLElement, delta: number, tone: ToneColor, isHarm: boolean): void {
@@ -693,10 +948,11 @@ export class App implements ModalHost {
     const anim = el.animate(
       [
         { transform: 'translate3d(0, 4px, 0)', opacity: 0 },
-        { transform: 'translate3d(0, -3px, 0)', opacity: 1, offset: 0.2 },
-        { transform: 'translate3d(0, -18px, 0)', opacity: 0 },
+        { transform: 'translate3d(0, -2px, 0)', opacity: 1, offset: 0.16 },
+        { transform: 'translate3d(0, -8px, 0)', opacity: 1, offset: 0.55 },
+        { transform: 'translate3d(0, -16px, 0)', opacity: 0 },
       ],
-      { duration: 540, easing: EASE_IMPACT },
+      { duration: STAT_FLOAT_MS, easing: EASE_STAT },
     );
     anim.onfinish = () => el.remove();
   }
@@ -730,66 +986,178 @@ export class App implements ModalHost {
     }
   }
 
-  /* ---------- 左栏：8 格生存背包（分类色条 + 纯色 Tooltip + 点击使用） ---------- */
-  private renderPack(inventory: Record<string, number>): void {
+  private renderEquipment(): void {
+    const host = document.getElementById('equipment-grid');
+    if (!host) return;
+    const html = renderEquipmentGridHtml(this.engine);
+    if (host.dataset.sig === html) return;
+    host.dataset.sig = html;
+    host.innerHTML = html;
+    const countEl = document.getElementById('equip-count');
+    if (countEl) {
+      const equipment = this.engine.store.getState().equipment ?? {};
+      const used = EQUIP_SLOTS.filter((slot) => equipment[slot]).length;
+      countEl.textContent = this.engine.reg.t('equipment.ui.wearing_count', { used, total: EQUIP_SLOTS.length });
+    }
+    const reg = this.engine.reg;
+    host.querySelectorAll<HTMLElement>('.equip-slot[data-item-id]').forEach((el) => {
+      const itemId = el.dataset.itemId;
+      const slot = el.dataset.slot as keyof GameState['equipment'] | undefined;
+      if (!itemId) return;
+      const info = describeItemForTooltip(this.engine, itemId);
+      const entry = slot ? this.engine.store.getState().equipment?.[slot] : undefined;
+      const dur = entry ? `耐久 ${Math.round(entry.durability)}/${entry.maxDurability}` : '';
+      const meta = [info.stats, dur].filter(Boolean).join(' · ');
+      const tipHtml = this.buildPackTipHtml(info, info.desc, meta, reg.t('equipment.ui.unequip'));
+      el.addEventListener('pointerenter', () => this.showPackTooltip(el, tipHtml));
+      el.addEventListener('pointerleave', () => this.hidePackTooltip());
+      el.addEventListener('focus', () => this.showPackTooltip(el, tipHtml));
+      el.addEventListener('blur', () => this.hidePackTooltip());
+    });
+  }
+
+  /* ---------- 左栏：当前穿戴 + 8 格随身背包（稀有度 1px 框 + 包拓展 + 虚化占位） ---------- */
+  private renderPack(state: GameState): void {
     const reg = this.engine.reg;
     const host = document.getElementById('pack-list');
     const cap = document.getElementById('pack-capacity');
+    const bagExt = document.getElementById('bag-extension');
     if (!host) return;
-    const entries = Object.entries(inventory).filter(([, n]) => n > 0).sort(([a], [b]) => a.localeCompare(b));
-    const sig = JSON.stringify(entries);
-    if (host.dataset.sig === sig) return;
+    const sig = JSON.stringify({
+      inv: state.inventory,
+      bag: state.bagContents,
+      invStacks: state.inventoryStacks,
+      bagStacks: state.bagStacks,
+      eq: state.equipment,
+      removed: state.player.flags.noah_permanently_removed ?? false,
+      gone: state.player.flags.noah_permanently_gone ?? false,
+    });
+    if (host.dataset.sig === sig) {
+      this.renderBagExtension(bagExt);
+      return;
+    }
     host.dataset.sig = sig;
     this.hidePackTooltip();
     host.innerHTML = '';
-    if (cap) cap.textContent = reg.t('ui.hud.pack_slots', { used: entries.length, total: PACK_SLOTS });
+    if (cap) cap.textContent = reg.t('ui.hud.pack_slots', { used: mainPackUsedSlots(state), total: PACK_SLOTS });
 
-    for (const [itemId, count] of entries) {
-      const item = reg.items.tryGet(itemId);
-      const usable = !!item?.useEffects && item.useEffects.length > 0;
-      const name = item ? reg.t(item.nameKey) : itemId;
-      const desc = item ? reg.t(item.descKey) : '';
-      const kind = item?.kindKey ? reg.t(item.kindKey) : '';
-      const weight = item ? reg.t('ui.hud.item_weight', { weight: item.weight }) : '';
-      const hint = usable ? (itemId === 'warm_bread' ? `${reg.t('ui.hud.item_eat')}（${reg.t('ui.badge.stat_up', { name: reg.t('stat.hunger.name'), delta: 15 })}）` : reg.t('ui.hud.item_use_hint')) : reg.t('ui.hud.item_passive_hint');
-      const tipHtml = `
-        <div class="pack-tip-head">
-          <span class="pack-tip-name">${escapeHtml(name)}</span>
-          ${kind ? `<span class="pack-tip-kind">${escapeHtml(kind)}</span>` : ''}
-        </div>
-        <p class="pack-tip-desc">${escapeHtml(desc)}</p>
-        <div class="pack-tip-meta"><span>${escapeHtml(weight)}</span><span>${escapeHtml(hint)}</span></div>
-      `;
-
-      const slot = document.createElement(usable ? 'button' : 'div') as HTMLElement;
-      if (slot instanceof HTMLButtonElement) slot.type = 'button';
-      slot.className = 'pack-slot' + (usable ? ' is-usable' : '');
-      slot.dataset.itemId = itemId;
-      slot.dataset.slotTone = item?.slotTone ?? 'neutral';
-      slot.dataset.kind = item?.kindKey ? item.kindKey.split('.').pop() ?? '' : '';
-      slot.innerHTML = `
-        <span class="pack-slot-head">${iconMarkup({ name: item?.icon ?? 'package', size: 16, className: 'pack-slot-icon' })}<span class="pack-slot-name">${escapeHtml(name)}</span></span>
-        <span class="pack-slot-count">×${count}</span>
-      `;
-      slot.addEventListener('pointerenter', () => this.showPackTooltip(slot, tipHtml));
-      slot.addEventListener('pointerleave', () => this.hidePackTooltip());
-      slot.addEventListener('focus', () => this.showPackTooltip(slot, tipHtml));
-      slot.addEventListener('blur', () => this.hidePackTooltip());
-      if (usable) {
-        slot.addEventListener('click', () => {
-          this.hidePackTooltip();
-          this.engine.dispatch({ type: 'USE_ITEM', itemId });
-        });
+    const slots = getMainPackSlots(state);
+    for (const desc of slots) {
+      if (desc.kind === 'empty') {
+        const empty = document.createElement('div');
+        empty.className = 'pack-slot is-empty';
+        empty.setAttribute('aria-hidden', 'true');
+        host.appendChild(empty);
+        continue;
       }
-      host.appendChild(slot);
-    }
+      if (desc.kind === 'ghost') {
+        const itemId = desc.itemId!;
+        const rarity = itemRarityOf(this.engine, state, itemId);
+        const ghost = document.createElement('div');
+        ghost.className = 'pack-slot is-ghost';
+        ghost.dataset.rarity = rarity;
+        ghost.innerHTML = `<div class="pack-slot-top"><span class="pack-slot-name">${escapeHtml(describeItemForTooltip(this.engine, itemId).name)}</span></div><div class="pack-slot-bottom"><span class="pack-ghost-badge">${escapeHtml(reg.t('equipment.ui.bag_occupied_badge'))}</span><span class="pack-slot-count">×${desc.count ?? 1}</span></div>`;
+        host.appendChild(ghost);
+        continue;
+      }
+      if (desc.kind === 'bag') {
+        const rarity = itemRarityOf(this.engine, state, NOAH_BAG_ITEM_ID);
+        const info = describeItemForTooltip(this.engine, NOAH_BAG_ITEM_ID);
+        const bag = document.createElement('div');
+        bag.className = 'pack-slot is-bag';
+        bag.dataset.rarity = rarity;
+        bag.dataset.itemId = NOAH_BAG_ITEM_ID;
+        bag.tabIndex = 0;
+        bag.innerHTML = `<div class="pack-slot-top"><span class="pack-slot-name">${escapeHtml(info.name)}</span></div><div class="pack-slot-bottom"><span class="pack-bag-hint">${escapeHtml(reg.t('equipment.ui.bag_unequipped_hint', { count: desc.innerCount ?? 0 }))}</span><button type="button" class="pack-bag-equip-btn" data-equip-item="${NOAH_BAG_ITEM_ID}">${escapeHtml(reg.t('equipment.ui.equip'))}</button></div>`;
+        const tipHtml = this.buildPackTipHtml(info, info.desc, info.stats, reg.t('equipment.ui.equip'));
+        bag.addEventListener('pointerenter', () => this.showPackTooltip(bag, tipHtml));
+        bag.addEventListener('pointerleave', () => this.hidePackTooltip());
+        host.appendChild(bag);
+        continue;
+      }
+      const itemId = desc.itemId!;
+      const count = desc.count ?? 1;
+      const item = reg.items.tryGet(itemId);
+      const info = describeItemForTooltip(this.engine, itemId);
+      const rarity = info.rarity;
+      const isEquipment = item?.category === 'equipment';
+      const usable = !isEquipment && ((!!item?.useEffects && item.useEffects.length > 0) || !!item?.inspectAction);
+      const inspectable = !!item?.inspectAction;
+      const hint = isEquipment
+        ? info.stats || reg.t('equipment.ui.equip')
+        : usable
+          ? itemId === 'warm_bread'
+            ? `${reg.t('ui.hud.item_eat')}（${reg.t('ui.badge.stat_up', { name: reg.t('stat.hunger.name'), delta: 15 })}）`
+            : reg.t('ui.hud.item_use_hint')
+          : reg.t('ui.hud.item_passive_hint');
+      const tipHtml = this.buildPackTipHtml(info, info.desc, info.weight, hint);
 
-    for (let i = entries.length; i < PACK_SLOTS; i++) {
-      const empty = document.createElement('div');
-      empty.className = 'pack-slot is-empty';
-      empty.setAttribute('aria-hidden', 'true');
-      host.appendChild(empty);
+      const el = document.createElement(usable || inspectable || isEquipment ? 'button' : 'div') as HTMLElement;
+      if (el instanceof HTMLButtonElement) el.type = 'button';
+      el.className = 'pack-slot' + (usable || inspectable || isEquipment ? ' is-usable' : '') + (inspectable ? ' is-inspectable' : '') + (isEquipment ? ' is-equip' : '');
+      el.dataset.itemId = itemId;
+      el.dataset.rarity = rarity;
+      if (desc.stackIndex !== undefined) el.dataset.stackIndex = String(desc.stackIndex);
+      el.dataset.slotTone = item?.slotTone ?? 'neutral';
+      el.dataset.kind = item?.kindKey ? item.kindKey.split('.').pop() ?? '' : '';
+      if (isEquipment) el.dataset.equipItem = itemId;
+      if (!(usable || inspectable || isEquipment)) el.tabIndex = 0;
+      el.innerHTML = `
+        <span class="pack-slot-top"><span class="pack-slot-name">${escapeHtml(info.name)}</span></span>
+        <span class="pack-slot-bottom"><span class="pack-slot-count">×${count}</span></span>
+      `;
+      el.addEventListener('pointerenter', () => this.showPackTooltip(el, tipHtml));
+      el.addEventListener('pointerleave', () => this.hidePackTooltip());
+      el.addEventListener('focus', () => this.showPackTooltip(el, tipHtml));
+      el.addEventListener('blur', () => this.hidePackTooltip());
+      if (!isEquipment) {
+        if (usable) {
+          el.addEventListener('click', () => {
+            this.hidePackTooltip();
+            this.engine.dispatch({ type: 'USE_ITEM', itemId });
+          });
+        } else if (inspectable) {
+          el.addEventListener('click', () => {
+            this.hidePackTooltip();
+            this.engine.dispatch({ type: 'INSPECT_ITEM', itemId });
+          });
+        }
+      }
+      host.appendChild(el);
     }
+    this.renderBagExtension(bagExt);
+  }
+
+  private renderBagExtension(bagExt: HTMLElement | null): void {
+    if (!bagExt) return;
+    const html = renderBagExtensionHtml(this.engine);
+    if (!html) {
+      bagExt.hidden = true;
+      bagExt.dataset.sig = '';
+      bagExt.innerHTML = '';
+      return;
+    }
+    bagExt.hidden = false;
+    if (bagExt.dataset.sig !== html) {
+      bagExt.dataset.sig = html;
+      bagExt.innerHTML = html;
+    }
+  }
+
+  private buildPackTipHtml(
+    info: ReturnType<typeof describeItemForTooltip>,
+    desc: string,
+    meta: string,
+    hint: string,
+  ): string {
+    return `
+      <div class="pack-tip-head">
+        <span class="pack-tip-name">${escapeHtml(info.name)}</span>
+        ${info.kind ? `<span class="pack-tip-kind">${escapeHtml(info.kind)}</span>` : ''}
+      </div>
+      ${desc ? `<p class="pack-tip-desc">${renderInlineRichHtml(this.engine.reg, desc, false)}</p>` : ''}
+      <div class="pack-tip-meta"><span>${escapeHtml(meta)}</span><span>${escapeHtml(hint)}</span></div>
+    `;
   }
 
   private showPackTooltip(anchor: HTMLElement, html: string): void {
@@ -821,7 +1189,7 @@ export class App implements ModalHost {
     return renderInlineRichHtml(this.engine.reg, this.engine.reg.t(ex.richLabelKey));
   }
 
-  private renderWorldSide(): void {
+  private renderWorldSide(initial = false): void {
     const reg = this.engine.reg;
     const state = this.engine.store.getState();
     const node = this.engine.currentNode();
@@ -844,26 +1212,49 @@ export class App implements ModalHost {
 
     const objHost = document.getElementById('world-objectives');
     if (objHost) {
-      const objKeys = state.objectiveKey ? [state.objectiveKey] : (w?.objectives ?? []);
-      const objSig = objKeys.join('|');
-      if (objHost.dataset.sig !== objSig) {
-        objHost.dataset.sig = objSig;
-        objHost.innerHTML = objKeys.map((k) => `<li>${escapeHtml(reg.t(k))}</li>`).join('');
-        const sec = document.getElementById('objective-section');
-        // 已解锁模块的目标内容后续发生变更时，给一次轻柔的文本淡入提示，避免文字瞬间硬切
-        if (sec && !sec.hidden && !sec.classList.contains('hud-mod-objective') && this.motionEnabled() && this.hudInitialized) {
-          objHost.classList.remove('objective-swap');
-          void objHost.offsetWidth;
-          objHost.classList.add('objective-swap');
-          const timerKey = 'objective-swap';
-          const prevT = this.moduleRevealTimers.get(timerKey);
-          if (prevT) clearTimeout(prevT);
-          this.moduleRevealTimers.set(timerKey, setTimeout(() => {
-            this.moduleRevealTimers.delete(timerKey);
-            objHost.classList.remove('objective-swap');
-          }, 520));
-        }
+      const sec = document.getElementById('objective-section');
+      const objHtml = renderObjectivesHtml(reg, state, w?.objectives ?? []);
+      const questPanel = usesQuestPanel(reg, state);
+      const activeCount = reconcileObjectiveList(
+        objHost,
+        objHtml,
+        questPanel,
+        state,
+        !initial,
+        this.motionEnabled(),
+        () => {
+          if (objHost.children.length === 0 && sec) sec.hidden = true;
+          this.mobileHud.syncObjectiveSectionVisibility();
+        },
+      );
+      if (sec && activeCount === 0 && objHost.children.length === 0 && !sec.classList.contains('hud-mod-objective')) {
+        sec.hidden = true;
       }
+
+      // 纯文本目标切换时给一次轻柔淡入（任务卡片或退场动画进行中不做全列表文字闪切）
+      if (
+        activeCount > 0 &&
+        !objHost.querySelector('.is-completing') &&
+        objHost.dataset.prevHtml !== objHtml &&
+        sec &&
+        !sec.hidden &&
+        !sec.classList.contains('hud-mod-objective') &&
+        !questPanel &&
+        this.motionEnabled() &&
+        this.hudInitialized
+      ) {
+        objHost.classList.remove('objective-swap');
+        void objHost.offsetWidth;
+        objHost.classList.add('objective-swap');
+        const timerKey = 'objective-swap';
+        const prevT = this.moduleRevealTimers.get(timerKey);
+        if (prevT) clearTimeout(prevT);
+        this.moduleRevealTimers.set(timerKey, setTimeout(() => {
+          this.moduleRevealTimers.delete(timerKey);
+          objHost.classList.remove('objective-swap');
+        }, 520));
+      }
+      objHost.dataset.prevHtml = objHtml;
     }
 
     const exitHost = document.getElementById('world-exits');
@@ -872,13 +1263,27 @@ export class App implements ModalHost {
       node.id,
       state.phase,
       state.unlockedHud.map,
-      w?.exits.map((ex) => [ex.targetNodeId ?? '', ex.statusKey ?? '', this.engine.travelableExits(node).includes(ex)]),
+      w?.exits.map((ex) => [ex.targetNodeId ?? '', ex.statusKey ?? '', ex.placeholderKey ?? '', this.engine.travelableExits(node).includes(ex), ex.condition ? evaluateCondition(ex.condition, { state, reg }) : true]),
     ]);
     if (exitHost.dataset.sig === exSig) return;
     exitHost.dataset.sig = exSig;
     exitHost.innerHTML = '';
 
+    const placeholderSet = new Set(this.engine.placeholderExits(node));
+
     for (const ex of w?.exits ?? []) {
+      if (placeholderSet.has(ex)) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'exit-row is-travel is-placeholder';
+        const statusText = ex.statusKey ? reg.t(ex.statusKey) : reg.t('world.exitStatus.open');
+        btn.innerHTML = `<span class="exit-name">${this.renderExitLabelHtml(ex, reg.t(ex.labelKey))}</span><span class="exit-tag tag-open">${iconMarkup({ name: 'arrow-right', size: 12 })}<span>${escapeHtml(statusText)}</span></span>`;
+        btn.addEventListener('click', () => {
+          if (ex.placeholderKey) this.engine.dispatch({ type: 'PLACEHOLDER_EXIT', placeholderKey: ex.placeholderKey });
+        });
+        exitHost.appendChild(btn);
+        continue;
+      }
       const label = reg.t(ex.labelKey);
       const condOk = ex.condition ? evaluateCondition(ex.condition, { state, reg }) : true;
       const travelable =
@@ -894,7 +1299,8 @@ export class App implements ModalHost {
         btn.className = 'exit-row is-travel';
         btn.dataset.exitTarget = ex.targetNodeId;
         const statusText = ex.statusKey ? reg.t(ex.statusKey) : reg.t('world.exitStatus.open');
-        btn.innerHTML = `<span class="exit-name">${this.renderExitLabelHtml(ex, label)}</span><span class="exit-tag tag-open">${iconMarkup({ name: 'arrow-right', size: 12 })}<span>${escapeHtml(statusText)}</span></span>`;
+        const polluted = isExitPolluted(ex.targetNodeId);
+        btn.innerHTML = `<span class="exit-name">${this.renderExitLabelHtml(ex, label)}</span><span class="exit-tag ${polluted ? 'tag-polluted' : 'tag-open'}">${iconMarkup({ name: 'arrow-right', size: 12 })}<span>${escapeHtml(statusText)}</span></span>`;
         btn.addEventListener('click', () => {
           this.engine.dispatch({ type: 'TRAVEL', nodeId: ex.targetNodeId! });
         });
@@ -907,6 +1313,105 @@ export class App implements ModalHost {
         const openStatus = ex.statusKey === 'world.exitStatus.open';
         row.innerHTML = `<span class="exit-name">${this.renderExitLabelHtml(ex, label)}</span><span class="exit-tag${openStatus ? ' tag-open' : ''}">${iconMarkup({ name: openStatus ? 'arrow-right' : 'lock', size: 12 })}<span>${escapeHtml(lockedText)}</span></span>`;
         exitHost.appendChild(row);
+      }
+    }
+  }
+
+  private renderBuffAndNoahExtra(state: GameState): void {
+    const reg = this.engine.reg;
+    // Buff 标签行：生存模块解锁且已离开序章教学后展示（宿舍/大厅等位置均有意义）
+    const buffHost = document.getElementById('buff-bar');
+    if (buffHost) {
+      const inShelterArea = state.locationId === 'dorm_hub' || state.locationId === 'dorm_hall' || state.dormLampFuelHours !== 72 || state.buffs.length > 0;
+      const show = state.unlockedHud.survival && inShelterArea;
+      buffHost.hidden = !show;
+      if (show) {
+        const html = renderBuffBarHtml(this.engine);
+        buffHost.hidden = html === '';
+        if (buffHost.dataset.sig !== html) {
+          buffHost.innerHTML = html;
+          buffHost.dataset.sig = html;
+        }
+      }
+    }
+    // 诺亚污染条：昏迷时展示在态度栏底部
+    const ncHost = document.getElementById('noah-corruption-slot');
+    if (ncHost) {
+      const html = state.npcs.noah?.status === 'coma' ? renderNoahCorruptionBarHtml(this.engine) : '';
+      if (ncHost.innerHTML !== html) ncHost.innerHTML = html;
+    }
+    // 区域情报迷雾列表（周边区域下方）
+    const riHost = document.getElementById('region-intel-list');
+    if (riHost) {
+      const show = state.unlockedHud.map && (state.locationId === 'dorm_hub' || state.locationId === 'dorm_hall' || state.locationId === 'dorm_outskirts');
+      if (show) {
+        const html = renderRegionIntelListHtml(this.engine, state.locationId);
+        if (riHost.innerHTML !== html) riHost.innerHTML = html;
+      } else if (riHost.innerHTML !== '') {
+        riHost.innerHTML = '';
+      }
+    }
+    void reg;
+  }
+
+  private syncLocationCardsView(state: GameState): void {
+    const regionNodeIds = new Set([
+      'dorm_outskirts', 'campus_shop', 'teaching_corridor',
+      'region_water_room', 'region_corridor_dorm', 'region_keeper_room', 'region_boiler_room', 'region_study_room', 'region_rooftop',
+      'region_shed_yard', 'region_clinic_wing', 'region_bleachers', 'exile_drain_room',
+    ]);
+    const cardStageActive =
+      Boolean(state.exploreDeckV2) ||
+      Boolean(state.combat && (regionNodeIds.has(state.locationId) || state.exploreDeckV2?.mode !== undefined));
+
+    if (cardStageActive) {
+      if (!this.cardStage) this.cardStage = new SingleCardStage(this.engine);
+      this.cardStage.mount();
+      this.cardStage.render();
+    } else if (this.cardStage) {
+      this.cardStage.unmount();
+      this.cardStage = null;
+    }
+
+    if (cardStageActive) {
+      const dock = document.getElementById('decision-zone');
+      if (dock) dock.hidden = true;
+      document.getElementById('log-box')?.setAttribute('hidden', '');
+    } else if (!state.combat) {
+      const dock = document.getElementById('decision-zone');
+      if (dock) dock.hidden = false;
+      document.getElementById('log-box')?.removeAttribute('hidden');
+    }
+
+    if (!this.hallCommunity) this.hallCommunity = new HallCommunityView(this.engine, this);
+    this.hallCommunity.mount();
+    if (cardStageActive) {
+      const hc = document.getElementById('hall-community');
+      if (hc) hc.innerHTML = '';
+    }
+    this.hallCommunity.render();
+  }
+
+  private syncCombatPanel(): void {
+    const dock = document.getElementById('decision-zone');
+    if (!dock) return;
+    const cardStageActive =
+      Boolean(this.engine.store.getState().exploreDeckV2) ||
+      Boolean(this.engine.store.getState().combat && this.engine.currentNode()?.world && this.engine.currentNode().id !== 'dorm_hall' && this.engine.currentNode().id !== 'dorm_hub');
+    if (this.engine.store.getState().combat && !cardStageActive) {
+      if (!this.combatPanel) this.combatPanel = new CombatPanel(this.engine);
+      this.combatPanel.mount(dock);
+      this.combatPanel.render();
+      dock.hidden = true;
+      document.getElementById('log-box')?.setAttribute('hidden', '');
+    } else {
+      if (this.combatPanel) {
+        this.combatPanel.unmount();
+        this.combatPanel = null;
+      }
+      if (!this.engine.store.getState().exploreDeckV2) {
+        dock.hidden = false;
+        document.getElementById('log-box')?.removeAttribute('hidden');
       }
     }
   }
@@ -964,6 +1469,17 @@ export class App implements ModalHost {
       const warningHtml = view.choice.warningKey
         ? `<span class="choice-warning">${escapeHtml(reg.t(view.choice.warningKey))}</span>`
         : '';
+      const npcIds: string[] = [];
+      for (const id of [view.choice.npcId, ...(view.choice.npcIds ?? [])]) {
+        if (id && !npcIds.includes(id)) npcIds.push(id);
+      }
+      const npcTagsHtml = npcIds
+        .map((id) => {
+          const npc = reg.npcs.tryGet(id);
+          if (!npc) return '';
+          return `<span class="choice-npc" data-npc-id="${escapeHtml(id)}">${escapeHtml(npc.name)}</span>`;
+        })
+        .join('');
       const desktopTags = warningHtml + renderBadges(allBadges);
       const mobileTags = warningHtml + renderBadges(allBadges);
       const hasTags = !!view.lockReason || allBadges.length > 0 || Boolean(warningHtml);
@@ -973,8 +1489,12 @@ export class App implements ModalHost {
 
       btn.innerHTML = `
         <span class="choice-sweep" aria-hidden="true"></span>
-        <span class="choice-label">${escapeHtml(reg.t(view.choice.labelKey))}</span>
+        <span class="choice-main">
+          ${npcTagsHtml}
+          <span class="choice-label">${escapeHtml(reg.t(view.choice.labelKey))}</span>
+        </span>
         ${hasTags ? `<span class="choice-tags">${tagsHtml}</span>` : ''}
+        ${view.choice.advancesStory ? `<span class="choice-next" aria-hidden="true">${CHOICE_NEXT_SHARDS_SVG}</span>` : ''}
       `;
       btn.title = reg.t(view.choice.labelKey);
       btn.addEventListener('click', () => this.performChoice(view.choice.id, btn));
@@ -1055,6 +1575,19 @@ export class App implements ModalHost {
   }
 
   private performChoice(choiceId: string, sourceBtn?: HTMLElement | null): void {
+    const view = this.currentViews.find((v) => v.choice.id === choiceId);
+    if (view?.choice.openPanel === 'storage') {
+      openStorageModal(this, this.engine, () => this.closeModal());
+      return;
+    }
+    if (view?.choice.openPanel === 'barter') {
+      openBarterModal(this, this.engine);
+      return;
+    }
+    if (view?.choice.openPanel === 'gift') {
+      openGiftModal(this, this.engine);
+      return;
+    }
     this.clearChoiceRevealTimer();
     this.choicesAwaitingText = false;
     this.choiceHost?.classList.remove('is-revealed');
@@ -1062,7 +1595,7 @@ export class App implements ModalHost {
     this.engine.dispatch({ type: 'CHOOSE', choiceId });
   }
 
-  /* ---------- 打击反馈（180ms 微震 3 次 + 150ms 暗锈红闪烁） ---------- */
+  /* ---------- 打击反馈（属性条短促脉冲，无边缘红条） ---------- */
   private playShakeTriple(): void {
     const target = document.getElementById('reading-area') ?? this.root;
     target.animate(
@@ -1079,28 +1612,15 @@ export class App implements ModalHost {
     );
   }
 
+  private stageFlashAnims: Animation[] = [];
+
   private playStageFlash(tone: ToneColor): void {
     if (!this.motionEnabled()) return;
-    const area = document.getElementById('reading-area');
-    if (!area) return;
-    const colorMap: Record<ToneColor, string> = {
-      danger: '#C94A4A',
-      warn: '#C87D32',
-      safe: '#4E8C69',
-      arcane: '#4A8F99',
-      neutral: '#7C858E',
-    };
-    let bar = area.querySelector<HTMLElement>('.edge-flash-bar');
-    if (!bar) {
-      bar = document.createElement('div');
-      bar.className = 'edge-flash-bar';
-      area.prepend(bar);
-    }
-    bar.style.backgroundColor = colorMap[tone];
-    bar.animate([{ opacity: 1 }, { opacity: 1, offset: 0.45 }, { opacity: 0 }], {
-      duration: 150,
-      easing: 'linear',
-    });
+    // 连续触发时先取消旧闪烁，避免多条短动画叠加互相抵消导致看不清
+    for (const a of this.stageFlashAnims) a.cancel();
+    this.stageFlashAnims = [];
+
+
 
     const flashTargets = document.querySelectorAll(
       tone === 'danger'
@@ -1108,7 +1628,12 @@ export class App implements ModalHost {
         : '.stat-item .stat-main',
     );
     flashTargets.forEach((targetRow) => {
-      targetRow.animate([{ opacity: 1 }, { opacity: 0.2 }, { opacity: 1 }], { duration: 150, easing: 'linear' });
+      this.stageFlashAnims.push(
+        targetRow.animate([{ opacity: 1 }, { opacity: 0.25, offset: 0.3 }, { opacity: 1 }], {
+          duration: 1200,
+          easing: 'ease-in-out',
+        }),
+      );
     });
   }
 
@@ -1152,8 +1677,9 @@ export class App implements ModalHost {
     // PC 模块显隐映射
     this.setModuleVisible('vitals', state.unlockedHud.vitals, newlyUnlocked.includes('vitals'));
     this.setModuleVisible('survival', state.unlockedHud.survival, newlyUnlocked.includes('survival'));
-    this.setModuleVisible('inventory', state.unlockedHud.inventory, newlyUnlocked.includes('inventory'));
-    this.setModuleVisible('objective', state.unlockedHud.objective, newlyUnlocked.includes('objective'));
+    this.setModuleVisible('inventory', state.unlockedHud.inventory, newlyUnlocked.includes('inventory'), ['equipment-section', 'pack-section']);
+    const hasObjItems = (document.getElementById('world-objectives')?.children.length ?? 0) > 0;
+    this.setModuleVisible('objective', state.unlockedHud.objective && hasObjItems, newlyUnlocked.includes('objective'));
     this.setModuleVisible('environment', state.unlockedHud.environment, newlyUnlocked.includes('environment'), ['top-env', 'intel-section']);
     this.setModuleVisible('npc', state.unlockedHud.npc && !!document.querySelector('#npc-list')?.innerHTML, newlyUnlocked.includes('npc'));
     this.setModuleVisible('map', state.unlockedHud.map, newlyUnlocked.includes('map'));
@@ -1237,10 +1763,7 @@ export class App implements ModalHost {
     el.classList.remove('hud-mod-enter', 'hud-mod-glow', 'hud-mod-reveal-right', 'hud-mod-reveal-left', 'hud-mod-reveal-top', 'hud-mod-objective');
     void el.offsetWidth;
     el.classList.add('hud-mod-enter', `hud-mod-reveal-${side}`);
-    // 背包区块 flex:1 拉伸占满整栏，1.2s 边框提示会框出整栏大边框——跳过 glow，仅保留滑入 + 卡片错峰
-    if (module !== 'inventory') {
-      el.classList.add('hud-mod-glow');
-    }
+    // 新解锁模块仅播放柔和滑入与内部卡片错峰淡入，绝不绘制外边框提示
     if (module === 'objective') {
       el.classList.add('hud-mod-objective');
       // 若目标卡片已在 hidden=false 前渲染好，直接由内层 CSS 编排动画接管
@@ -1257,32 +1780,56 @@ export class App implements ModalHost {
     );
   }
 
-  private playBlackout(duration = 600): void {
+  private playBlackout(duration = 2400): void {
     if (this.screen !== 'game') return;
-    if (this.blackoutTimer) {
-      clearTimeout(this.blackoutTimer);
-      this.blackoutTimer = null;
-    }
-    document.querySelectorAll('.blackout-curtain').forEach((el) => el.remove());
+    this.clearTransientEffects();
     const curtain = document.createElement('div');
     curtain.className = 'blackout-curtain';
     document.body.appendChild(curtain);
 
-    const total = Math.max(200, duration);
+    const motion = this.motionEnabled();
+    if (!motion) {
+      // 减弱动效模式：短暂遮罩后直接揭开，不拖长等待、不冻结状态
+      curtain.style.opacity = '1';
+      this.blackoutTimer = setTimeout(() => {
+        this.blackoutTimer = null;
+        curtain.remove();
+      }, Math.min(500, duration));
+      return;
+    }
+
+    const total = Math.max(240, duration);
+    // 与 @keyframes blackout-curtain 的 24% / 66% 对齐：渐暗 24% + 全黑保持 42% + 揭开 34%
+    const revealAt = total * 0.66;
+    this.blackoutFreezing = true;
+    this.blackoutSnapshot = { ...this.engine.store.getState().stats };
+    this.mobileHud.setBlackoutFreeze(true);
+    this.logRenderer?.pause();
+
     const finish = () => {
       this.blackoutTimer = null;
-        curtain.remove();
-      // 模块滑入已在状态变化时挂载，黑幕揭开时确保没有处于隐藏状态的已解锁模块
+      if (this.blackoutRevealTimer) {
+        clearTimeout(this.blackoutRevealTimer);
+        this.blackoutRevealTimer = null;
+      }
+      this.blackoutFreezing = false;
+      this.blackoutSnapshot = null;
+      this.mobileHud.setBlackoutFreeze(false);
+      this.renderCompactStats(this.engine.store.getState().stats, false);
+      this.logRenderer?.resume();
+      curtain.remove();
     };
 
-    if (this.motionEnabled()) {
-      curtain.style.animationDuration = `${total}ms`;
-      curtain.classList.add('is-playing');
-      this.blackoutTimer = setTimeout(finish, total + 20);
-    } else {
-      curtain.style.opacity = '1';
-      this.blackoutTimer = setTimeout(finish, total);
-    }
+    curtain.style.animationDuration = `${total}ms`;
+    curtain.classList.add('is-playing');
+    this.blackoutRevealTimer = setTimeout(() => {
+      this.blackoutRevealTimer = null;
+      // 在黑幕开始拉开的瞬间结算属性变化（950ms 主条 + 数字滚动 + 浮标），玩家能完整看清数值变化过程
+      this.blackoutFreezing = false;
+      this.renderCompactStats(this.engine.store.getState().stats, false);
+      this.logRenderer?.resume();
+    }, revealAt);
+    this.blackoutTimer = setTimeout(finish, total + 30);
   }
 
   /* ---------- 快捷键 ---------- */

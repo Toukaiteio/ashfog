@@ -1,0 +1,152 @@
+/* 储物箱三栏、以物易物货架与礼物列表 */
+.storage-cols.is-three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.storage-row { border: 1px solid var(--rarity-color, transparent); }
+.storage-row-actions { display: inline-flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; }
+
+.barter-holdings {
+  padding: 8px 2px 10px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: #9aa3ac;
+  font-variant-numeric: tabular-nums;
+}
+
+.barter-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.barter-card {
+  display: flex;
+  flex-direction: column;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-left: 3px solid var(--rarity-color, #8a929a);
+  border-radius: 0;
+}
+
+.barter-card.is-sold-out { opacity: 0.55; }
+
+.barter-card-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+}
+
+.barter-card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.barter-gain-name {
+  min-width: 0;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.35;
+  color: #E6EDF3;
+  overflow-wrap: anywhere;
+}
+
+.barter-limit-tag {
+  margin-left: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #8B949E;
+  white-space: nowrap;
+}
+
+.barter-gain-count {
+  flex-shrink: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: #DCE2E8;
+  font-variant-numeric: tabular-nums;
+}
+
+.barter-card-desc,
+.barter-card-note {
+  font-size: 12px;
+  line-height: 1.55;
+  color: #9aa3ac;
+  overflow-wrap: anywhere;
+}
+
+.barter-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 14px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.barter-cost {
+  min-width: 0;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: #b86b63;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+.barter-cost.is-enough { color: #DCE2E8; }
+.barter-cost.is-short { color: #9aa3ac; }
+.barter-cost.is-short .barter-cost-have { color: #b86b63; }
+
+.barter-swap-btn {
+  flex-shrink: 0;
+  min-width: 64px;
+  padding: 5px 12px;
+  text-align: center;
+  white-space: nowrap;
+  background: transparent;
+  border: 1px solid #DCE2E8;
+  border-radius: 0;
+  outline: none;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #DCE2E8;
+  cursor: pointer;
+  transition: background-color 60ms linear;
+}
+
+.barter-swap-btn:hover:not(:disabled),
+.barter-swap-btn:focus-visible:not(:disabled) {
+  background: rgba(220, 226, 232, 0.12);
+}
+
+.barter-swap-btn:disabled {
+  border-color: #5C6570;
+  color: #6E7781;
+  cursor: not-allowed;
+  background: transparent;
+}
+
+@media (max-width: 640px) {
+  .barter-grid { grid-template-columns: 1fr; }
+}
+
+.gift-list { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+.gift-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 11px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--rarity-color, #8a929a);
+}
+.gift-row-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.gift-row-name { font-size: 13px; color: #E6EDF3; }
+.gift-row-meta { display: inline-flex; gap: 8px; align-items: baseline; }
+.gift-give-btn { height: 30px; min-height: 30px; padding: 0 12px; }

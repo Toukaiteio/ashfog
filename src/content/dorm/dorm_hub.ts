@@ -1,0 +1,240 @@
+import type { EventNode } from '../../core/types';
+
+const P = 'dorm.dorm_hub';
+
+/**
+ * 序章结束后的常驻自由探索宿舍节点（宿舍房间）。
+ * 正文随诺亚状态（昏迷 / 已苏醒 / 失联或永久离场）自动切换环境描述。
+ */
+const node: EventNode = {
+  id: 'dorm_hub',
+  titleKey: `${P}.title`,
+  phase: 'world',
+  bodyLogStyle: 'narrative',
+  world: {
+    locationKey: `${P}.title`,
+    env: [
+      { labelKey: 'world.env.fog_high', keyKey: 'world.env.key.fog', valueKey: 'world.env.val.fog_high', icon: 'cloud-fog', tone: 'danger' },
+    ],
+    intel: [
+      {
+        labelKey: 'world.intel.safety_mid',
+        keyKey: 'world.intel.key.safety',
+        valueKey: 'world.intel.val.mid',
+        cardLabelKey: 'world.intel.card.safety',
+        cardValueKey: 'world.intel.val.mid',
+        tone: 'safe',
+      },
+    ],
+    objectives: ['world.obj.main_survive_campus'],
+    exits: [
+      {
+        labelKey: 'world.exit.dorm_hall',
+        targetNodeId: 'dorm_hall',
+        statusKey: 'world.exitStatus.open',
+      },
+      {
+        labelKey: 'explore.map.dorm_outskirts',
+        targetNodeId: 'dorm_outskirts',
+        statusKey: 'world.exitStatus.open',
+      },
+      {
+        labelKey: 'explore.map.campus_shop',
+        statusKey: 'world.exitStatus.open',
+        placeholderKey: 'dorm.common.area_placeholder',
+      },
+      {
+        labelKey: 'explore.map.teaching_corridor',
+        statusKey: 'world.exitStatus.open',
+        placeholderKey: 'dorm.common.area_placeholder',
+      },
+      { labelKey: 'expansion.map.shed_yard', targetNodeId: 'region_shed_yard', statusKey: 'world.exitStatus.open' },
+      { labelKey: 'expansion.map.clinic_wing', targetNodeId: 'region_clinic_wing', statusKey: 'world.exitStatus.open' },
+      { labelKey: 'expansion.map.bleachers', targetNodeId: 'region_bleachers', statusKey: 'world.exitStatus.open' },
+    ],
+  },
+  textKeys: [`${P}.env_alone`],
+  textVariants: [
+    { condition: { npcStatus: 'noah', equals: 'coma' }, textKeys: [`${P}.env_coma`] },
+    { condition: { hasFlag: 'noah_awake' }, textKeys: [`${P}.env_awake`] },
+    {
+      condition: { any: [{ npcStatus: 'noah', equals: 'missing' }, { hasFlag: 'noah_permanently_removed' }, { npcRemoved: 'noah' }] },
+      textKeys: [`${P}.env_alone`],
+    },
+  ],
+  choices: [
+    {
+      id: 'hub_care_noah',
+      labelKey: `${P}.c_care`,
+      npcId: 'noah',
+      condition: { all: [{ npcStatus: 'noah', equals: 'coma' }, { not: { hasFlag: 'noah_care_sugar_done' } }] },
+      echoLog: false,
+      hideEffectBadges: true,
+      effects: [
+        { type: 'advanceTime', minutes: 30 },
+        { type: 'modifyNoahCorruption', delta: -6 },
+        { type: 'modifyNpcAffection', npcId: 'noah', delta: 5 },
+        { type: 'setFlag', key: 'noah_care_sugar_done', value: true },
+        { type: 'setFlag', key: 'noah_coma_cared', value: true },
+        { type: 'unlockAchievement', id: 'ach_heartbeat_skip' },
+        {
+          type: 'emitLog',
+          style: 'narrative',
+          keys: [
+            `${P}.care_1`,
+            `${P}.care_2`,
+            `${P}.care_3`,
+            `${P}.care_4`,
+            `${P}.care_5`,
+            `${P}.care_6`,
+            `${P}.care_7`,
+            `${P}.care_8`,
+            `${P}.care_9`,
+            `${P}.care_10`,
+          ],
+        },
+      ],
+    },
+    {
+      id: 'hub_open_storage',
+      labelKey: 'buff.actions.open_storage',
+      openPanel: 'storage',
+      echoLog: false,
+      hideEffectBadges: true,
+      // 由 UI 特判打开储物箱弹窗，无界面指令调用时不产生副作用
+      effects: [],
+    },
+    {
+      id: 'hub_go_hall',
+      labelKey: 'buff.actions.go_hall',
+      advancesStory: true,
+      echoLog: false,
+      hideEffectBadges: true,
+      effects: [{ type: 'gotoNode', nodeId: 'dorm_hall' }],
+    },
+    {
+      id: 'hub_give_gift',
+      labelKey: `${P}.c_gift`,
+      npcId: 'noah',
+      condition: {
+        all: [
+          { npcStatus: 'noah', equals: 'normal' },
+          { not: { hasFlag: 'noah_permanently_removed' } },
+          { not: { npcRemoved: 'noah' } },
+        ],
+      },
+      openPanel: 'gift',
+      echoLog: false,
+      hideEffectBadges: true,
+      effects: [],
+    },
+    {
+      id: 'hub_deep_talk',
+      labelKey: 'attitude.deep_talk.choice',
+      npcId: 'noah',
+      condition: {
+        all: [
+          { npcStatus: 'noah', equals: 'normal' },
+          { not: { hasFlag: 'noah_permanently_removed' } },
+          { not: { npcRemoved: 'noah' } },
+          { tidePhase: 'night' },
+          { dayLimitReady: 'noah_deep_talk_day' },
+          {
+            any: [
+              { hasItem: 'energy_can', count: 1 },
+              { hasItem: 'milk', count: 1 },
+            ],
+          },
+        ],
+      },
+      echoLog: false,
+      hideEffectBadges: true,
+      effects: [
+        { type: 'advanceTime', minutes: 60 },
+        { type: 'modifyNpcAttitude', npcId: 'noah', delta: 2, source: 'night_deep_talk' },
+        {
+          type: 'emitLog',
+          style: 'narrative',
+          keys: ['attitude.deep_talk.log_1', 'attitude.deep_talk.log_2'],
+        },
+        {
+          type: 'attitudeCounter',
+          npcId: 'noah',
+          counter: 'noahDeepTalkCount',
+          delta: 1,
+          capId: 'cap_friend_60',
+          unlockLogKeys: ['attitude.deep_talk.unlock_1', 'attitude.deep_talk.unlock_2'],
+          unlockLogStyle: 'narrative',
+        },
+        { type: 'setFlag', key: 'noah_deep_talk_day', value: '__day__' },
+      ],
+      conditionalEffects: [
+        {
+          condition: { hasItem: 'energy_can', count: 1 },
+          effects: [{ type: 'removeItem', itemId: 'energy_can', count: 1 }],
+        },
+        {
+          condition: {
+            all: [
+              { not: { hasItem: 'energy_can', count: 1 } },
+              { hasItem: 'milk', count: 1 },
+            ],
+          },
+          effects: [{ type: 'removeItem', itemId: 'milk', count: 1 }],
+        },
+      ],
+    },
+    {
+      id: 'hub_search_luggage',
+      labelKey: `${P}.c_luggage`,
+      condition: { not: { hasFlag: 'dorm_luggage_searched' } },
+      echoLog: false,
+      hideEffectBadges: true,
+      effects: [
+        { type: 'addItem', itemId: 'rations', count: 1 },
+        { type: 'addItem', itemId: 'moss_water', count: 1 },
+        { type: 'setFlag', key: 'dorm_luggage_searched', value: true },
+      ],
+      conditionalEffects: [
+        {
+          condition: { not: { hasFlag: 'noah_permanently_removed' } },
+          effects: [
+            { type: 'addItem', itemId: 'noah_shampoo', count: 1 },
+            { type: 'emitLog', style: 'narrative', key: `${P}.log_luggage_normal` },
+          ],
+        },
+        {
+          condition: { hasFlag: 'noah_permanently_removed' },
+          effects: [{ type: 'emitLog', style: 'narrative', key: `${P}.log_luggage_alone` }],
+        },
+      ],
+    },
+    {
+      id: 'hub_sleep_until_morning',
+      labelKey: `${P}.c_sleep_morning`,
+      advancesStory: true,
+      echoLog: false,
+      hideEffectBadges: true,
+      effects: [
+        { type: 'sleepUntilMorning' },
+        { type: 'emitLog', style: 'narrative', key: 'equipment.sleep.morning_log' },
+      ],
+    },
+    {
+      id: 'hub_rest',
+      labelKey: `${P}.c_rest`,
+      echoLog: false,
+      hideEffectBadges: true,
+      effects: [
+        { type: 'advanceTime', minutes: 60 },
+        { type: 'modifyStat', target: 'hp', delta: 10 },
+        { type: 'modifyStat', target: 'aether', delta: 10 },
+        { type: 'modifyStat', target: 'hunger', delta: -4 },
+        { type: 'modifyStat', target: 'thirst', delta: -4 },
+        { type: 'emitLog', style: 'narrative', key: `${P}.log_rest` },
+      ],
+    },
+  ],
+};
+
+export default node;

@@ -20,6 +20,7 @@ export function deriveEffectBadges(effects: readonly Effect[], reg: ContentRegis
         continue;
       }
     }
+    if (e.type === 'removeNpcPermanently') continue; // 后果由 warningKey 警告标签提示，不额外堆叠标签
     expanded.push(e);
   }
   for (const e of expanded) {

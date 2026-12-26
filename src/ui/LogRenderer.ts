@@ -9,6 +9,8 @@ import {
 /** 由上层注入：判定 entity Token 是否可交互（即词条已注册） */
 export interface RichTokenRenderContext {
   isInteractive: (token: Extract<RichTextToken, { kind: 'entity' }>) => boolean;
+  /** 旧存档等未写入 richText 的日志在渲染时按注册表补全特殊名标注 */
+  annotateTokens?: (tokens: RichTextToken[]) => RichTextToken[];
 }
 
 interface RenderItem {
@@ -197,6 +199,8 @@ export class LogRenderer {
   private lastScrollCheckAt = 0;
   private nextStepAtMs = 0;
   private paraGapUntil = 0;
+  private paused = false;
+  private pausedAtMs = 0;
 
   private readonly onContainerClick = (ev: MouseEvent): void => {
     if (consumeEntityClickSuppression(ev)) return;
@@ -317,6 +321,7 @@ export class LogRenderer {
   }
 
   completeAll(): void {
+    this.paused = false;
     this.clearScheduler();
     this.pushScheduled = false;
     for (const it of this.queue) {
@@ -330,6 +335,28 @@ export class LogRenderer {
 
   isTyping(): boolean {
     return this.active !== null || this.queue.some((it) => !it.done);
+  }
+
+  /** 黑幕等转场期间暂停打字推进；已推送的条目保留在队列中，恢复后继续逐字显示 */
+  pause(): void {
+    if (this.paused) return;
+    this.paused = true;
+    this.pausedAtMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    this.clearScheduler();
+  }
+
+  resume(): void {
+    if (!this.paused) return;
+    this.paused = false;
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (this.paraGapUntil > 0) this.paraGapUntil += Math.max(0, now - this.pausedAtMs);
+    this.lastLoopAt = 0;
+    if (this.speed === 'instant') {
+      this.completeAll();
+      return;
+    }
+    if (this.isTyping() || this.paraGapUntil > 0) this.scheduleLoop();
+    else this.notifySettled();
   }
 
   /* ================= 内部实现 ================= */
@@ -353,6 +380,7 @@ export class LogRenderer {
   }
 
   private loop(now: number): void {
+    if (this.paused) return;
     if (this.speed === 'instant') {
       this.completeAll();
       return;
@@ -558,7 +586,8 @@ export class LogRenderer {
 
   private createItem(entry: LogEntry, done: boolean): RenderItem {
     const raw = entry.richText ?? entry.text;
-    const tokens = parseRichText(raw);
+    const parsed = parseRichText(raw);
+    const tokens = this.richContext?.annotateTokens ? this.richContext.annotateTokens(parsed) : parsed;
     const plainText = tokens.map((t) => t.text).join('');
     return {
       entry,

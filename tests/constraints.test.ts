@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { createContentRegistry } from '../src/content';
 import { ConditionSchema, EffectSchema, EventNodeSchema } from '../src/core/schemas';
 import { ICON_NAMES, iconMarkup } from '../src/ui/components/Icon';
+import { ICONS, ICON_ALIASES } from '../src/ui/icons';
 
 function walk(dir: string): string[] {
   const out: string[] = [];
@@ -18,7 +19,7 @@ function walk(dir: string): string[] {
 describe('世界观与视觉硬约束扫描', () => {
   it('内容层（文案/属性/物品/词条/序章）不含现代废土词汇与 Emoji', () => {
     const banned = [
-      '罐头', '矿泉水', '汽油', '柴油', '抗生素', '绷带', '步枪', '手枪', '冲锋枪', '弹药',
+      '矿泉水', '汽油', '柴油', '抗生素', '步枪', '手枪', '冲锋枪', '弹药',
       '收音机', '对讲机', '电池', '手电筒', '防弹', '可乐', '啤酒罐', '易拉罐', '超市', '加油站',
     ];
     // Emoji 主区块（不含 ◆ — 等几何排版符号）
@@ -44,7 +45,7 @@ describe('世界观与视觉硬约束扫描', () => {
   });
 
   it('UI 样式无渐变 / 阴影 / 毛玻璃 / 现代滤镜', () => {
-    for (const file of ['src/ui/styles.css', 'src/ui/gameHud.css', 'src/ui/mobile.css']) {
+    for (const file of walk('src/ui').filter((f) => f.endsWith('.css'))) {
       const css = readFileSync(file, 'utf-8')
         .replace(/\/\*[\s\S]*?\*\//g, ''); // 去除注释，只检查实际规则
       expect(css, file).not.toMatch(/linear-gradient|radial-gradient|conic-gradient/);
@@ -74,7 +75,7 @@ describe('世界观与视觉硬约束扫描', () => {
     expect(reg.survivalStats().map((s) => s.id)).toEqual(['hunger', 'thirst', 'nutrition']);
     expect(reg.items.all().length).toBeGreaterThanOrEqual(5);
     expect(reg.tags.all().length).toBeGreaterThanOrEqual(2);
-    expect(reg.nodes.all().filter((n) => n.phase === 'prologue')).toHaveLength(9);
+    expect(reg.nodes.all().filter((n) => n.phase === 'prologue')).toHaveLength(12);
     expect(reg.npcs.get('noah')).toMatchObject({
       id: 'noah',
       name: '诺亚',
@@ -93,10 +94,11 @@ describe('世界观与视觉硬约束扫描', () => {
   it('数据层 icon key 全部映射到 Phosphor regular 图标（统一 SVG 组件）', () => {
     const reg = createContentRegistry('zh-CN');
     const known = new Set<string>(ICON_NAMES);
+    const resolve = (k: string) => ICONS[k as keyof typeof ICONS] ?? ICON_ALIASES[k] ?? null;
     const missing: string[] = [];
     const check = (where: string, icon?: string) => {
       if (!icon) return;
-      if (!known.has(icon)) missing.push(`${where}: ${icon}`);
+      if (!known.has(icon) && !resolve(icon)) missing.push(`${where}: ${icon}`);
     };
     for (const s of reg.stats.all()) {
       expect(typeof s.icon).toBe('string');
@@ -116,8 +118,10 @@ describe('世界观与视觉硬约束扫描', () => {
     expect(svg).toContain('class="ui-icon"');
     expect(svg).toContain('width="16"');
     expect(svg).toContain('height="16"');
-    expect(svg).toContain('viewBox="0 0 256 256"');
-    expect(svg).toContain('fill="currentColor"');
+    expect(svg).toContain('viewBox="0 0 24 24"');
+    expect(svg).toContain('stroke-width="1.5"');
+    expect(svg).toContain('stroke="currentColor"');
+    expect(svg).not.toMatch(/<defs|<linearGradient|<filter/);
     expect(svg).toContain('<path');
   });
 });

@@ -14,7 +14,7 @@ const messages = {
   },
   card: {
     npc_status: '状态：{status}',
-    npc_relation: '关系：{relationship}',
+    npc_relation: '对你的态度：{relationship}',
     inventory: '背包持有：{count}',
   },
   toast: {
@@ -72,6 +72,14 @@ const messages = {
     ashfog: {
       title: '灰雾',
       desc: '魔力塔出事后从裂口涌出来的灰白色浓雾，进入后会浑身逐渐僵硬。',
+    },
+    ash_erosion: {
+      title: '灰雾侵蚀',
+      desc: '外面的灰雾带着很强的魔力侵蚀，在里面待久了会手脚发僵、意识模糊。',
+    },
+    locker_307: {
+      title: '307 号储物柜便条',
+      desc: '应急饼干藏在教学楼一楼 307 号柜，密码 0419，别让部长发现。',
     },
   },
 } satisfies LocaleTree;
