@@ -12,7 +12,7 @@
   .choice-row:active:not(:disabled),
   .top-link:active,
   .m-tab-btn:active,
-  .m-panel .exit-row.is-travel:active,
+  .m-panel .loc-row.is-travel:active,
   .m-panel .pack-slot.is-usable:active,
   .naming-confirm:active {
     background-color: #DCE2E8 !important;
@@ -26,12 +26,16 @@
   .choice-row:active:not(:disabled) .choice-next,
   .top-link:active .ui-icon,
   .m-tab-btn:active .m-tab-meta,
-  .m-panel .exit-row.is-travel:active .exit-name,
-  .m-panel .exit-row.is-travel:active .exit-tag,
+  .m-panel .loc-row.is-travel:active .loc-name,
+  .m-panel .loc-row.is-travel:active .loc-info,
+  .m-panel .loc-row.is-travel:active .loc-note,
   .m-panel .pack-slot.is-usable:active .pack-slot-name,
   .m-panel .pack-slot.is-usable:active .pack-slot-count,
   .m-panel .pack-slot.is-usable:active .pack-slot-icon {
     color: #161A1E !important;
+  }
+  .m-panel .loc-row.is-travel:active .loc-bar {
+    background-color: #161A1E !important;
   }
 }
 
@@ -77,16 +81,7 @@
   }
 
   .title-index {
-    width: 100%;
-    margin: 0 -24px;
-  }
-
-  .title-index .title-row {
-    min-height: 52px;
-    height: 52px;
-    padding: 0 24px;
-    font-size: 16px;
-    letter-spacing: 0.06em;
+    margin: 0;
   }
 
   .game-page {

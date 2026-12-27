@@ -155,6 +155,7 @@ export class SoundManager {
   bindBus(bus: import('../EventBus').EventBus): void {
     bus.on('ACHIEVEMENT_UNLOCKED', () => this.play('toast_unlock'));
     bus.on('CODEX_UPDATED', () => this.play('toast_unlock'));
+    bus.on('RECIPE_UNLOCKED', () => this.play('toast_unlock'));
     bus.on('ITEM_ADDED', () => this.play('item_pickup'));
     bus.on('CARD_REVEALED', () => this.play('card_reveal'));
     bus.on('CARD_TOGGLED', () => this.play('card_reveal'));

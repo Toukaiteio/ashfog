@@ -11,6 +11,7 @@ const item: ItemDef = {
   weight: 1,
   useEffects: [
       { type: 'removeItem', itemId: 'moss_water', count: 1 },
+      { type: 'modifyStat', target: 'thirst', delta: 20 },
       { type: 'modifyStat', target: 'aether', delta: 8 },
       { type: 'emitLog', key: 'item.log.water_use', style: 'safe' },
     ],

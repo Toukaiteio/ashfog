@@ -242,6 +242,30 @@
   color: #2B3238;
 }
 
+.pack-tip-effects {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  padding: 6px 0 8px;
+  border-top: 1px solid rgba(22, 26, 30, 0.12);
+  font-family: var(--font-num);
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.pack-tip-eff.is-good {
+  color: #1F6B48;
+}
+
+.pack-tip-eff.is-bad {
+  color: #9E3434;
+}
+
+.pack-tip-eff.is-neutral {
+  color: #3C454E;
+}
+
 .pack-tip-meta {
   display: flex;
   justify-content: space-between;

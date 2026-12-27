@@ -1,6 +1,7 @@
 import type { GameEngine } from '../core/GameEngine';
 import { CRAFT_RECIPES, ARCHETYPE_SPELLS, isSpellUnlocked, REGIONS_META } from '../core/systems/config';
 import { PortableCraftEngine, nutritionTier } from '../core/systems/portableCraft';
+import { formatWeight } from '../core/numeric';
 import type { ModalHost } from './Modals';
 import { escapeHtml } from './Modals';
 
@@ -29,6 +30,7 @@ const TOOL_LABEL: Record<string, string> = {
 };
 
 const REASON_LABEL: Record<string, string> = {
+  locked: '未解锁',
   tool: '缺工具',
   material: '缺材料',
   empty_slot: '未穿戴',
@@ -80,7 +82,7 @@ export function openPortableCraftModal(host: ModalHost, engine: GameEngine): voi
             : '';
 
           const weight = craft.disassembleWeightDelta(r);
-          const weightTag = weight ? `<span class="craft-weight">${weight.before} → ${weight.after} kg</span>` : '';
+          const weightTag = weight ? `<span class="craft-weight">${formatWeight(weight.before)} → ${formatWeight(weight.after)} kg</span>` : '';
 
           const verb = r.repairSlot ? '修补' : ACTION_VERB[recipeTab];
           const disabledLabel =

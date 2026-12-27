@@ -323,7 +323,7 @@ describe('态度突破事件体系（诺亚 cap_friend_60）与入夜长谈', ()
     expect(s.npcs.noah.unlockedCaps).toEqual({ cap_friend_60: true, cap_like_95: false });
     expect(s.log.some((l) => l.text === '[ 诺亚对你的态度产生了微妙的变化 ]')).toBe(true);
     expect(reg.t('attitude.cap_hint.cap_friend_60', { name: '诺亚' })).toBe('诺亚对你的态度产生了微妙的变化。');
-    expect(reg.t('attitude.cap_hint.cap_like_95', { name: '诺亚' })).toBe('诺亚 现在视你为重要之人。');
+    expect(reg.t('attitude.cap_hint.cap_like_95', { name: '诺亚' })).toBe('诺亚对你的态度：现在视你为重要之人。');
   });
 
   it('预留一次性事件 noah_visit_home_done 与计数钩子 noahCoopSurviveCount=2 均可解锁 cap_friend_60，且绝不顺延 95 锁', () => {
@@ -485,7 +485,7 @@ describe('态度 UI 呈现（纯扁平 + 锁头）', () => {
     expect(cappedHtml).toContain('<span class="att-value">95</span>');
     expect(cappedHtml).not.toContain('95 /');
     expect(cappedHtml).toContain('data-cap-id="cap_like_95"');
-    expect(cappedHtml).toContain('诺亚 现在视你为重要之人。');
+    expect(cappedHtml).toContain('诺亚对你的态度：现在视你为重要之人。');
 
     const adore = makeRuntime(95, { cap_friend_60: true, cap_like_95: true });
     const adoreHtml = renderAttitudeMeterHtml(reg, '诺亚', getAttitudeDisplayInfo(adore));

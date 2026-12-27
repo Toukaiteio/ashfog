@@ -19,6 +19,7 @@ import {
 } from './relationship/AttitudeSystem';
 import { getTideInfo, isOutdoorNode } from './exploration/tide';
 import { NOAH_BAG_ITEM_ID, NOAH_BAG_STARTER_LOOT, ownsItemAnywhere } from './equipment';
+import { CRAFT_RECIPES } from './systems/config';
 
 export const MAX_LOG_ENTRIES = 300;
 
@@ -592,6 +593,20 @@ export class EffectDispatcher {
       if (unlocked) rt.bus.emit('ACHIEVEMENT_UNLOCKED', { achievementId: e.id, hidden: Boolean(def.hidden) });
     });
 
+    this.registerHandler('unlockRecipe', (raw, rt) => {
+      const e = raw as Extract<Effect, { type: 'unlockRecipe' }>;
+      const recipe = CRAFT_RECIPES.find((r) => r.id === e.recipeId);
+      const flag = recipe?.unlockFlag;
+      if (!recipe || !flag) return;
+      let unlocked = false;
+      rt.store.mutate((s) => {
+        if (s.player.flags[flag]) return;
+        s.player.flags[flag] = true;
+        unlocked = true;
+      });
+      if (unlocked) rt.bus.emit('RECIPE_UNLOCKED', { recipeId: recipe.id });
+    });
+
     this.registerHandler('setPlayerName', (raw, rt) => {
       const e = raw as Extract<Effect, { type: 'setPlayerName' }>;
       const name = normalizePlayerName(e.name ?? DEFAULT_PLAYER_NAME);
@@ -765,6 +780,11 @@ export class EffectDispatcher {
     this.registerHandler('blackout', (raw, rt) => {
       const e = raw as Extract<Effect, { type: 'blackout' }>;
       rt.bus.emit('CINEMATIC_BLACKOUT', { duration: e.duration ?? 2400 });
+    });
+
+    this.registerHandler('showCg', (raw, rt) => {
+      const e = raw as Extract<Effect, { type: 'showCg' }>;
+      rt.bus.emit('CG_REQUESTED', { cgId: e.cgId });
     });
   }
 

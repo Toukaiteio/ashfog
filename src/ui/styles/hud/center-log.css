@@ -16,9 +16,13 @@
   max-width: 680px;
   height: 100%;
   min-height: 0;
-  padding: 56px 32px 24px;
+  padding: 56px 32px 0;
   display: flex;
   flex-direction: column;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: #2E343B transparent;
 }
 
 .scene-title {
@@ -46,15 +50,11 @@
 }
 
 .log-stream {
-  flex: 0 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  overflow-x: hidden;
+  flex: 0 0 auto;
+  overflow: visible;
   display: flex;
   flex-direction: column;
-  padding: 0 4px 0 0;
-  scrollbar-width: thin;
-  scrollbar-color: #2E343B transparent;
+  padding: 0;
 }
 
 .log-entry {
@@ -112,7 +112,7 @@
   flex: 0 0 auto;
   width: 100%;
   margin-top: 32px;
-  padding: 0;
+  padding: 0 0 40px;
   background: transparent;
   border: 0;
 }

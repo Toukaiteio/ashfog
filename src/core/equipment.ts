@@ -1,6 +1,7 @@
 import type { ContentRegistry } from './Registry';
 import type { EquipSlot, EquippedItemState, EquipmentStats, GameState, ItemDef, ItemRarity } from './types';
 import { getEffectiveBagStacks, getEffectiveInventoryStacks, inventoryUsedSlots } from './itemStacks';
+import { roundTo } from './numeric';
 
 /** 7 个装备槽位（顺序固定，供 UI 网格与校验共用） */
 export const EQUIP_SLOTS: readonly EquipSlot[] = ['hand', 'backpack', 'outerwear', 'top', 'bottom', 'shoes', 'accessory'];
@@ -76,7 +77,7 @@ export function isNoahBagTransformed(state: GameState): boolean {
 }
 
 export function getNoahBagReduction(state: GameState): number {
-  return isNoahBagTransformed(state) ? NOAH_BAG_TRANSFORMED_REDUCTION : NOAH_BAG_REDUCTION;
+  return roundTo(isNoahBagTransformed(state) ? NOAH_BAG_TRANSFORMED_REDUCTION : NOAH_BAG_REDUCTION, 2);
 }
 
 export function getNoahBagSlots(): number {
@@ -137,14 +138,15 @@ export function computeTotalLoad(reg: ContentRegistry, state: GameState): number
   const bagCarried = isNoahBagEquipped(state) || (state.inventory?.[NOAH_BAG_ITEM_ID] ?? 0) > 0;
   if (bagCarried) {
     const reduction = isNoahBagEquipped(state) ? getNoahBagReduction(state) : 0;
-    const factor = 1 - reduction;
+    // 减重率来自十进制配置，先收敛因子，避免 1 - 0.8 的二进制尾数进入总负重。
+    const factor = roundTo(1 - reduction, 4);
     for (const [id, n] of Object.entries(state.bagContents ?? {})) {
       if (n <= 0) continue;
       const item = reg.items.tryGet(id);
-      total += (item?.weight ?? 0) * n * factor;
+      total += roundTo((item?.weight ?? 0) * n * factor, 4);
     }
   }
-  const rounded = Math.round(total * 10) / 10;
+  const rounded = roundTo(total, 1);
   const stat = reg.stats.tryGet('load');
   const min = stat?.min ?? 0;
   const max = stat?.max ?? Infinity;

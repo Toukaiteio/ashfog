@@ -1,5 +1,6 @@
 export * from './types';
 export * from './defaults';
+export * from './numeric';
 export * from './npc';
 export * from './relationship';
 export * from './i18n';

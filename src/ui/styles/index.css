@@ -1,6 +1,5 @@
 /* 样式入口：按原级联顺序汇总各模块（modal 已重做） */
 @import './explore/buffs.css';
-@import './explore/region-intel.css';
 @import './explore/storage-basic.css';
 @import './explore/combat-panel.css';
 @import './explore/controls.css';
@@ -25,6 +24,7 @@
 @import './hud/hud-motion.css';
 @import './overlays/codex.css';
 @import './overlays/toast.css';
+@import './overlays/cg.css';
 @import './overlays/entity-detail-stages.css';
 @import './hud/pack-extension.css';
 @import './hud/equipment.css';

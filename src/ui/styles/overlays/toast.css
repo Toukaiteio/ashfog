@@ -201,6 +201,7 @@
   opacity: 1;
 }
 
-.codex-toast.is-achievement {
+.codex-toast.is-achievement,
+.codex-toast.is-recipe {
   cursor: default;
 }

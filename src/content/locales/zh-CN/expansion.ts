@@ -58,7 +58,7 @@ const messages = {
   },
   hall: {
     open_inner: '查看宿舍内部分区',
-    open_board: '公告栏',
+    open_board: '查看公告栏',
     inner_title: '宿舍内部分区',
     board_title: '公告栏 · 今日纸条',
     evac_board_title: '公告栏 · 撤离通知',

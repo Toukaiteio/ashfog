@@ -33,7 +33,7 @@ import { CombatController } from './combat/CombatController';
 import { createInitialRegionIntel } from './exploration';
 import { LocationCardEngine } from './exploration/LocationCardEngine';
 import { ExploreDeckEngine } from './exploration/ExploreDeckEngine';
-import { refreshNpcDynamic, onHorlTrialEnded } from './systems/npcEco';
+import { refreshNpcDynamic } from './systems/npcEco';
 import { ExploreDeckEngineV2 } from './systems/deckEngineV2';
 import { EXPLORE_REGION_IDS, regionMetaByNodeId, regionMetaById } from './systems/config';
 import { runPostSleepHooks, onEnterHallEvacCheck, checkEvacOmenProgress } from './systems/evacAndFoothold';
@@ -66,7 +66,16 @@ function createEmptyState(seed: number): GameState {
     phase: 'prologue',
     locationId: '',
     time: 0,
-    player: { name: DEFAULT_PLAYER_NAME, gender: DEFAULT_PLAYER_GENDER, flags: {} },
+    player: {
+      name: DEFAULT_PLAYER_NAME,
+      gender: DEFAULT_PLAYER_GENDER,
+      flags: {
+        spell_radiant_ward: true,
+        spell_dispel_pulse: true,
+        passive_silent_step: true,
+        passive_field_salvage: true,
+      },
+    },
     unlockedHud: createLockedHudMap(),
     objectiveKey: null,
     npcs: {},
@@ -80,7 +89,7 @@ function createEmptyState(seed: number): GameState {
     storagePositions: {},
     noahDeepTalkCount: 0,
     noahCoopSurviveCount: 0,
-    learnedSpells: [],
+    learnedSpells: ['glimmer_bolt', 'glimmer_scout'],
     regionIntel: createInitialRegionIntel(),
     combat: null,
     exploreDeck: null,
@@ -176,7 +185,6 @@ export class GameEngine {
       if (curV2 && curV2.pendingCombat) {
         this.deckEngineV2.onCombatEnded(result);
       }
-      onHorlTrialEnded(this, result);
     });
     this.bus.on('SLEPT_WITH_VIGIL', () => {
       // sleepWithVigil 已触发 runPostSleepHooks
@@ -494,11 +502,6 @@ export class GameEngine {
       this.scheduleAutoSave();
       return r.ok;
     });
-    this.commands.register('OPEN_EXPLORE_REGION', (cmd: { type: 'OPEN_EXPLORE_REGION'; regionId: string }) => {
-      this.openExploreRegionById(cmd.regionId);
-      this.scheduleAutoSave();
-      return true;
-    });
     this.commands.register('FOOTHOLD_DECK', () => {
       const r = this.deckEngineV2.openFootholdDeck();
       this.scheduleAutoSave();
@@ -655,8 +658,9 @@ export class GameEngine {
       this.appendLog('ui.log.choice_taken', 'system', { text: this.reg.t(found.labelKey) });
     }
     this.effects.dispatch(resolvedEffects);
-    if (resolvedEffects.some((e) => e.type === 'sleepUntilMorning')) {
-      this.store.mutate((st) => { st.vigilLight = st.vigilLight ?? 'lit'; });
+    const sleepEff = resolvedEffects.find((e): e is Extract<Effect, { type: 'sleepUntilMorning' }> => e.type === 'sleepUntilMorning');
+    if (sleepEff) {
+      this.store.mutate((st) => { st.vigilLight = sleepEff.vigilMode ?? st.vigilLight ?? 'dark'; });
       runPostSleepHooks(this);
     }
     this.scheduleAutoSave();
@@ -1180,15 +1184,30 @@ export class GameEngine {
     this.cardEngine.ensureInitialized();
     this.simulation.syncLampBuffs();
     ensureAllNpcRuntimes(next.npcs, this.reg.npcs.all());
+    if (!next.learnedSpells) next.learnedSpells = [];
+    for (const sp of ['glimmer_bolt', 'glimmer_scout']) {
+      if (!next.learnedSpells.includes(sp)) next.learnedSpells.push(sp);
+    }
+    next.player.flags.spell_radiant_ward = true;
+    next.player.flags.spell_dispel_pulse = true;
+    next.player.flags.passive_silent_step = true;
+    next.player.flags.passive_field_salvage = true;
+    const loadedText = this.reg.t('ui.log.loaded');
+    next.log = next.log.filter((e) => e.key !== 'ui.log.loaded' && e.text !== loadedText);
     this.store.replace(next);
     refreshNpcDynamic(this);
     this.rng.setState(next.rngState);
     this.bus.emit('LOAD_COMPLETED', { slotId });
-    const loadedText = this.reg.t('ui.log.loaded');
-    const logs = this.store.getState().log;
-    if (logs[logs.length - 1]?.text !== loadedText) {
-      this.appendLog('ui.log.loaded', 'system');
-    }
+    const cur = this.store.getState();
+    const entry: LogEntry = {
+      id: `${cur.runId}_loaded_${Date.now()}`,
+      seq: cur.logSeq,
+      style: 'system',
+      key: 'ui.log.loaded',
+      text: loadedText,
+      at: cur.time,
+    };
+    this.bus.emit('TEXT_RENDER_REQUEST', { entry });
   }
 
   private scheduleAutoSave(): void {

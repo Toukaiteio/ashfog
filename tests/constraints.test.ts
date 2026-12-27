@@ -44,6 +44,27 @@ describe('世界观与视觉硬约束扫描', () => {
     expect(offenders).toEqual([]);
   });
 
+  it('全角色外貌约束：干净自然的低魔复古学院派外观，不含穿孔/纹身/身体改造与违和装饰', () => {
+    const banned = [
+      '耳洞', '耳钉', '耳环', '耳骨钉', '耳骨夹', '耳扩', '鼻钉', '鼻环', '唇钉', '唇环', '舌钉', '眉钉', '脐环', '穿孔',
+      '纹身', '刺青', '图腾彩绘', '装饰性烙印', '身体涂鸦',
+      '牙钻', '齿饰', '嵌珠', '割痕改造',
+      '染发', '挑染', '浓妆', '异色美瞳', '金属颈圈',
+    ];
+    // 铁链仅作为场景杂物出现时允许；只拦截佩戴在角色身上的饰物语境
+    const wornChainRe = /(戴着|系着|挂着|佩戴|缠着|套着|脖子上|手腕上|腰间)[^。；\n]{0,12}铁链/;
+    const files = [...walk('src/content'), ...walk('src/core'), ...walk('src/ui')].filter((f) => f.endsWith('.ts'));
+    const offenders: string[] = [];
+    for (const f of files) {
+      const text = readFileSync(f, 'utf-8');
+      for (const w of banned) {
+        if (text.includes(w)) offenders.push(`${f}: 含违禁外貌要素「${w}」`);
+      }
+      if (wornChainRe.test(text)) offenders.push(`${f}: 含佩戴铁链饰物`);
+    }
+    expect(offenders).toEqual([]);
+  });
+
   it('UI 样式无渐变 / 阴影 / 毛玻璃 / 现代滤镜', () => {
     for (const file of walk('src/ui').filter((f) => f.endsWith('.css'))) {
       const css = readFileSync(file, 'utf-8')

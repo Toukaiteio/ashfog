@@ -1,6 +1,7 @@
 import type { ContentRegistry } from '../core/Registry';
 import type { Condition, Effect } from '../core/types';
 import { richTextToPlain } from '../core/text/richTextParser';
+import { CRAFT_RECIPES } from '../core/systems/config';
 
 /**
  * 内容引用完整性检查：在启动/自检阶段一次性捕获“引用了不存在的 ID 或漏写 i18n key”的错误，
@@ -13,6 +14,17 @@ export function validateContentIntegrity(reg: ContentRegistry, locale = 'zh-CN')
     return typeof value === 'string' && value.length > 0;
   };
 
+  for (const scene of reg.cgScenes.all()) {
+    const keys = [scene.titleKey, scene.subtitleKey, scene.altKey];
+    for (const line of scene.dialogue) keys.push(line.speakerKey, line.textKey);
+    for (const key of keys) if (!hasKey(key)) errors.push(`CG ${scene.id} 缺少文案 ${key}`);
+  }
+  const checkCg = (effect: Effect, where: string) => {
+    if (effect.type === 'showCg' && !reg.cgScenes.has(effect.cgId)) {
+      errors.push(`${where} 效果引用未注册 CG ${effect.cgId}`);
+    }
+  };
+
   for (const s of reg.stats.all()) {
     if (!hasKey(s.nameKey)) errors.push(`属性 ${s.id} 缺少文案 ${s.nameKey}`);
     if (!hasKey(s.descKey)) errors.push(`属性 ${s.id} 缺少文案 ${s.descKey}`);
@@ -22,6 +34,7 @@ export function validateContentIntegrity(reg: ContentRegistry, locale = 'zh-CN')
     if (!hasKey(item.descKey)) errors.push(`道具 ${item.id} 缺少文案 ${item.descKey}`);
     if (item.kindKey && !hasKey(item.kindKey)) errors.push(`道具 ${item.id} 缺少分类文案 ${item.kindKey}`);
     item.useEffects?.forEach((e, idx) => {
+      checkCg(e, `道具 ${item.id} 使用`);
       if (e.type === 'modifyStat' && !reg.stats.has(e.target)) errors.push(`道具 ${item.id} 使用效果引用未知属性 ${e.target}`);
       if ((e.type === 'addItem' || e.type === 'removeItem') && !reg.items.has(e.itemId)) errors.push(`道具 ${item.id} 使用效果引用未知道具 ${e.itemId}`);
       if (e.type === 'emitLog') {
@@ -42,6 +55,7 @@ export function validateContentIntegrity(reg: ContentRegistry, locale = 'zh-CN')
       if (!hasKey(item.inspectAction.labelKey)) errors.push(`道具 ${item.id} 检视按钮缺少文案 ${item.inspectAction.labelKey}`);
       if (item.inspectAction.logKey && !hasKey(item.inspectAction.logKey)) errors.push(`道具 ${item.id} 检视日志缺少文案 ${item.inspectAction.logKey}`);
       item.inspectAction.effects?.forEach((e) => {
+        checkCg(e, `道具 ${item.id} 检视`);
         if (e.type === 'unlockAchievement' && !reg.achievements.has(e.id)) errors.push(`道具 ${item.id} 检视效果引用未知成就 ${e.id}`);
       });
     }
@@ -86,6 +100,7 @@ export function validateContentIntegrity(reg: ContentRegistry, locale = 'zh-CN')
   };
 
   const checkEffect = (eff: Effect, where: string): void => {
+    checkCg(eff, where);
     if (eff.type === 'modifyStat' && !reg.stats.has(eff.target)) {
       errors.push(`${where} 效果引用未知属性 ${eff.target}`);
     }
@@ -145,6 +160,9 @@ export function validateContentIntegrity(reg: ContentRegistry, locale = 'zh-CN')
     }
     if (eff.type === 'unlockAchievement' && !reg.achievements.has(eff.id)) {
       errors.push(`${where} 效果引用未注册成就 ${eff.id}`);
+    }
+    if (eff.type === 'unlockRecipe' && !CRAFT_RECIPES.some((r) => r.id === eff.recipeId)) {
+      errors.push(`${where} 效果引用未注册配方 ${eff.recipeId}`);
     }
     if ((eff.type === 'acceptQuest' || eff.type === 'completeQuest' || eff.type === 'failQuest') && !reg.quests.has(eff.questId)) {
       errors.push(`${where} 效果引用未注册任务 ${eff.questId}`);

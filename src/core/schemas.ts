@@ -50,6 +50,15 @@ export const ConditionSchema: z.ZodType<Condition> = z.lazy(() =>
   ]),
 );
 
+export const CgSceneDefSchema = z.object({
+  id: z.string().min(1),
+  titleKey: z.string().min(1),
+  subtitleKey: z.string().min(1),
+  imageSrc: z.string().min(1),
+  altKey: z.string().min(1),
+  dialogue: z.array(z.object({ speakerKey: z.string().min(1), textKey: z.string().min(1) })).min(1),
+});
+
 export const EffectSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('modifyStat'),
@@ -123,6 +132,7 @@ export const EffectSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('setNpcCompanion'), npcId: z.string().min(1), isCompanion: z.boolean() }),
   z.object({ type: z.literal('removeNpcPermanently'), npcId: z.string().min(1) }),
   z.object({ type: z.literal('unlockAchievement'), id: z.string().min(1) }),
+  z.object({ type: z.literal('unlockRecipe'), recipeId: z.string().min(1) }),
   z.object({ type: z.literal('acceptQuest'), questId: z.string().min(1) }),
   z.object({ type: z.literal('completeQuest'), questId: z.string().min(1) }),
   z.object({ type: z.literal('failQuest'), questId: z.string().min(1) }),
@@ -132,7 +142,7 @@ export const EffectSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('unequipItem'), slot: z.enum(['hand', 'backpack', 'outerwear', 'top', 'bottom', 'shoes', 'accessory']) }),
   z.object({ type: z.literal('grantNoahBag') }),
   z.object({ type: z.literal('setEquipmentDurability'), slot: z.enum(['hand', 'backpack', 'outerwear', 'top', 'bottom', 'shoes', 'accessory']), durability: z.number().min(0) }),
-  z.object({ type: z.literal('sleepUntilMorning') }),
+  z.object({ type: z.literal('sleepUntilMorning'), vigilMode: z.enum(['lit', 'dim', 'dark']).optional() }),
   z.object({ type: z.literal('modifyLampFuel'), hours: z.number() }),
   z.object({ type: z.literal('modifyNoahCorruption'), delta: z.number().optional(), set: z.number().optional() }),
   z.object({ type: z.literal('learnSpell'), spellId: z.string().min(1) }),
@@ -154,6 +164,7 @@ export const EffectSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('unlockGlossary'), entryId: z.string().min(1) }),
   z.object({ type: z.literal('unlockGlossaryStage'), entryId: z.string().min(1), stageId: z.string().min(1) }),
   z.object({ type: z.literal('blackout'), duration: z.number().int().positive().optional() }),
+  z.object({ type: z.literal('showCg'), cgId: z.string().min(1) }),
 ]).superRefine((e, ctx) => {
   if (e.type === 'modifyStat' && e.delta === undefined && e.set === undefined) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'modifyStat 需要 delta 或 set' });
@@ -186,7 +197,7 @@ export const EventChoiceSchema: z.ZodType<import('./types').EventChoice> = z.laz
     echoLog: z.boolean().optional(),
     warningKey: z.string().min(1).optional(),
     conditionalEffects: z.array(z.object({ condition: ConditionSchema, effects: z.array(EffectSchema) })).optional(),
-    openPanel: z.enum(['storage', 'barter', 'gift']).optional(),
+    openPanel: z.enum(['storage', 'barter', 'gift', 'bulletin']).optional(),
     effects: z.array(EffectSchema),
   }),
 );

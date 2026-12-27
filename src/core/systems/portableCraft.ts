@@ -2,6 +2,7 @@ import type { GameEngine } from '../GameEngine';
 import type { Effect } from '../types';
 import type { CraftRecipeDef } from './config';
 import { CRAFT_RECIPES, ARCHETYPE_SPELLS, type ArchetypeSpellDef } from './config';
+import { roundTo } from '../numeric';
 
 /** 营养状态派生 */
 export type NutritionTier = 'deficient' | 'normal' | 'steady';
@@ -29,9 +30,12 @@ export class PortableCraftEngine {
     return CRAFT_RECIPES.filter((r) => r.tab === tab).filter((r) => !r.unlockFlag || s.player.flags[r.unlockFlag]);
   }
 
-  /** 配方是否可执行（材料/工具/耐久上限） */
+  /** 配方是否可执行（解锁状态/材料/工具/耐久上限） */
   canCraft(recipe: CraftRecipeDef): { ok: boolean; reason?: string } {
     const s = this.engine.store.getState();
+    if (recipe.unlockFlag && !s.player.flags[recipe.unlockFlag]) {
+      return { ok: false, reason: 'locked' };
+    }
     if (recipe.portableToolReq) {
       const reqs = Array.isArray(recipe.portableToolReq) ? recipe.portableToolReq : [recipe.portableToolReq];
       if (!reqs.some((t) => (s.inventory[t] ?? 0) > 0)) {
@@ -106,8 +110,8 @@ export class PortableCraftEngine {
     const before = recipe.inputs.reduce((sum, i) => sum + (reg.items.tryGet(i.itemId)?.weight ?? 0) * i.count, 0);
     const after = recipe.outputs.reduce((sum, i) => sum + (reg.items.tryGet(i.itemId)?.weight ?? 0) * i.count, 0);
     return {
-      before: Math.round(before * 100) / 100,
-      after: Math.round(after * 100) / 100,
+      before: roundTo(before, 2),
+      after: roundTo(after, 2),
     };
   }
 

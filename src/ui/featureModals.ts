@@ -1,5 +1,5 @@
 import type { GameEngine } from '../core/GameEngine';
-import { refreshNpcDynamic, openOldParcel } from '../core/systems/npcEco';
+import { refreshNpcDynamic, openOldParcel, acceptBulletinNote } from '../core/systems/npcEco';
 import { GameEngine as EngineClass } from '../core/GameEngine';
 import type { Command } from '../core/types';
 import type { ModalHost } from './Modals';
@@ -22,7 +22,9 @@ import { STORAGE_SLOTS, getStorageSlots } from '../core/storageGrid';
 import {
   applyDragGhostLabel,
   bindDragModeDelegation,
+  captureDragPointer,
   dragGhostLabel,
+  releaseDragPointer,
   renderDragModeSwitchHtml,
   resolveDragMode,
   type DragMode,
@@ -53,6 +55,8 @@ interface StorageDropTarget {
   stackIndex?: number;
   itemId?: string;
   highlightEl: HTMLElement;
+  /** true 表示落在整栏空白处，而非某个具体格子 */
+  isColumn?: boolean;
 }
 
 interface ActiveStorageDrag extends StorageDragSource {
@@ -110,12 +114,14 @@ export function openStorageModal(host: ModalHost, engine: GameEngine, closeHost:
 
     const cleanupActive = (): void => {
       if (active) {
+        releaseDragPointer(active.el, active.pointerId);
         clearDropHighlight(active);
         active.ghost.remove();
         active.el.classList.remove('storage-drag-source');
         document.body.classList.remove('is-dragging-pack-item');
         active = null;
       }
+      if (pending) releaseDragPointer(pending.el, pending.pointerId);
       pending = null;
     };
 
@@ -136,7 +142,14 @@ export function openStorageModal(host: ModalHost, engine: GameEngine, closeHost:
       if (anySlot && body.contains(anySlot)) return null; // 虚化占用格不可作为落点
       const col = under.closest<HTMLElement>('.storage-col[data-container]');
       if (col && body.contains(col)) {
-        return { container: col.dataset.container as ContainerId, highlightEl: col };
+        const container = col.dataset.container as ContainerId;
+        const empty = col.querySelector<HTMLElement>('.storage-slot.is-empty[data-slot-index]');
+        return {
+          container,
+          slotIndex: empty ? Number(empty.dataset.slotIndex) : undefined,
+          highlightEl: col,
+          isColumn: true,
+        };
       }
       return null;
     };
@@ -295,6 +308,7 @@ export function openStorageModal(host: ModalHost, engine: GameEngine, closeHost:
             dropTargetEl: null,
             dropTarget: null,
           };
+          captureDragPointer(active.el, ev.pointerId);
           ev.preventDefault();
         }
         if (!active || ev.pointerId !== active.pointerId) return;
@@ -318,12 +332,14 @@ export function openStorageModal(host: ModalHost, engine: GameEngine, closeHost:
       const pointerId = active?.pointerId ?? pending?.pointerId;
       if (ev.pointerId !== pointerId) return;
       if (!active) {
+        if (pending) releaseDragPointer(pending.el, pending.pointerId);
         pending = null;
         return;
       }
       const drag = active;
       pending = null;
       active = null;
+      releaseDragPointer(drag.el, drag.pointerId);
       suppressClickUntil = performance.now() + 300;
       if (drag.isRightButton) suppressContextUntil = performance.now() + 300;
       const target = cancelled ? null : resolveDropTarget(ev.clientX, ev.clientY);
@@ -355,8 +371,11 @@ export function openStorageModal(host: ModalHost, engine: GameEngine, closeHost:
       } else if (target.stackIndex !== undefined) {
         params.targetStack = target.stackIndex;
         if (target.itemId) params.targetItemId = target.itemId;
-      } else if (target.slotIndex !== undefined) {
+      } else if (target.slotIndex !== undefined && !(target.isColumn && target.container !== drag.container)) {
         params.toSlot = target.slotIndex;
+        params.toEmptySlot = true;
+      } else if (target.container === drag.container) {
+        // 拖到同容器栏位空白处：整组移动到末尾空位，单个/拆分生成新格。
         params.toEmptySlot = true;
       }
 
@@ -658,6 +677,57 @@ export function openGiftModal(host: ModalHost, engine: GameEngine): void {
           engine.dispatch({ type: 'GIVE_GIFT', itemId });
           if (itemId === 'item_wrapped_dress_box') close();
           else render();
+        });
+      });
+    };
+    render();
+  });
+}
+
+/** 公告栏弹窗（由大厅原生选项触发，不常驻额外面板） */
+export function openBulletinModal(host: ModalHost, engine: GameEngine): void {
+  host.openModal((body, close) => {
+    const render = () => {
+      refreshNpcDynamic(engine);
+      const s = engine.store.getState();
+      const step = s.evacStep ?? 0;
+      const notes = s.npcDynamic.bulletinNotes ?? [];
+      const listHtml = notes
+        .map((n) => {
+          const costTxt =
+            n.kind === 'barter' && n.costItem && n.gainItem
+              ? `${engine.reg.t(engine.reg.items.get(n.costItem).nameKey)} ${s.inventory[n.costItem] ?? 0}/${n.costCount} → ${engine.reg.t(engine.reg.items.get(n.gainItem).nameKey)} ×${n.gainCount}`
+              : '';
+          const canTrade =
+            n.kind === 'barter' &&
+            !n.done &&
+            n.costItem &&
+            (s.inventory[n.costItem] ?? 0) >= (n.costCount ?? 1);
+          return `<div class="hc-note-card">
+            <div class="hc-note-text">${renderInlineRichHtml(engine.reg, n.text)}</div>
+            ${
+              costTxt
+                ? `<div class="hc-note-foot">
+              <span class="hc-note-cost">${escapeHtml(costTxt)}</span>
+              <button type="button" class="hc-btn is-small" data-bn-id="${escapeHtml(n.id)}" ${canTrade ? '' : 'disabled'}>${n.done ? '已换过' : canTrade ? '去交换' : '材料不足'}</button>
+            </div>`
+                : ''
+            }
+          </div>`;
+        })
+        .join('');
+      body.innerHTML = `
+        <div class="modal-head">
+          <h2>${step >= 1 ? '公告栏 · 撤离通知' : '公告栏 · 今日纸条'}</h2>
+          <button type="button" class="link-btn" data-close="1">关闭</button>
+        </div>
+        <div class="hc-notes">${listHtml || '<p class="hc-note-muted">暂无新纸条。</p>'}</div>
+      `;
+      body.querySelector('[data-close]')?.addEventListener('click', close);
+      body.querySelectorAll<HTMLButtonElement>('[data-bn-id]').forEach((b) => {
+        b.addEventListener('click', () => {
+          acceptBulletinNote(engine, b.dataset.bnId!);
+          render();
         });
       });
     };

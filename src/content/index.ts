@@ -4,6 +4,7 @@ import { validateContentIntegrity } from './validate';
 import { INITIAL_LOADOUT } from './config/initialLoadout';
 import { registerBundledLocales } from './locales';
 import {
+  CgSceneDefSchema,
   EventNodeSchema,
   ItemDefSchema,
   NpcDefinitionSchema,
@@ -33,6 +34,7 @@ const nodeModules = {
   ...import.meta.glob('./nodes/*.ts', { eager: true, import: 'default' }),
   ...import.meta.glob('./dorm/*.ts', { eager: true, import: 'default' }),
 };
+const cgModules = import.meta.glob('./cg/*.ts', { eager: true, import: 'default' });
 const triggerModules = import.meta.glob('./triggers/*.ts', { eager: true, import: 'default' });
 const npcModules = import.meta.glob('./npcs/*.ts', { eager: true, import: 'default' });
 const glossaryModules = import.meta.glob('./glossary/*.ts', { eager: true, import: 'default' });
@@ -75,6 +77,9 @@ export function createContentRegistry(locale = 'zh-CN'): ContentRegistry {
   for (const raw of Object.values(nodeModules)) {
     const def: EventNode = EventNodeSchema.parse(raw);
     reg.nodes.register(def);
+  }
+  for (const raw of Object.values(cgModules)) {
+    reg.cgScenes.register(CgSceneDefSchema.parse(raw));
   }
   for (const raw of Object.values(triggerModules)) {
     const def: TriggerDef = TriggerDefSchema.parse(raw);

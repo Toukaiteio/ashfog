@@ -96,6 +96,69 @@ const node: EventNode = {
       ],
     },
     {
+      id: 'hub_care_wipe',
+      labelKey: `${P}.c_care_wipe`,
+      npcId: 'noah',
+      condition: {
+        all: [
+          { npcStatus: 'noah', equals: 'coma' },
+          { not: { hasFlag: 'noah_permanently_removed' } },
+          {
+            any: [
+              { hasItem: 'clean_water', count: 1 },
+              { hasItem: 'moss_water', count: 1 },
+            ],
+          },
+        ],
+      },
+      badges: [{ text: '消耗 清洁饮水/清水 ×1 · 诺亚污染 -10', tone: 'safe' }],
+      echoLog: false,
+      hideEffectBadges: true,
+      effects: [
+        { type: 'advanceTime', minutes: 20 },
+        { type: 'modifyNoahCorruption', delta: -10 },
+        { type: 'modifyNpcAttitude', npcId: 'noah', delta: 1, source: 'care_wipe' },
+        { type: 'emitLog', style: 'narrative', key: 'expansion.care.wipe_ok' },
+      ],
+      conditionalEffects: [
+        {
+          condition: { hasItem: 'clean_water', count: 1 },
+          effects: [{ type: 'removeItem', itemId: 'clean_water', count: 1 }],
+        },
+        {
+          condition: {
+            all: [
+              { not: { hasItem: 'clean_water', count: 1 } },
+              { hasItem: 'moss_water', count: 1 },
+            ],
+          },
+          effects: [{ type: 'removeItem', itemId: 'moss_water', count: 1 }],
+        },
+      ],
+    },
+    {
+      id: 'hub_care_feed_warm',
+      labelKey: `${P}.c_care_feed_warm`,
+      npcId: 'noah',
+      condition: {
+        all: [
+          { npcStatus: 'noah', equals: 'coma' },
+          { not: { hasFlag: 'noah_permanently_removed' } },
+          { hasItem: 'warm_milk', count: 1 },
+        ],
+      },
+      badges: [{ text: '消耗 温热牛奶 ×1 · 诺亚污染 -8', tone: 'safe' }],
+      echoLog: false,
+      hideEffectBadges: true,
+      effects: [
+        { type: 'removeItem', itemId: 'warm_milk', count: 1 },
+        { type: 'advanceTime', minutes: 20 },
+        { type: 'modifyNoahCorruption', delta: -8 },
+        { type: 'modifyNpcAttitude', npcId: 'noah', delta: 2, source: 'care_warm' },
+        { type: 'emitLog', style: 'narrative', key: 'expansion.care.feed_ok' },
+      ],
+    },
+    {
       id: 'hub_open_storage',
       labelKey: 'buff.actions.open_storage',
       openPanel: 'storage',
@@ -147,6 +210,7 @@ const node: EventNode = {
           },
         ],
       },
+      badges: [{ text: '消耗 高能罐头/草莓牛奶 ×1', tone: 'neutral' }],
       echoLog: false,
       hideEffectBadges: true,
       effects: [
@@ -210,13 +274,50 @@ const node: EventNode = {
       ],
     },
     {
-      id: 'hub_sleep_until_morning',
-      labelKey: `${P}.c_sleep_morning`,
+      id: 'hub_sleep_vigil_lit',
+      labelKey: `${P}.c_sleep_lit`,
       advancesStory: true,
+      condition: { hasItem: 'stone_shard', count: 1 },
+      badges: [{ text: '消耗 魔石碎屑 ×1 · 恢复 100%', tone: 'arcane' }],
       echoLog: false,
       hideEffectBadges: true,
       effects: [
-        { type: 'sleepUntilMorning' },
+        { type: 'removeItem', itemId: 'stone_shard', count: 1 },
+        { type: 'sleepUntilMorning', vigilMode: 'lit' },
+        { type: 'modifyStat', target: 'hp', delta: 100 },
+        { type: 'modifyStat', target: 'aether', delta: 100 },
+        { type: 'emitLog', style: 'narrative', key: `${P}.log_sleep_lit` },
+      ],
+    },
+    {
+      id: 'hub_sleep_vigil_dim',
+      labelKey: `${P}.c_sleep_dim`,
+      advancesStory: true,
+      condition: { hasItem: 'mat_dust', count: 1 },
+      badges: [{ text: '消耗 魔石粉 ×1 · 恢复 80% · 污染 +3', tone: 'warn' }],
+      echoLog: false,
+      hideEffectBadges: true,
+      effects: [
+        { type: 'removeItem', itemId: 'mat_dust', count: 1 },
+        { type: 'sleepUntilMorning', vigilMode: 'dim' },
+        { type: 'modifyStat', target: 'hp', delta: 80 },
+        { type: 'modifyStat', target: 'aether', delta: 80 },
+        { type: 'modifyStat', target: 'corruption', delta: 3 },
+        { type: 'emitLog', style: 'narrative', key: `${P}.log_sleep_dim` },
+      ],
+    },
+    {
+      id: 'hub_sleep_until_morning',
+      labelKey: `${P}.c_sleep_morning`,
+      advancesStory: true,
+      badges: [{ text: '无消耗 · 恢复 55% · 污染 +8', tone: 'neutral' }],
+      echoLog: false,
+      hideEffectBadges: true,
+      effects: [
+        { type: 'sleepUntilMorning', vigilMode: 'dark' },
+        { type: 'modifyStat', target: 'hp', delta: 55 },
+        { type: 'modifyStat', target: 'aether', delta: 55 },
+        { type: 'modifyStat', target: 'corruption', delta: 8 },
         { type: 'emitLog', style: 'narrative', key: 'equipment.sleep.morning_log' },
       ],
     },

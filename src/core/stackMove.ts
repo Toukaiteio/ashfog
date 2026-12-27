@@ -125,9 +125,11 @@ export function planStackMove(state: GameState, params: StackMoveParams): StackM
   /* -------------------- 同容器 -------------------- */
   if (from === to) {
     if (from === 'storage') {
-      const toIdx = params.toSlot ?? params.targetStack;
+      let toIdx = params.toSlot ?? params.targetStack;
+      // 拖到储物栏空白处时落到第一个空格；没有空格则按满格处理。
+      if (toIdx === undefined) toIdx = storageRef.findIndex((st) => !st);
       if (toIdx === undefined || !Number.isInteger(toIdx) || toIdx < 0 || toIdx >= CONTAINER_CAPACITY.storage) {
-        return fail();
+        return fail(TARGET_FULL_KEY);
       }
       if (toIdx === srcIndex) return fail();
       const target = storageRef[toIdx];
@@ -190,9 +192,15 @@ export function planStackMove(state: GameState, params: StackMoveParams): StackM
     const explicitEmpty =
       params.toEmptySlot === true ||
       (params.toSlot !== undefined && params.targetStack === undefined && !params.targetItemId);
-    if (!explicitEmpty || !isPeel) return fail();
-    list[srcIndex] = { itemId, count: srcCount - moved };
-    list.push({ itemId, count: moved });
+    if (!explicitEmpty) return fail();
+    if (isPeel) {
+      list[srcIndex] = { itemId, count: srcCount - moved };
+      list.push({ itemId, count: moved });
+    } else {
+      // 整组拖到同容器空格：整堆移动到末尾空位，不再被误判为无效操作。
+      const [stack] = list.splice(srcIndex, 1);
+      list.push({ ...stack });
+    }
     touched.add(from);
     return finalize();
   }

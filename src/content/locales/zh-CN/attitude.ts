@@ -20,7 +20,7 @@ const messages = {
   },
   cap_hint: {
     cap_friend_60: '{name}对你的态度产生了微妙的变化。',
-    cap_like_95: '{name} 现在视你为重要之人。',
+    cap_like_95: '{name}对你的态度：现在视你为重要之人。',
     cap_above_70: '{name}对你的态度产生了微妙的变化。',
   },
   stage_change: '[ {name}对你的态度产生了微妙的变化 ]',

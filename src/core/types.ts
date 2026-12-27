@@ -58,6 +58,15 @@ export type Condition =
   | { phase: 'prologue' | 'world' }
   | { event: { path: string; op: StatOp; value: number | string | boolean } };
 
+export interface CgSceneDef {
+  id: string;
+  titleKey: string;
+  subtitleKey: string;
+  imageSrc: string;
+  altKey: string;
+  dialogue: readonly { speakerKey: string; textKey: string }[];
+}
+
 export type Effect =
   | { type: 'modifyStat'; target: string; delta?: number; set?: number; variance?: number; reasonKey?: string }
   | { type: 'addItem'; itemId: string; count?: number }
@@ -86,6 +95,7 @@ export type Effect =
   | { type: 'setNpcCompanion'; npcId: string; isCompanion: boolean }
   | { type: 'removeNpcPermanently'; npcId: string }
   | { type: 'unlockAchievement'; id: string }
+  | { type: 'unlockRecipe'; recipeId: string }
   | { type: 'acceptQuest'; questId: string }
   | { type: 'completeQuest'; questId: string }
   | { type: 'failQuest'; questId: string }
@@ -94,7 +104,7 @@ export type Effect =
   | { type: 'unequipItem'; slot: EquipSlot }
   | { type: 'grantNoahBag' }
   | { type: 'setEquipmentDurability'; slot: EquipSlot; durability: number }
-  | { type: 'sleepUntilMorning' }
+  | { type: 'sleepUntilMorning'; vigilMode?: 'lit' | 'dim' | 'dark' }
   | { type: 'removeBuff'; buffId: string }
   | { type: 'modifyLampFuel'; hours: number }
   | { type: 'modifyNoahCorruption'; delta?: number; set?: number }
@@ -109,7 +119,8 @@ export type Effect =
   | { type: 'useItem'; itemId: string; count?: number }
   | { type: 'unlockGlossary'; entryId: string }
   | { type: 'unlockGlossaryStage'; entryId: string; stageId: string }
-  | { type: 'blackout'; duration?: number };
+  | { type: 'blackout'; duration?: number }
+  | { type: 'showCg'; cgId: string };
 
 export interface BadgeView {
   text: string;
@@ -140,8 +151,8 @@ export interface EventChoice {
   warningKey?: string;
   /** 可选：在条件分支中执行的效果（纯数据驱动，避免拆成多个同文案选项） */
   conditionalEffects?: Array<{ condition: Condition; effects: Effect[] }>;
-  /** 可选：点击后由 UI 打开对应功能面板（storage 储物箱 / barter 以物易物） */
-  openPanel?: 'storage' | 'barter' | 'gift';
+  /** 可选：点击后由 UI 打开对应功能面板（storage 储物箱 / barter 以物易物 / gift 赠礼 / bulletin 公告栏） */
+  openPanel?: 'storage' | 'barter' | 'gift' | 'bulletin';
   effects: Effect[];
 }
 
@@ -344,10 +355,12 @@ export type EventPayloadMap = {
   EXPLORE_CARD_ADVANCED: Record<string, never>;
   EXPLORE_RETREAT: { regionId: string };
   CRAFT_COMPLETED: { recipeId: string; coatRestored: boolean };
+  RECIPE_UNLOCKED: { recipeId: string };
   LORE_FRAGMENT_GAINED: { fragmentId: string };
   EXPLORE_CARD_ADVANCE: Record<string, never>;
   REGION_INTEL_UPDATED: { regionId: string };
   CINEMATIC_BLACKOUT: { duration: number };
+  CG_REQUESTED: { cgId: string };
   UI_TOAST: { textKey: string };
   NPC_ECO_CHANGED: Record<string, unknown>;
   BARTER_VIEW_REFRESH: Record<string, unknown>;
@@ -400,9 +413,11 @@ export const EVENT_TYPES: EventType[] = [
   'EXPLORE_CARD_ADVANCED',
   'EXPLORE_RETREAT',
   'CRAFT_COMPLETED',
+  'RECIPE_UNLOCKED',
   'LORE_FRAGMENT_GAINED',
   'REGION_INTEL_UPDATED',
   'CINEMATIC_BLACKOUT',
+  'CG_REQUESTED',
   'UI_TOAST', 'NPC_ECO_CHANGED', 'EVAC_STAGE_CHANGED', 'EXILE_STARTED', 'SLEPT_WITH_VIGIL', 'BARTER_VIEW_REFRESH',
 ];
 
@@ -561,7 +576,6 @@ export type Command =
   | { type: 'EXPLORE_V2_CHOOSE'; choiceId: string }
   | { type: 'EXPLORE_V2_ADVANCE' }
   | { type: 'EXPLORE_V2_RETREAT' }
-  | { type: 'OPEN_EXPLORE_REGION'; regionId: string }
   | { type: 'FOOTHOLD_DECK' }
   | { type: 'SET_VIGIL'; mode: 'lit' | 'dim' | 'dark' }
   | { type: 'SLEEP_VIGIL'; mode: 'lit' | 'dim' | 'dark' }

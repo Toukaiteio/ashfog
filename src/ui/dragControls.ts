@@ -76,6 +76,24 @@ export function resolveDragMode(ev: {
   return currentMode;
 }
 
+/** 拖拽真正开始后再捕获指针，保证移出窗口/移出格子仍能收到 move/up。 */
+export function captureDragPointer(el: HTMLElement, pointerId: number): void {
+  try {
+    el.setPointerCapture?.(pointerId);
+  } catch {
+    // 指针可能已释放；忽略即可，后续仍由 window 的 up/cancel 兜底。
+  }
+}
+
+export function releaseDragPointer(el: HTMLElement | null, pointerId: number): void {
+  if (!el) return;
+  try {
+    if (el.hasPointerCapture?.(pointerId)) el.releasePointerCapture(pointerId);
+  } catch {
+    // 捕获可能已随元素移除而失效。
+  }
+}
+
 export function dragGhostLabel(mode: DragMode, count: number, reg: ContentRegistry): string {
   if (mode === 'whole') return `×${Math.max(1, count)}`;
   if (mode === 'single') return '×1';

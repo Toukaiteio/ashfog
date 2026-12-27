@@ -13,11 +13,14 @@ import {
   mainPackUsedSlots,
 } from '../core/equipment';
 import { getEffectiveBagStacks, getEffectiveInventoryStacks } from '../core/itemStacks';
+import { formatWeight } from '../core/numeric';
 import { escapeHtml } from './Modals';
 import {
   applyDragGhostLabel,
   bindDragModeDelegation,
+  captureDragPointer,
   dragGhostLabel,
+  releaseDragPointer,
   resolveDragMode,
   type DragMode,
 } from './dragControls';
@@ -348,9 +351,11 @@ function clearBagDropTarget(drag: ActiveBagDrag): void {
 
 function cleanupActiveBagDrag(): void {
   if (!activeBagDrag) {
+    if (pendingBagDrag) releaseDragPointer(pendingBagDrag.el, pendingBagDrag.pointerId);
     pendingBagDrag = null;
     return;
   }
+  releaseDragPointer(activeBagDrag.el, activeBagDrag.pointerId);
   clearBagDropTarget(activeBagDrag);
   activeBagDrag.ghost.remove();
   activeBagDrag.el.classList.remove('pack-drag-source');
@@ -430,6 +435,7 @@ function ensureBagDragDelegation(engine: GameEngine): void {
         dropTargetEl: null,
         dropTarget: null,
       };
+      captureDragPointer(activeBagDrag.el, ev.pointerId);
       ev.preventDefault();
     }
     if (!activeBagDrag || ev.pointerId !== activeBagDrag.pointerId) return;
@@ -451,12 +457,14 @@ function ensureBagDragDelegation(engine: GameEngine): void {
     const pointerId = activeBagDrag?.pointerId ?? pendingBagDrag?.pointerId;
     if (ev.pointerId !== pointerId) return;
     if (!activeBagDrag) {
+      if (pendingBagDrag) releaseDragPointer(pendingBagDrag.el, pendingBagDrag.pointerId);
       pendingBagDrag = null;
       return;
     }
     const drag = activeBagDrag;
     pendingBagDrag = null;
     activeBagDrag = null;
+    releaseDragPointer(drag.el, drag.pointerId);
     suppressBagClickUntil = performance.now() + 300;
     if (drag.isRightButton) suppressBagContextUntil = performance.now() + 300;
     const target = cancelled ? null : resolveHudDropTarget(ev.clientX, ev.clientY);
@@ -467,9 +475,8 @@ function ensureBagDragDelegation(engine: GameEngine): void {
     if (!target || !dragEngine) return;
 
     const fromContainer: 'inventory' | 'bag' = drag.kind === 'bag' ? 'bag' : 'inventory';
-    // 拖回原格自身取消；同容器空白区域（非具体空格）也取消
+    // 拖回原格自身取消；同容器空白区域改为移动到末尾空位。
     if (target.container === fromContainer && target.stackIndex === drag.stackIndex) return;
-    if (target.container === fromContainer && target.stackIndex === undefined && !target.specificEmpty) return;
 
     const params: Extract<Command, { type: 'MOVE_ITEM' }> = {
       type: 'MOVE_ITEM',
@@ -479,7 +486,7 @@ function ensureBagDragDelegation(engine: GameEngine): void {
       fromStack: drag.stackIndex,
     };
     if (target.stackIndex !== undefined) params.targetStack = target.stackIndex;
-    else if (target.specificEmpty) params.toEmptySlot = true;
+    else if (target.specificEmpty || target.container === fromContainer) params.toEmptySlot = true;
 
     const engineNow = dragEngine;
     if (drag.mode === 'split' && drag.sourceCount > 1) {
@@ -593,6 +600,35 @@ export function packUsedText(engine: GameEngine): string {
   return engine.reg.t('ui.hud.pack_slots', { used: mainPackUsedSlots(state), total: 8 });
 }
 
+export interface ItemEffectSummary {
+  text: string;
+  polarity: 'good' | 'bad' | 'neutral';
+}
+
+/** 从物品 useEffects 自动推导使用后的属性变化（跳过 set 类和零变化） */
+export function itemUseEffectsList(engine: GameEngine, itemId: string): ItemEffectSummary[] {
+  const reg = engine.reg;
+  const item = reg.items.tryGet(itemId);
+  if (!item?.useEffects?.length) return [];
+  const list: ItemEffectSummary[] = [];
+  for (const e of item.useEffects) {
+    if (e.type !== 'modifyStat' || e.set !== undefined || !e.delta) continue;
+    const def = reg.stats.tryGet(e.target);
+    const name = def ? reg.t(def.nameKey) : e.target;
+    const text =
+      e.delta > 0
+        ? reg.t('ui.badge.stat_up', { name, delta: e.delta })
+        : reg.t('ui.badge.stat_down', { name, delta: e.delta });
+    const polarity: 'good' | 'bad' | 'neutral' = def
+      ? (e.delta > 0) === (def.polarity === 'positive')
+        ? 'good'
+        : 'bad'
+      : 'neutral';
+    list.push({ text, polarity });
+  }
+  return list;
+}
+
 export function describeItemForTooltip(engine: GameEngine, itemId: string): {
   name: string;
   desc: string;
@@ -600,6 +636,7 @@ export function describeItemForTooltip(engine: GameEngine, itemId: string): {
   weight: string;
   stats: string;
   kind: string;
+  useEffects: ItemEffectSummary[];
 } {
   const state = engine.store.getState();
   const reg = engine.reg;
@@ -609,9 +646,10 @@ export function describeItemForTooltip(engine: GameEngine, itemId: string): {
     name: getItemDisplayName(reg, state, itemId),
     desc: getItemDisplayDesc(reg, state, itemId),
     rarity,
-    weight: item ? reg.t('ui.hud.item_weight', { weight: item.weight }) : '',
+    weight: item ? reg.t('ui.hud.item_weight', { weight: formatWeight(item.weight) }) : '',
     stats: itemStatsText(engine, itemId),
     kind: item?.kindKey ? reg.t(item.kindKey) : '',
+    useEffects: itemUseEffectsList(engine, itemId),
   };
 }
 

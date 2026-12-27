@@ -16,6 +16,7 @@ const messages = {
     continue: "继续游戏",
     saves: "存档管理",
     settings: "系统设置",
+    cg_gallery: "回忆走廊",
     no_save: "没有可继续的存档",
     has_save: "最近存档：{label}",
     version: "版本 {version}",
@@ -37,6 +38,9 @@ const messages = {
     npc_new: "NPC 委托 · {name}",
     completed: "任务完成 · {name}",
     failed: "任务结束 · {name}",
+  },
+  recipe_toast: {
+    unlocked: "获得新配方：{name}",
   },
   naming: {
     placeholder: "输入你的名字",
@@ -64,6 +68,13 @@ const messages = {
     panel_exits: "周边区域",
     panel_npcs: "同行与态度",
     current_location: "当前所在",
+    loc_current: "当前",
+    loc_group_inner: "楼内分区",
+    loc_group_outer: "校园周边",
+    loc_unexplored: "未探索",
+    loc_placeholder: "待开放",
+    loc_locked: "暂不可前往",
+    loc_need_item: "需{name}",
     act_save: "保存",
     act_saves: "存档",
     act_settings: "设置",
@@ -155,6 +166,30 @@ const messages = {
     item_remove: "{name} -{count}",
     tag_add: "获得「{name}」",
     time: "花费 {minutes} 分钟",
+  },
+  cg: {
+    close: "离开",
+    gallery: {
+      locked: "未收录",
+      view: "重温片段",
+      empty: "暂未收录回忆片段。",
+    },
+    cue: {
+      start: "确认显影",
+      cancel: "暂不查看",
+      loading: "显影中……",
+      failed: "画面加载失败，请重试。",
+    },
+    playback: {
+      next: "继续",
+      finish: "结束片段",
+      hide: "查看原图",
+      restore: "显示对话",
+    },
+    scene: {
+      speaker_you: "你",
+      speaker_noah: "诺亚",
+    },
   },
   save: {
     default_label: "存档（已进行 {time} 分钟）",

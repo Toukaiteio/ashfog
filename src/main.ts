@@ -27,7 +27,7 @@ soundManager.bindBus(engine.bus);
 const root = document.getElementById('app');
 if (!root) throw new Error('找不到挂载点 #app');
 
-const app = new App(root, engine, settings, sound, soundManager);
+const app = new App(root, engine, settings, sound, soundManager, storage);
 app.mount();
 primeRefreshRateDetection();
 

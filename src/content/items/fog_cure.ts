@@ -13,7 +13,8 @@ const item: ItemDef = {
   tone: 'safe',
   useEffects: [
     { type: 'removeItem', itemId: 'fog_cure', count: 1 },
-    { type: 'modifyStat', target: 'corruption', delta: -30 },
+    { type: 'modifyStat', target: 'hp', delta: 8 },
+    { type: 'modifyStat', target: 'corruption', delta: -4 },
   ],
 };
 

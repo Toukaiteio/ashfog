@@ -1,11 +1,7 @@
 import type { GameEngine } from '../core/GameEngine';
 import { LAMP_SHELTER_BUFF_ID } from '../core/buffs';
-import { REGION_IDS } from '../core/exploration';
-import type { RegionIntelState } from '../core/exploration';
 import { NOAH_CORRUPTION_MAX } from '../core/WorldSimulation';
-import { regionMetaByNodeId } from '../core/systems/config';
 import { escapeHtml } from './Modals';
-import { renderInlineRichHtml } from './richInlineHtml';
 
 /** 计算 Buff 剩余小时数（燃料型取魔石灯续航，时限型取 expiresAt 差值；无时限返回 null） */
 export function getBuffRemainingHours(engine: GameEngine, buffId: string): number | null {
@@ -57,79 +53,6 @@ export function renderNoahCorruptionBarHtml(engine: GameEngine): string {
     <div class="ncb-head"><span>${escapeHtml(engine.reg.t('buff.noah_corruption_label', { value: val, max: NOAH_CORRUPTION_MAX }))}</span></div>
     <div class="ncb-track"><div class="ncb-fill" style="width:${pct}%"></div></div>
   </div>`;
-}
-
-function fogLabelForVisited(key: string | undefined): { textKey: string; cls: string } {
-  const k = key ?? '';
-  if (k.includes('fog_low') || k.includes('fog_low')) return { textKey: 'explore.intel.fog_low', cls: 'is-low' };
-  if (k.includes('fog_high') || k.includes('fog_heavy')) return { textKey: 'explore.intel.fog_high', cls: 'is-high' };
-  if (k.includes('fog_mid')) return { textKey: 'explore.intel.fog_mid', cls: 'is-mid' };
-  // 外围固定低雾
-  return { textKey: 'explore.intel.fog_low', cls: 'is-low' };
-}
-
-/** 区域情报迷雾列表 HTML（3 阶段：unknown / rumored / visited） */
-export function renderRegionIntelListHtml(engine: GameEngine, currentNodeId: string): string {
-  const reg = engine.reg;
-  const s = engine.store.getState();
-  const regions: Array<{ id: string; labelKey: string; nodeId?: string }> = [
-    { id: REGION_IDS.dormHall, labelKey: 'explore.map.dorm_hall', nodeId: 'dorm_hall' },
-    { id: REGION_IDS.dormOutskirts, labelKey: 'explore.map.dorm_outskirts', nodeId: 'dorm_outskirts' },
-    { id: REGION_IDS.campusShop, labelKey: 'explore.map.campus_shop' },
-    { id: REGION_IDS.teachingCorridor, labelKey: 'explore.map.teaching_corridor' },
-  ];
-
-  return regions
-    .map(({ id, labelKey, nodeId }) => {
-      const info: RegionIntelState | undefined = s.regionIntel?.[id];
-      const intelLevel = info?.intelLevel ?? 'unknown';
-      const exp = Math.max(0, Math.min(100, Math.round(info?.exploration ?? 0)));
-      const name = escapeHtml(reg.t(labelKey));
-      const isCurrent = (nodeId && nodeId === currentNodeId) || (id === REGION_IDS.dormHall && currentNodeId === 'dorm_hub');
-
-      if (intelLevel === 'unknown') {
-        return `<div class="region-intel-card is-unknown" data-region-id="${escapeHtml(id)}" data-intel-level="unknown">
-          <div class="ric-head"><span class="ric-name">${name}</span><span class="ric-fog is-unknown">${escapeHtml(reg.t('explore.intel.unknown_fog'))}</span></div>
-        </div>`;
-      }
-
-      if (intelLevel === 'rumored') {
-        const rfKey =
-          info?.rumoredFog === 'high'
-            ? 'explore.intel.rumored_fog_high'
-            : info?.rumoredFog === 'mid'
-              ? 'explore.intel.rumored_fog_mid'
-              : 'explore.intel.rumored_fog_low';
-        return `<div class="region-intel-card is-rumored" data-region-id="${escapeHtml(id)}" data-intel-level="rumored">
-          <div class="ric-head"><span class="ric-name">${name}</span><span class="ric-fog is-rumored">${escapeHtml(reg.t(rfKey))}</span></div>
-          <div class="ric-meta"><span>${escapeHtml(reg.t('explore.intel.label_explore'))} 0%</span></div>
-          <div class="ric-track"><div class="ric-fill" style="width:0%"></div></div>
-          <div class="ric-note">${renderInlineRichHtml(reg, info?.noteKey ? reg.t(info.noteKey) : '')}</div>
-        </div>`;
-      }
-
-      // visited
-      const nodeDef = nodeId ? reg.nodes.tryGet(nodeId) : undefined;
-      const fogKeyNode = nodeDef?.world?.env[0]?.valueKey;
-      const fog = id === REGION_IDS.dormHall ? { textKey: 'buff.lamp_shelter.name', cls: 'is-safe' } : fogLabelForVisited(fogKeyNode);
-      const discovered = id === REGION_IDS.dormOutskirts
-        ? ['dorm_found_box', 'dorm_found_flyer', 'dorm_found_vending', 'dorm_found_dog'].filter((f) => s.player.flags[f]).length
-        : 0;
-      return `<div class="region-intel-card is-visited" data-region-id="${escapeHtml(id)}" data-intel-level="visited">
-        <div class="ric-head"><span class="ric-name">${name}</span><span class="ric-fog ${fog.cls}">${escapeHtml(reg.t(fog.textKey))}</span></div>
-        <div class="ric-meta"><span>${escapeHtml(reg.t('explore.intel.label_explore'))} ${exp}%</span>${discovered > 0 ? `<span class="ric-found">${discovered}/4</span>` : ''}</div>
-        <div class="ric-track"><div class="ric-fill" style="width:${exp}%"></div></div>
-        ${isCurrent ? `<div class="ric-note">${escapeHtml(reg.t('ui.hud.current_location'))}</div>` : ''}
-      </div>`;
-    })
-    .join('');
-}
-
-/** 目标节点是否为室外灰雾污染区域（用于出口状态着色，室内据点保持安全绿） */
-export function isExitPolluted(targetNodeId?: string): boolean {
-  if (!targetNodeId) return false;
-  const meta = regionMetaByNodeId(targetNodeId);
-  return Boolean(meta && !meta.indoor);
 }
 
 /** 导出常量供 HUD 组件判断 Buff 显示 */

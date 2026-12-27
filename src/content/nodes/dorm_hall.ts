@@ -1,9 +1,20 @@
-import type { EventNode, Effect } from '../../core/types';
+import type { Condition, EventNode, Effect } from '../../core/types';
 
 const P = 'explore.node.dorm_hall';
 const N = 'npc.hall';
 
 const backToRoom: Effect = { type: 'gotoNode', nodeId: 'dorm_hub' };
+
+/** 大厅空闲态：任意角色处于初遇对话中时，隐藏其余大厅选项。 */
+const hallIdle: Condition = {
+  all: [
+    { not: { hasFlag: 'horl_intro_open' } },
+    { not: { hasFlag: 'vera_intro_open' } },
+    { not: { hasFlag: 'lina_intro_open' } },
+  ],
+};
+
+const withIdle = (...conds: Condition[]): Condition => ({ all: [hallIdle, ...conds] });
 
 const node: EventNode = {
   id: 'dorm_hall',
@@ -11,12 +22,6 @@ const node: EventNode = {
   phase: 'world',
   bodyLogStyle: 'narrative',
   onEnterEffects: [
-    { type: 'setNpcMet', npcId: 'horl', met: true },
-    { type: 'setNpcMet', npcId: 'vera', met: true },
-    { type: 'setNpcMet', npcId: 'lina', met: true },
-    { type: 'unlockGlossary', entryId: 'npc:horl' },
-    { type: 'unlockGlossary', entryId: 'npc:vera' },
-    { type: 'unlockGlossary', entryId: 'npc:lina' },
     { type: 'updateRegionIntel', regionId: 'dorm_hall', intelLevel: 'visited' },
   ],
   world: {
@@ -38,12 +43,169 @@ const node: EventNode = {
   },
   textKeys: [`${P}.p1`],
   choices: [
+    // ================= 初遇搭话（未对话前仅显示这些入口，不带姓名/身份标签） =================
+    {
+      id: 'hall_talk_horl',
+      labelKey: `${N}.horl.talk_stranger`,
+      condition: withIdle({ not: { hasFlag: 'horl_known' } }),
+      echoLog: false,
+      hideEffectBadges: true,
+      effects: [
+        {
+          type: 'emitLog',
+          style: 'narrative',
+          clearBefore: true,
+          keys: [
+            'npc.story.hall_horl_intro_1',
+            'npc.story.hall_horl_intro_2',
+            'npc.story.hall_horl_intro_3',
+            'npc.story.hall_horl_intro_4',
+          ],
+        },
+        { type: 'setFlag', key: 'horl_intro_open', value: true },
+      ],
+    },
+    {
+      id: 'hall_talk_vera',
+      labelKey: `${N}.vera.talk_stranger`,
+      condition: withIdle({ not: { hasFlag: 'vera_known' } }),
+      echoLog: false,
+      hideEffectBadges: true,
+      effects: [
+        {
+          type: 'emitLog',
+          style: 'narrative',
+          clearBefore: true,
+          keys: [
+            'npc.story.hall_vera_intro_1',
+            'npc.story.hall_vera_intro_2',
+            'npc.story.hall_vera_intro_3',
+            'npc.story.hall_vera_intro_4',
+          ],
+        },
+        { type: 'setFlag', key: 'vera_intro_open', value: true },
+      ],
+    },
+    {
+      id: 'hall_talk_lina',
+      labelKey: `${N}.lina.talk_stranger`,
+      condition: withIdle({ not: { hasFlag: 'lina_known' } }),
+      echoLog: false,
+      hideEffectBadges: true,
+      effects: [
+        {
+          type: 'emitLog',
+          style: 'narrative',
+          clearBefore: true,
+          keys: [
+            'npc.story.hall_lina_intro_1',
+            'npc.story.hall_lina_intro_2',
+            'npc.story.hall_lina_intro_3',
+            'npc.story.hall_lina_intro_4',
+            'npc.story.hall_lina_intro_5',
+            'npc.story.hall_lina_intro_6',
+          ],
+        },
+        { type: 'setFlag', key: 'lina_intro_open', value: true },
+      ],
+    },
+
+    // ================= 霍尔老师初遇接续 =================
+    {
+      id: 'horl_intro_ask_name',
+      labelKey: `${N}.horl.intro_ask_name`,
+      condition: { all: [{ hasFlag: 'horl_intro_open' }, { not: { hasFlag: 'horl_known' } }] },
+      echoLog: false,
+      hideEffectBadges: true,
+      effects: [
+        { type: 'emitLog', style: 'narrative', key: `${N}.horl.intro_ask_name` },
+        { type: 'setFlag', key: 'horl_intro_open', value: false },
+        { type: 'setFlag', key: 'horl_known', value: true },
+        { type: 'setNpcMet', npcId: 'horl', met: true },
+        { type: 'unlockGlossary', entryId: 'npc:horl' },
+      ],
+    },
+    {
+      id: 'horl_intro_dismiss',
+      labelKey: `${N}.horl.intro_dismiss`,
+      condition: { hasFlag: 'horl_intro_open' },
+      echoLog: false,
+      hideEffectBadges: true,
+      effects: [
+        { type: 'emitLog', style: 'narrative', key: `${N}.horl.intro_dismiss` },
+        { type: 'setFlag', key: 'horl_intro_open', value: false },
+      ],
+    },
+
+    // ================= 薇拉老师初遇接续 =================
+    {
+      id: 'vera_intro_ask_doing',
+      labelKey: `${N}.vera.intro_ask_doing`,
+      condition: { hasFlag: 'vera_intro_open' },
+      echoLog: false,
+      hideEffectBadges: true,
+      effects: [
+        {
+          type: 'emitLog',
+          style: 'narrative',
+          clearBefore: true,
+          keys: ['npc.story.hall_vera_doing_1', 'npc.story.hall_vera_doing_2'],
+        },
+        { type: 'setFlag', key: 'vera_intro_open', value: false },
+        { type: 'setFlag', key: 'vera_known', value: true },
+        { type: 'setNpcMet', npcId: 'vera', met: true },
+        { type: 'unlockGlossary', entryId: 'npc:vera' },
+      ],
+    },
+    {
+      id: 'vera_intro_ask_noah',
+      labelKey: `${N}.vera.intro_ask_noah`,
+      condition: { hasFlag: 'vera_intro_open' },
+      echoLog: false,
+      hideEffectBadges: true,
+      effects: [
+        {
+          type: 'emitLog',
+          style: 'narrative',
+          clearBefore: true,
+          keys: [
+            'npc.story.hall_vera_noah_1',
+            'npc.story.hall_vera_noah_2',
+            'npc.story.hall_vera_noah_3',
+            'npc.story.hall_vera_noah_4',
+            'npc.story.hall_vera_noah_5',
+          ],
+        },
+        { type: 'setFlag', key: 'vera_intro_open', value: false },
+        { type: 'setFlag', key: 'vera_known', value: true },
+        { type: 'setNpcMet', npcId: 'vera', met: true },
+        { type: 'unlockRecipe', recipeId: 'craft_fog_cure' },
+        { type: 'unlockGlossary', entryId: 'npc:vera' },
+      ],
+    },
+
+    // ================= 莉娜初遇接续 =================
+    {
+      id: 'lina_intro_view_goods',
+      labelKey: `${N}.lina.intro_view_goods`,
+      condition: { hasFlag: 'lina_intro_open' },
+      openPanel: 'barter',
+      echoLog: false,
+      hideEffectBadges: true,
+      effects: [
+        { type: 'setFlag', key: 'lina_intro_open', value: false },
+        { type: 'setFlag', key: 'lina_known', value: true },
+        { type: 'setNpcMet', npcId: 'lina', met: true },
+        { type: 'unlockGlossary', entryId: 'npc:lina' },
+      ],
+    },
+
     // ================= 霍尔老师 =================
     {
       id: 'horl_ask_fog_lamp',
       labelKey: `${N}.horl.ask`,
       npcId: 'horl',
-      condition: { not: { hasFlag: 'horl_asked_fog_lamp' } },
+      condition: withIdle({ hasFlag: 'horl_known' }, { not: { hasFlag: 'horl_asked_fog_lamp' } }),
       echoLog: false,
       hideEffectBadges: true,
       effects: [
@@ -60,7 +222,11 @@ const node: EventNode = {
       id: 'horl_fuel_lamp',
       labelKey: `${N}.horl.fuel`,
       npcId: 'horl',
-      condition: { hasItem: 'stone_shard', count: 1 },
+      condition: withIdle(
+        { hasFlag: 'horl_known' },
+        { hasFlag: 'horl_asked_fog_lamp' },
+        { hasItem: 'stone_shard', count: 1 },
+      ),
       badges: [{ text: '魔石碎屑 -1 · 续航 +12h', tone: 'arcane' }],
       echoLog: false,
       hideEffectBadges: true,
@@ -71,34 +237,6 @@ const node: EventNode = {
         { type: 'emitLog', style: 'narrative', key: `${N}.horl.log_fuel` },
       ],
     },
-    {
-      id: 'horl_learn_bolt',
-      labelKey: `${N}.horl.learn_bolt`,
-      npcId: 'horl',
-      condition: { all: [{ not: { knowsSpell: 'glimmer_bolt' } }, { stat: 'aether', op: 'gte', value: 5 }] },
-      echoLog: false,
-      hideEffectBadges: true,
-      effects: [
-        { type: 'advanceTime', minutes: 60 },
-        { type: 'modifyStat', target: 'aether', delta: -5 },
-        { type: 'learnSpell', spellId: 'glimmer_bolt' },
-        { type: 'emitLog', style: 'narrative', key: `${N}.horl.log_learn_bolt` },
-      ],
-    },
-    {
-      id: 'horl_learn_scout',
-      labelKey: `${N}.horl.learn_scout`,
-      npcId: 'horl',
-      condition: { all: [{ not: { knowsSpell: 'glimmer_scout' } }, { stat: 'aether', op: 'gte', value: 5 }] },
-      echoLog: false,
-      hideEffectBadges: true,
-      effects: [
-        { type: 'advanceTime', minutes: 60 },
-        { type: 'modifyStat', target: 'aether', delta: -5 },
-        { type: 'learnSpell', spellId: 'glimmer_scout' },
-        { type: 'emitLog', style: 'narrative', key: `${N}.horl.log_learn_scout` },
-      ],
-    },
 
     // ================= 薇拉老师 =================
     {
@@ -106,19 +244,19 @@ const node: EventNode = {
       labelKey: `${N}.vera.check`,
       npcId: 'vera',
       npcIds: ['noah'],
-      condition: {
-        all: [
-          { npcStatus: 'noah', equals: 'coma' },
-          { not: { hasFlag: 'vera_checked_noah' } },
-          { not: { hasFlag: 'noah_permanently_removed' } },
-        ],
-      },
+      condition: withIdle(
+        { hasFlag: 'vera_known' },
+        { npcStatus: 'noah', equals: 'coma' },
+        { not: { hasFlag: 'vera_checked_noah' } },
+        { not: { hasFlag: 'noah_permanently_removed' } },
+      ),
       echoLog: false,
       hideEffectBadges: true,
       effects: [
         { type: 'emitLog', style: 'narrative', keys: ['npc.story.hall_vera_check_1', 'npc.story.hall_vera_check_2'] },
         { type: 'setFlag', key: 'vera_checked_noah', value: true },
         { type: 'acceptQuest', questId: 'side_vera_cure' },
+        { type: 'unlockRecipe', recipeId: 'craft_fog_cure' },
         {
           type: 'updateRegionIntel',
           regionId: 'dorm_outskirts',
@@ -133,27 +271,24 @@ const node: EventNode = {
       labelKey: `${N}.vera.deliver`,
       npcId: 'vera',
       npcIds: ['noah'],
-      condition: {
-        all: [
-          { hasItem: 'herb', count: 1 },
-          { hasItem: 'distilled_water', count: 1 },
-          { hasItem: 'pure_crystal', count: 1 },
-          { hasFlag: 'vera_checked_noah' },
-          { npcStatus: 'noah', equals: 'coma' },
-          { not: { hasFlag: 'noah_permanently_removed' } },
-        ],
-      },
+      condition: withIdle(
+        { hasFlag: 'vera_known' },
+        { hasItem: 'herb', count: 1 },
+        { hasItem: 'distilled_water', count: 1 },
+        { hasFlag: 'vera_checked_noah' },
+        { npcStatus: 'noah', equals: 'coma' },
+        { not: { hasFlag: 'noah_permanently_removed' } },
+      ),
       echoLog: false,
       hideEffectBadges: true,
       effects: [
         { type: 'removeItem', itemId: 'herb', count: 1 },
         { type: 'removeItem', itemId: 'distilled_water', count: 1 },
-        { type: 'removeItem', itemId: 'pure_crystal', count: 1 },
-        { type: 'advanceTime', minutes: 30 },
+        { type: 'advanceTime', minutes: 15 },
         { type: 'modifyNoahCorruption', delta: -40 },
         { type: 'completeQuest', questId: 'side_vera_cure' },
         { type: 'setFlag', key: 'vera_first_order_done', value: true },
-        { type: 'setFlag', key: 'vera_recipe_unlocked', value: true },
+        { type: 'unlockRecipe', recipeId: 'craft_fog_cure' },
         { type: 'emitLog', style: 'narrative', keys: ['npc.story.hall_vera_deliver_1', 'npc.story.hall_vera_deliver_2'] },
       ],
     },
@@ -161,12 +296,18 @@ const node: EventNode = {
       id: 'vera_basic_heal',
       labelKey: `${N}.vera.heal`,
       npcId: 'vera',
-      condition: {
-        all: [
-          { stat: 'hp', op: 'lt', value: 100 },
-          { cooldownReady: { key: 'vera_last_heal_at', minutes: 720 } },
-        ],
-      },
+      condition: withIdle(
+        { hasFlag: 'vera_known' },
+        {
+          any: [
+            { hasFlag: 'vera_checked_noah' },
+            { not: { npcStatus: 'noah', equals: 'coma' } },
+            { hasFlag: 'noah_permanently_removed' },
+          ],
+        },
+        { stat: 'hp', op: 'lt', value: 60 },
+        { cooldownReady: { key: 'vera_last_heal_at', minutes: 720 } },
+      ),
       echoLog: false,
       hideEffectBadges: true,
       effects: [
@@ -181,7 +322,7 @@ const node: EventNode = {
       id: 'lina_ask_campus',
       labelKey: `${N}.lina.ask`,
       npcId: 'lina',
-      condition: { not: { hasFlag: 'lina_asked_campus' } },
+      condition: withIdle({ hasFlag: 'lina_known' }, { not: { hasFlag: 'lina_asked_campus' } }),
       echoLog: false,
       hideEffectBadges: true,
       effects: [
@@ -213,13 +354,63 @@ const node: EventNode = {
       ],
     },
     {
+      id: 'lina_chat_snacks',
+      labelKey: `${N}.lina.chat_snacks`,
+      npcId: 'lina',
+      condition: withIdle(
+        { hasFlag: 'lina_known' },
+        { hasFlag: 'lina_asked_campus' },
+        { not: { hasFlag: 'lina_chatted_snacks' } },
+      ),
+      echoLog: false,
+      hideEffectBadges: true,
+      effects: [
+        { type: 'advanceTime', minutes: 15 },
+        { type: 'setFlag', key: 'lina_chatted_snacks', value: true },
+        { type: 'modifyNpcAffection', npcId: 'lina', delta: 5 },
+        { type: 'emitLog', style: 'narrative', key: `${N}.lina.log_chat_snacks` },
+      ],
+    },
+    {
+      id: 'lina_share_route',
+      labelKey: `${N}.lina.share_route`,
+      npcId: 'lina',
+      condition: withIdle(
+        { hasFlag: 'lina_known' },
+        { hasFlag: 'lina_chatted_snacks' },
+        { not: { hasFlag: 'lina_shared_route' } },
+      ),
+      echoLog: false,
+      hideEffectBadges: true,
+      effects: [
+        { type: 'advanceTime', minutes: 15 },
+        { type: 'setFlag', key: 'lina_shared_route', value: true },
+        { type: 'addItem', itemId: 'rations', count: 1 },
+        { type: 'addItem', itemId: 'mat_tape', count: 1 },
+        { type: 'modifyNpcAffection', npcId: 'lina', delta: 7 },
+        { type: 'emitLog', style: 'narrative', key: `${N}.lina.log_share_route` },
+      ],
+    },
+    {
       id: 'lina_open_barter',
       labelKey: `${N}.lina.barter`,
       npcId: 'lina',
+      condition: withIdle({ hasFlag: 'lina_known' }),
       openPanel: 'barter',
       echoLog: false,
       hideEffectBadges: true,
       effects: [], // 由 UI 打开极简交换列表弹窗
+    },
+
+    // ================= 驻地事务（原生选项） =================
+    {
+      id: 'hall_bulletin',
+      labelKey: 'expansion.hall.open_board',
+      condition: hallIdle,
+      openPanel: 'bulletin',
+      echoLog: false,
+      hideEffectBadges: true,
+      effects: [],
     },
 
     {
@@ -227,13 +418,13 @@ const node: EventNode = {
       labelKey: `${P}.c_ask_noah_estranged`,
       npcId: 'noah',
       npcIds: ['horl', 'lina'],
-      condition: {
-        all: [
-          { hasFlag: 'noah_permanently_removed' },
-          { questStatus: { questId: 'side_find_noah_estranged', equals: 'active' } },
-          { not: { hasFlag: 'noah_estranged_search_failed' } },
-        ],
-      },
+      condition: withIdle(
+        { hasFlag: 'horl_known' },
+        { hasFlag: 'lina_known' },
+        { hasFlag: 'noah_permanently_removed' },
+        { questStatus: { questId: 'side_find_noah_estranged', equals: 'active' } },
+        { not: { hasFlag: 'noah_estranged_search_failed' } },
+      ),
       echoLog: false,
       hideEffectBadges: true,
       effects: [
@@ -246,6 +437,7 @@ const node: EventNode = {
     {
       id: 'hall_back_to_room',
       labelKey: 'buff.actions.return_room',
+      condition: hallIdle,
       echoLog: false,
       hideEffectBadges: true,
       effects: [backToRoom],

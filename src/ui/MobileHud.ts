@@ -2,7 +2,6 @@ import type { GameEngine } from '../core/GameEngine';
 import type { SettingsManager } from '../core/SettingsManager';
 import type { GameState } from '../core/types';
 import type { HudModule } from '../core/defaults';
-import { evaluateCondition } from '../core/ConditionEvaluator';
 import { escapeHtml, openSavesModal, openSettingsModal } from './Modals';
 import type { ModalHost } from './Modals';
 import { runTitleTransition } from './TitleAtmosphere';
@@ -17,9 +16,10 @@ import {
 import { iconMarkup } from './components/Icon';
 import { renderNpcRowsHtml } from './npcView';
 import { renderObjectivesHtml, reconcileObjectiveList, usesQuestPanel } from './questView';
-import { renderBuffBarHtml, renderRegionIntelListHtml, isExitPolluted } from './hudExtras';
-import { renderInlineRichHtml } from './richInlineHtml';
+import { renderBuffBarHtml } from './hudExtras';
+import { bindLocationDirectory, renderLocationDirectoryHtml } from './locationDirectory';
 import { bindDragModeDelegation, renderDragModeSwitchHtml } from './dragControls';
+import { formatStatDelta, formatStatValue, statPercent } from './statFormat';
 
 interface StripStatRefs {
   root: HTMLElement;
@@ -339,19 +339,20 @@ export class MobileHud {
       host.innerHTML = '';
       for (const def of coreDefs) {
         const val = stats[def.id] ?? def.initial;
+        const display = formatStatValue(def, val);
         const el = document.createElement('button');
         el.type = 'button';
         el.className = 'm-stat-cell';
         el.dataset.statId = def.id;
         el.innerHTML = `
-          <span class="m-stat-main-row">${iconMarkup({ name: def.icon ?? 'circle', size: 14, className: `stat-icon tone-${def.tone}` })}<span class="m-stat-name">${escapeHtml(reg.t(def.nameKey))}</span><span class="m-stat-val"><span class="stat-num-text" data-val="${val}">${val}</span><span class="m-stat-max">/${def.max}</span></span></span>
+          <span class="m-stat-main-row">${iconMarkup({ name: def.icon ?? 'circle', size: 14, className: `stat-icon tone-${def.tone}` })}<span class="m-stat-name">${escapeHtml(reg.t(def.nameKey))}</span><span class="m-stat-val"><span class="stat-num-text" data-val="${val}">${display}</span><span class="m-stat-max">/${def.max}</span></span></span>
           <span class="m-stat-bar"><span class="stat-ghost" data-tone="${def.tone}"></span><span class="stat-main" data-tone="${def.tone}"></span></span>
           <span class="stat-float-slot"></span>
         `;
         const mainFill = el.querySelector('.stat-main') as HTMLElement;
         const ghostFill = el.querySelector('.stat-ghost') as HTMLElement;
         const valText = el.querySelector('.stat-num-text') as HTMLElement;
-        const pct = ((val - def.min) / (def.max - def.min || 1)) * 100;
+        const pct = statPercent(def, val);
         mainFill.style.width = `${pct}%`;
         ghostFill.style.width = `${pct}%`;
         el.addEventListener('click', (ev) => {
@@ -359,7 +360,7 @@ export class MobileHud {
           const cur = this.engine.store.getState().stats[def.id] ?? def.initial;
           this.toggleInfo(reg.t('ui.hud.stat_info', {
             name: reg.t(def.nameKey),
-            value: cur,
+            value: formatStatValue(def, cur),
             max: def.max,
             desc: reg.t(def.descKey),
           }));
@@ -377,8 +378,8 @@ export class MobileHud {
       const prev = refs.value;
       if (next === prev || (this.blackoutFrozen && !initial)) continue;
       refs.value = next;
-      const pct = Math.max(0, Math.min(100, ((next - def.min) / (def.max - def.min || 1)) * 100));
-      const prevPct = Math.max(0, Math.min(100, ((prev - def.min) / (def.max - def.min || 1)) * 100));
+      const pct = statPercent(def, next);
+      const prevPct = statPercent(def, prev);
       const delta = next - prev;
       const isHarm = (def.id === 'corruption' && delta > 0) || (def.polarity === 'positive' && delta < 0);
 
@@ -387,13 +388,13 @@ export class MobileHud {
         refs.ghostFill.style.transition = 'none';
         refs.mainFill.style.width = `${pct}%`;
         refs.ghostFill.style.width = `${pct}%`;
-        refs.valText.textContent = String(next);
+        refs.valText.textContent = formatStatValue(def, next);
         refs.valText.dataset.val = String(next);
         continue;
       }
 
       const shownVal = Number(refs.valText.textContent) || prev;
-      const shownPct = Math.max(0, Math.min(100, ((shownVal - def.min) / (def.max - def.min || 1)) * 100));
+      const shownPct = statPercent(def, shownVal);
       if (refs.ghostTimer) clearTimeout(refs.ghostTimer);
       refs.mainFill.style.transition = `width ${STAT_MAIN_MS}ms ${EASE_STAT}`;
       void refs.mainFill.offsetWidth;
@@ -408,8 +409,9 @@ export class MobileHud {
         refs.ghostFill.style.width = `${pct}%`;
       }, STAT_GHOST_DELAY_MS);
 
-      this.animateNumber(refs.valText, prev, next);
-      if (delta !== 0) this.spawnFloat(refs.root, delta, def.tone, isHarm);
+      this.animateNumber(refs.valText, prev, next, (value) => formatStatValue(def, value));
+      const deltaText = formatStatDelta(def, delta);
+      if (deltaText !== '0') this.spawnFloat(refs.root, deltaText, def.tone, isHarm);
     }
   }
 
@@ -435,14 +437,15 @@ export class MobileHud {
       this.survivalRefs.clear();
       for (const def of defs) {
         const val = stats[def.id] ?? def.initial;
-        const pct = Math.max(0, Math.min(100, ((val - def.min) / (def.max - def.min || 1)) * 100));
+        const display = formatStatValue(def, val);
+        const pct = statPercent(def, val);
         const cell = document.createElement('div');
         cell.className = 'm-survival-cell';
         cell.dataset.statId = def.id;
         cell.innerHTML = `
           <div class="m-survival-main">
             <span class="m-survival-name">${escapeHtml(reg.t(def.nameKey))}</span>
-            <span class="m-survival-val"><span class="stat-num-text" data-val="${val}">${val}</span></span>
+            <span class="m-survival-val"><span class="stat-num-text" data-val="${val}">${display}</span></span>
           </div>
           <div class="m-survival-bar"><span class="stat-ghost" data-tone="${def.tone}" style="width:${pct}%"></span><span class="m-survival-fill" data-tone="${def.tone}" style="width:${pct}%"></span></div>
           <span class="stat-float-slot"></span>
@@ -468,8 +471,8 @@ export class MobileHud {
       const prev = refs.value;
       if (next === prev || (this.blackoutFrozen && !initial)) continue;
       refs.value = next;
-      const pct = Math.max(0, Math.min(100, ((next - def.min) / (def.max - def.min || 1)) * 100));
-      const prevPct = Math.max(0, Math.min(100, ((prev - def.min) / (def.max - def.min || 1)) * 100));
+      const pct = statPercent(def, next);
+      const prevPct = statPercent(def, prev);
       const delta = next - prev;
       const isHarm = def.polarity === 'positive' && delta < 0;
 
@@ -478,13 +481,13 @@ export class MobileHud {
         refs.ghostFill.style.transition = 'none';
         refs.mainFill.style.width = `${pct}%`;
         refs.ghostFill.style.width = `${pct}%`;
-        refs.valText.textContent = String(next);
+        refs.valText.textContent = formatStatValue(def, next);
         refs.valText.dataset.val = String(next);
         continue;
       }
 
       const shownVal = Number(refs.valText.textContent) || prev;
-      const shownPct = Math.max(0, Math.min(100, ((shownVal - def.min) / (def.max - def.min || 1)) * 100));
+      const shownPct = statPercent(def, shownVal);
       if (refs.ghostTimer) clearTimeout(refs.ghostTimer);
       refs.mainFill.style.transition = `width ${STAT_MAIN_MS}ms ${EASE_STAT}`;
       void refs.mainFill.offsetWidth;
@@ -498,17 +501,18 @@ export class MobileHud {
         refs.ghostFill.style.transition = `width ${STAT_GHOST_MS}ms ${EASE_STAT}`;
         refs.ghostFill.style.width = `${pct}%`;
       }, STAT_GHOST_DELAY_MS);
-      this.animateNumber(refs.valText, prev, next);
-      if (delta !== 0) this.spawnFloat(refs.root, delta, def.tone, isHarm);
+      this.animateNumber(refs.valText, prev, next, (value) => formatStatValue(def, value));
+      const deltaText = formatStatDelta(def, delta);
+      if (deltaText !== '0') this.spawnFloat(refs.root, deltaText, def.tone, isHarm);
     }
   }
 
-  private animateNumber(el: HTMLElement, from: number, to: number): void {
+  private animateNumber(el: HTMLElement, from: number, to: number, format: (value: number) => string = String): void {
     const prevRaf = Number(el.dataset.numRaf || '0');
     if (prevRaf) cancelAnimationFrame(prevRaf);
     el.dataset.val = String(to);
     if (from === to) {
-      el.textContent = String(to);
+      el.textContent = format(to);
       delete el.dataset.numRaf;
       return;
     }
@@ -517,23 +521,23 @@ export class MobileHud {
     const frame = (now: number) => {
       const t = Math.min(1, (now - start) / duration);
       const eased = t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
-      el.textContent = String(Math.round(from + (to - from) * eased));
+      el.textContent = format(from + (to - from) * eased);
       if (t < 1 && el.isConnected) el.dataset.numRaf = String(requestAnimationFrame(frame));
       else {
-        el.textContent = String(to);
+        el.textContent = format(to);
         delete el.dataset.numRaf;
       }
     };
     el.dataset.numRaf = String(requestAnimationFrame(frame));
   }
 
-  private spawnFloat(row: HTMLElement, delta: number, tone: string, isHarm: boolean): void {
+  private spawnFloat(row: HTMLElement, deltaText: string, tone: string, isHarm: boolean): void {
     const slot = row.querySelector('.stat-float-slot') as HTMLElement | null;
     if (!slot) return;
     const el = document.createElement('span');
     const cls = isHarm ? 'tone-cinnabar' : tone === 'safe' ? 'tone-cinnabar-safe' : tone === 'arcane' ? 'tone-indigo' : 'tone-ink';
     el.className = `delta-pop ${cls}`;
-    el.textContent = delta > 0 ? `+${delta}` : String(delta);
+    el.textContent = deltaText;
     slot.appendChild(el);
     const anim = el.animate(
       [{ transform: 'translate3d(0, 4px, 0)', opacity: 0 }, { transform: 'translate3d(0, -2px, 0)', opacity: 1, offset: 0.16 }, { transform: 'translate3d(0, -8px, 0)', opacity: 1, offset: 0.55 }, { transform: 'translate3d(0, -16px, 0)', opacity: 0 }],
@@ -710,8 +714,7 @@ export class MobileHud {
     const host = document.getElementById('m-panel-area');
     if (!host) return;
     const reg = this.engine.reg;
-    const node = this.engine.currentNode();
-    const w = node.world;
+    const w = this.engine.currentNode().world;
 
     const u = state.unlockedHud;
     const intel = u.environment
@@ -749,7 +752,7 @@ export class MobileHud {
     const mapSection = u.map
       ? `<section class="m-panel-section" data-hud-module="map">
           <h2 class="m-view-caption">${escapeHtml(reg.t('ui.hud.panel_exits'))}</h2>
-          <div class="exit-list" id="m-exit-list"></div>
+          <div class="loc-directory" id="m-exit-list"></div>
         </section>`
       : '';
 
@@ -774,67 +777,8 @@ export class MobileHud {
 
     const listHost = host.querySelector<HTMLElement>('#m-exit-list');
     if (!listHost || !w) return;
-    const placeholderSet = new Set(this.engine.placeholderExits(node));
-    for (const ex of w.exits) {
-      if (placeholderSet.has(ex)) {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'exit-row is-travel is-placeholder';
-        const statusText = ex.statusKey ? reg.t(ex.statusKey) : reg.t('world.exitStatus.open');
-        btn.innerHTML = `<span class="exit-name">${escapeHtml(reg.t(ex.labelKey))}</span><span class="exit-tag tag-open">${iconMarkup({ name: 'arrow-right', size: 12 })}<span>${escapeHtml(statusText)}</span></span>`;
-        btn.addEventListener('click', () => {
-          if (ex.placeholderKey) this.engine.dispatch({ type: 'PLACEHOLDER_EXIT', placeholderKey: ex.placeholderKey });
-          this.setView('action');
-        });
-        listHost.appendChild(btn);
-        continue;
-      }
-      const condOk = ex.condition ? evaluateCondition(ex.condition, { state, reg: this.engine.reg }) : true;
-      const labelHtml = ex.richLabelKey ? renderInlineRichHtml(reg, reg.t(ex.richLabelKey)) : escapeHtml(reg.t(ex.labelKey));
-      const travelable =
-        (state.unlockedHud.map || state.phase === 'world') &&
-        !!ex.targetNodeId &&
-        ex.targetNodeId !== node.id &&
-        condOk &&
-        this.engine.travelableExits(node).some((e) => e === ex);
-      if (travelable && ex.targetNodeId) {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'exit-row is-travel';
-        const statusText = ex.statusKey ? reg.t(ex.statusKey) : reg.t('world.exitStatus.open');
-        const polluted = isExitPolluted(ex.targetNodeId);
-        btn.innerHTML = `<span class="exit-name">${labelHtml}</span><span class="exit-tag ${polluted ? 'tag-polluted' : 'tag-open'}">${iconMarkup({ name: 'arrow-right', size: 12 })}<span>${escapeHtml(statusText)}</span></span>`;
-        btn.addEventListener('click', () => {
-          this.engine.dispatch({ type: 'TRAVEL', nodeId: ex.targetNodeId! });
-          this.setView('action');
-        });
-        listHost.appendChild(btn);
-      } else {
-        const row = document.createElement('div');
-        row.className = 'exit-row is-locked';
-        row.setAttribute('aria-disabled', 'true');
-        const lockedText = ex.statusKey ? reg.t(ex.statusKey) : reg.t('world.exitStatus.fog_blocked');
-        const openStatus = ex.statusKey === 'world.exitStatus.open';
-        row.innerHTML = `<span class="exit-name">${labelHtml}</span><span class="exit-tag${openStatus ? ' tag-open' : ''}">${iconMarkup({ name: openStatus ? 'arrow-right' : 'lock', size: 12 })}<span>${escapeHtml(lockedText)}</span></span>`;
-        listHost.appendChild(row);
-      }
-    }
-
-    let riSection = host.querySelector('#m-region-intel-section');
-    const inArea = state.unlockedHud.map && (state.locationId === 'dorm_hub' || state.locationId === 'dorm_hall' || state.locationId === 'dorm_outskirts');
-    if (inArea) {
-      if (!riSection) {
-        riSection = document.createElement('section');
-        riSection.id = 'm-region-intel-section';
-        riSection.className = 'm-panel-section m-subsection';
-        riSection.innerHTML = '<div class="region-intel-list"></div>';
-        host.appendChild(riSection);
-      }
-      const box = riSection.querySelector('.region-intel-list');
-      if (box) box.innerHTML = renderRegionIntelListHtml(this.engine, state.locationId);
-    } else if (riSection) {
-      riSection.remove();
-    }
+    listHost.innerHTML = renderLocationDirectoryHtml(this.engine, state);
+    bindLocationDirectory(listHost, this.engine, () => this.setView('action'));
   }
 
   private buildPackGridHtml(_inventory: Record<string, number>): string {

@@ -1,5 +1,6 @@
 import { I18n, type I18nParams, type LocaleMessages } from './i18n';
 import type {
+  CgSceneDef,
   EventNode,
   ItemDef,
   ScavengePoolDef,
@@ -54,6 +55,7 @@ export class ContentRegistry {
   readonly items = new Registry<ItemDef>('item');
   readonly tags = new Registry<TagDef>('tag');
   readonly nodes = new Registry<EventNode>('node');
+  readonly cgScenes = new Registry<CgSceneDef>('cg');
   readonly triggers = new Registry<TriggerDef>('trigger');
   readonly npcs = new Registry<NpcDefinition>('npc');
   readonly glossary = new Registry<GlossaryEntry>('glossary');

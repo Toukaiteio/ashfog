@@ -33,7 +33,7 @@ const EXTRA_HIGHLIGHTS: ReadonlyArray<readonly [string, EntityType, string?]> = 
   ['魔力回路', 'term'],
   ['魔法阵', 'term'],
   ['净化草', 'item'],
-  ['清雾药剂', 'item'],
+  ['恢复药剂', 'item'],
   ['医用蒸馏水', 'item'],
   ['纯净魔力结晶', 'item'],
   ['魔石碎屑', 'item'],
