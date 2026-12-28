@@ -5,6 +5,40 @@ import type { ExploreCardDefV2, ExploreChoiceDef, RegionDayModifier, TraitId } f
 import { ARCHETYPE_SPELLS, EXPLORE_REGION_IDS, LORE_FRAGMENT_SETS, isSpellUnlocked, regionMetaById } from './config';
 import { EXPLORE_CARDS_V2 } from './cardsSeed';
 import { grantLoreFragment, recordEnemyClue, recordEnemyEncounter } from './npcEco';
+import { getEffectiveCorruptionForPenalty } from '../equipment';
+import { applyExploreRoundStartBuffs } from '../party';
+
+interface RegionActionStart {
+  choiceId: string;
+  time: number;
+  exploration: number;
+  stats: Record<string, number>;
+  inventory: Record<string, number>;
+}
+
+export interface RegionActionResult {
+  choiceId: string;
+  minutes: number;
+  explorationBefore: number;
+  explorationAfter: number;
+  statChanges: Record<string, number>;
+  itemChanges: Record<string, number>;
+}
+
+// 只记录玩家可见的属性，避免把隐藏属性或自动重算的负重当作行动奖惩。
+function regionStats(s: GameState): Record<string, number> {
+  const { hp, aether, corruption, hunger, thirst, nutrition } = s.stats;
+  return { hp, aether, corruption, hunger, thirst, nutrition, outerwear: s.equipment.outerwear?.durability ?? 0 };
+}
+
+function changedValues(before: Record<string, number>, after: Record<string, number>): Record<string, number> {
+  const changes: Record<string, number> = {};
+  for (const id of new Set([...Object.keys(after), ...Object.keys(before)])) {
+    const delta = Number(((after[id] ?? 0) - (before[id] ?? 0)).toFixed(4));
+    if (delta !== 0) changes[id] = delta;
+  }
+  return changes;
+}
 
 export interface ExploreDeckStateV2 {
   /** 区域 ID（region 模式）或特殊模式标识 */
@@ -20,6 +54,14 @@ export interface ExploreDeckStateV2 {
   resultItems: string[];
   /** 额外提示（如探索度 50%/100% 奖励、特质解锁提示） */
   resultNotes: string[];
+  /** 仅区域探索使用。遭遇战跨越多条指令，结算前保留选择时的数值。 */
+  actionStart?: RegionActionStart;
+  actionResult?: RegionActionResult;
+  /** 只预览实际队首。换事件清除预览，免费机会和近路则按趟保存。 */
+  ahead?: { cardId: string; source: 'warning' | 'scout'; cost: number };
+  warningUsed?: boolean;
+  mistGuideUsed?: boolean;
+  shortcutUsed?: boolean;
   /** 撤离/前往下一个节点：点击 [ 继续 ] 时执行 */
   pendingGotoNodeId: string | null;
   /** 是否因选项触发了卡内战斗（战斗结束后回填 resultText） */
@@ -78,19 +120,20 @@ export function isNoahAwake(s: GameState): boolean {
   return Boolean(noah?.isCompanion && noah.status === 'normal' && !noah.permanentlyRemoved);
 }
 
+const SHORT_STAVES = ['wooden_stick', 'reinforced_stick', 'glimmer_staff'];
+
 /** 选项是否满足条件 */
 export function choiceAllowedV2(s: GameState, choice: ExploreChoiceDef): boolean {
   const cond = choice.condition;
   if (!cond) return true;
-  if (cond.itemId && (s.inventory[cond.itemId] ?? 0) <= 0) return false;
+  if (cond.itemId === 'wooden_stick') {
+    // 工具可直接用手中的短杖，消耗材料仍需逐件检查背包。
+    if (!SHORT_STAVES.some((id) => (s.inventory[id] ?? 0) > 0 || s.equipment.hand?.itemId === id)) return false;
+  } else if (cond.itemId && (s.inventory[cond.itemId] ?? 0) <= 0) return false;
   if (cond.equipSlotItemId) {
     const eq = s.equipment?.[cond.equipSlotItemId.slot as keyof typeof s.equipment];
-    // 短杖系列通用替代（加固短杖 / 微光导棍可替代包铁短杖功能）
-    if (eq?.itemId !== cond.equipSlotItemId.itemId) {
-      if (cond.equipSlotItemId.itemId === 'wooden_stick' && (eq?.itemId === 'reinforced_stick' || eq?.itemId === 'glimmer_staff')) {
-        // 兼容短杖改件
-      } else return false;
-    }
+    const required = cond.equipSlotItemId.itemId;
+    if (eq?.itemId !== required && !(required === 'wooden_stick' && eq && SHORT_STAVES.includes(eq.itemId))) return false;
   }
   const { actives, passive } = equippedArchetypes(s);
   if (cond.equippedSpellId && !actives.includes(cond.equippedSpellId)) return false;
@@ -122,6 +165,9 @@ export function choiceAllowedV2(s: GameState, choice: ExploreChoiceDef): boolean
 
 /** 判断卡片自身门槛是否允许进入候选（权重条件与硬条件分开处理） */
 function cardHardConditionMet(s: GameState, card: ExploreCardDefV2): boolean {
+  if (card.onceFlag && s.player.flags[card.onceFlag]) return false;
+  if (card.harvestKey && Number(s.player.flags[card.harvestKey] ?? 0) > currentDay(s)) return false;
+  if (card.id === 'os_lina_supply_run' && s.npcs.lina?.permanentlyRemoved) return false;
   const cond = card.condition;
   if (!cond) return true;
   if (cond.requiresFlag && !s.player.flags[cond.requiresFlag]) return false;
@@ -131,12 +177,12 @@ function cardHardConditionMet(s: GameState, card: ExploreCardDefV2): boolean {
     if (cond.requiresNoahComa && !isNoahComaPresent(s)) return false;
     if (!cond.requiresNoahComa && isNoahComaPresent(s)) return false;
   }
-  if (card.onceFlag && s.player.flags[card.onceFlag]) return false;
   return true;
 }
 
-function cardWeight(s: GameState, card: ExploreCardDefV2, modifier: RegionDayModifier): number {
+function cardWeight(s: GameState, card: ExploreCardDefV2, modifier: RegionDayModifier, corruptionOverride?: number): number {
   let w = card.weight;
+  const corruption = corruptionOverride ?? (s.stats.corruption ?? 0);
   const cond = card.condition;
   if (cond?.maxOuterwearDurability !== undefined) {
     const dur = s.equipment?.outerwear?.durability ?? 100;
@@ -147,10 +193,7 @@ function cardWeight(s: GameState, card: ExploreCardDefV2, modifier: RegionDayMod
     if (weightRatio(s) >= cond.minWeightRatio) w = Math.max(w, 6) * 4;
     else return 0;
   }
-  if (cond?.minPollution !== undefined && card.id !== 'common_ear_ringing') {
-    if ((s.stats.corruption ?? 0) >= cond.minPollution) w = Math.max(w, 5) * 3;
-    else return 0;
-  }
+  if (cond?.minPollution !== undefined && corruption < cond.minPollution) return 0;
   if (card.minTimePhase && timePhase(s.time) !== card.minTimePhase) {
     // 夜晚限定卡白天也能出现但权重极低；反之白天卡夜晚权重略降
     if (timePhase(s.time) === 'night' && card.minTimePhase === 'night') return 0;
@@ -158,33 +201,34 @@ function cardWeight(s: GameState, card: ExploreCardDefV2, modifier: RegionDayMod
   }
   if (card.kind === 'encounter' && modifier === 'high_threat') w = Math.round(w * 1.7);
   if (card.kind === 'event' && modifier === 'rich_loot') w = Math.round(w * 1.5);
-  if (card.kind === 'anomaly' && modifier === 'dense_fog') w = Math.round(w * 1.5);
+  if (modifier === 'dense_fog') {
+    if (card.kind === 'anomaly') w *= 0.6;
+    if (card.tags.includes('线索') || card.choices.some((c) => c.effects.fragmentId)) w *= 2;
+  }
   if (card.tags.includes('线索') && modifier === 'rare_trace') w = Math.round(w * 2);
   return w;
 }
 
-function drawWeighted(ids: string[], s: GameState, modifier: RegionDayModifier, rng: () => number, exclude: Set<string>): string | null {
+function drawWeighted(ids: string[], s: GameState, modifier: RegionDayModifier, rng: () => number, exclude: Set<string>, corruptionOverride?: number): string | null {
   const pool = ids.filter((id) => {
     if (exclude.has(id)) return false;
     const c = cardById(id);
     return c ? cardHardConditionMet(s, c) : false;
   });
   if (pool.length === 0) return null;
-  const weights = pool.map((id) => cardWeight(s, cardById(id)!, modifier));
+  const weights = pool.map((id) => cardWeight(s, cardById(id)!, modifier, corruptionOverride));
   const total = weights.reduce((a, b) => a + b, 0);
-  if (total <= 0) {
-    return pool[0];
-  }
+  if (total <= 0) return null;
   let roll = rng() * total;
   for (let i = 0; i < pool.length; i++) {
     roll -= weights[i];
-    if (roll <= 0) return pool[i];
+    if (roll < 0) return pool[i];
   }
-  return pool[pool.length - 1];
+  return null;
 }
 
 /** 组装单趟 6~7 张卡堆：隐藏线索(1~2) + 地区专属(3~4) + 通用(2) + 尾卡(1) */
-export function buildDeckV2(regionId: string, s: GameState, rng: () => number, modifier: RegionDayModifier): ExploreDeckStateV2 {
+export function buildDeckV2(regionId: string, s: GameState, rng: () => number, modifier: RegionDayModifier, corruptionOverride?: number): ExploreDeckStateV2 {
   const deck: string[] = [];
   const exclude = new Set<string>();
   const runCount = (s.exploreRunCount ?? 0) + 1;
@@ -224,26 +268,29 @@ export function buildDeckV2(regionId: string, s: GameState, rng: () => number, m
     exclude.add(pick);
   }
 
-  let guard = 0;
-  while (deck.length < regionCount && guard < 30) {
-    guard += 1;
-    const poolIds = regionCandidates.map((c) => c.id);
-    const id = drawWeighted(poolIds, s, modifier, rng, exclude);
+  // 拿过油纸包里的残页后，回外围就能照着线索找到门廊。
+  if (regionId === 'dorm_outskirts' && s.loreFragments.includes('frag_patrol_1') && !s.loreFragments.includes('frag_patrol_2')) {
+    deck.push('os_porch_note');
+    exclude.add('os_porch_note');
+  }
+  const poolIds = regionCandidates.map((c) => c.id);
+  while (deck.length < regionCount) {
+    const id = drawWeighted(poolIds, s, modifier, rng, exclude, corruptionOverride);
     if (!id) break;
     deck.push(id);
     exclude.add(id);
+    const harvestKey = cardById(id)?.harvestKey;
+    if (harvestKey) {
+      for (const other of regionCandidates) {
+        if (other.harvestKey === harvestKey) exclude.add(other.id);
+      }
+    }
   }
 
-  // 3. 通用卡槽 2 张（状态动态加权 + 污染 >= 55 混入耳边的重音）
-  const commonCards = EXPLORE_CARDS_V2.filter((c) => c.pool === 'common' && c.id !== 'common_ear_ringing').map((c) => c.id);
-  if ((s.stats.corruption ?? 0) >= 55 && !exclude.has('common_ear_ringing')) {
-    deck.push('common_ear_ringing');
-    exclude.add('common_ear_ringing');
-  }
-  guard = 0;
-  while (exclude.size - (deck.includes('common_ear_ringing') ? 1 : 0) >= 0 && deck.length < regionCount + 2 && guard < 30) {
-    guard += 1;
-    const id = drawWeighted(commonCards, s, modifier, rng, exclude);
+  // 3. 耳鸣和其他异常一样参加抽取，不再占用必出槽位。
+  const commonCards = EXPLORE_CARDS_V2.filter((c) => c.pool === 'common').map((c) => c.id);
+  while (deck.length < regionCount + 2) {
+    const id = drawWeighted(commonCards, s, modifier, rng, exclude, corruptionOverride);
     if (!id) break;
     deck.push(id);
     exclude.add(id);
@@ -278,14 +325,14 @@ export function buildDeckV2(regionId: string, s: GameState, rng: () => number, m
 }
 
 /** 组装驻地突发小牌组（1~3 张） */
-export function buildFootholdDeck(s: GameState, rng: () => number): ExploreDeckStateV2 {
+export function buildFootholdDeck(s: GameState, rng: () => number, corruptionOverride?: number): ExploreDeckStateV2 {
   const pool = EXPLORE_CARDS_V2.filter((c) => c.pool === 'foothold' && cardHardConditionMet(s, c)).map((c) => c.id);
   const picked: string[] = [];
   const exclude = new Set<string>();
   const dark = s.vigilLight === 'dark';
   const count = dark ? 3 : s.vigilLight === 'dim' ? 2 : 1;
   for (let i = 0; i < count && i < pool.length; i++) {
-    const id = drawWeighted(pool, s, 'normal', rng, exclude);
+    const id = drawWeighted(pool, s, 'normal', rng, exclude, corruptionOverride);
     if (id) {
       picked.push(id);
       exclude.add(id);
@@ -373,6 +420,42 @@ export function effectiveSpellMpCost(s: GameState, baseMp: number): number {
   return Math.max(2, baseMp - (hasTrait(s, 'mana_focus') ? 2 : 0));
 }
 
+/** 与行动结算共用耗时，遭遇战没有固定的探索耗时。 */
+export function explorationMinutes(s: GameState, choice: ExploreChoiceDef): number {
+  if (choice.effects.startEncounter) return 0;
+  const base = choice.effects.timeMins ?? 0;
+  return base >= 8 && equippedArchetypes(s).passive === 'field_salvage'
+    ? Math.max(3, Math.round(base * 0.8))
+    : Math.round(base);
+}
+
+function ordinaryHazard(card: ExploreCardDefV2): boolean {
+  return (card.pool === 'region' || card.pool === 'common') && !card.onceFlag && !card.isTail &&
+    (card.kind === 'encounter' || card.kind === 'anomaly') &&
+    !card.choices.some((c) => c.effects.gotoNodeId || c.effects.advanceEvacStage);
+}
+
+const SHORTCUT_ID = 'take_shortcut';
+
+function shortcutChoice(regionId: string): ExploreChoiceDef {
+  const patrol = regionId === 'dorm_outskirts';
+  return {
+    id: SHORTCUT_ID,
+    label: patrol ? '走夜巡近路绕开这里' : '沿熟悉的近路绕行',
+    previewTags: [{ label: '本趟一次', tone: 'good' }, { label: '放弃此处收益', tone: 'neutral' }],
+    effects: {
+      resultText: patrol ? '沿墙根认出夜巡留下的路标，你从侧门的小路绕了过去。' : '你沿着记熟的小路绕过了这一段。',
+      timeMins: 3,
+      progressGain: 0,
+    },
+  };
+}
+
+export type RouteOutlook =
+  | { kind: 'offer'; cost: number; affordable: boolean }
+  | { kind: 'warning' | 'scout'; hint: 'encounter' | 'anomaly' | 'clue' | 'supplies' | 'quiet'; cost: number }
+  | { kind: 'unknown' };
+
 /** 撤离阶段对应的下一张连续剧情卡 */
 export function storyCardForEvacStep(step: number): string | null {
   switch (step) {
@@ -394,7 +477,55 @@ export class ExploreDeckEngineV2 {
   currentCard(): ExploreCardDefV2 | null {
     const st = this.state;
     if (!st?.currentCardId) return null;
-    return cardById(st.currentCardId) ?? null;
+    const card = cardById(st.currentCardId);
+    if (!card) return null;
+    if (st.mode !== 'region' || !ordinaryHazard(card)) return card;
+    const exploration = this.engine.store.getState().regionIntel[st.regionId]?.exploration ?? 0;
+    const usedHere = st.actionResult?.choiceId === SHORTCUT_ID;
+    if (!usedHere && (st.shortcutUsed || exploration < 100 || st.resultText)) return card;
+    return { ...card, choices: [...card.choices, shortcutChoice(st.regionId)] };
+  }
+
+  /** 展示和施法只看已排好的下一处，不再抽取，也不把隐藏内容传给界面。 */
+  routeOutlook(): RouteOutlook | null {
+    const s = this.engine.store.getState();
+    const st = s.exploreDeckV2;
+    if (st?.mode !== 'region' || !st.resultText || st.pendingGotoNodeId || st.pendingCombat || s.combat || !st.queue.length) return null;
+    const next = cardById(st.queue[0]);
+    if (!next || next.pool === 'hidden' || next.pool === 'story' || next.kind === 'landmark' || next.onceFlag) {
+      return { kind: 'unknown' };
+    }
+    if (st.ahead?.cardId === next.id) {
+      const choices = next.choices.filter((c) => choiceAllowedV2(s, c));
+      const hint = next.kind === 'encounter' || next.kind === 'anomaly' ? next.kind
+        : choices.some((c) => c.effects.fragmentId || c.effects.clueEnemyId) ? 'clue'
+        : choices.some((c) => c.effects.loot?.length) ? 'supplies' : 'quiet';
+      return { kind: st.ahead.source, hint, cost: st.ahead.cost };
+    }
+    if (!s.learnedSpells.includes('glimmer_scout')) return null;
+    const outdoorNight = regionMetaById(st.regionId)?.indoor === false && timePhase(s.time) === 'night';
+    const free = !st.mistGuideUsed && (outdoorNight || st.dayModifier === 'dense_fog');
+    const cost = free ? 0 : effectiveSpellMpCost(s, 6);
+    return { kind: 'offer', cost, affordable: (s.stats.aether ?? 0) >= cost };
+  }
+
+  scout(): boolean {
+    const st = this.state;
+    const offer = this.routeOutlook();
+    if (!st || offer?.kind !== 'offer' || !offer.affordable) return false;
+    this.engine.store.mutate((s) => {
+      const deck = s.exploreDeckV2!;
+      deck.ahead = { cardId: deck.queue[0], source: 'scout', cost: offer.cost };
+      if (offer.cost === 0) deck.mistGuideUsed = true;
+    });
+    if (offer.cost > 0) this.engine.effects.dispatch([{ type: 'modifyStat', target: 'aether', delta: -offer.cost }]);
+    this.engine.bus.emit('MAGIC_CAST', {});
+    return true;
+  }
+
+  retreatMinutes(): number {
+    if (!this.state?.tainted) return 5;
+    return hasTrait(this.engine.store.getState(), 'route_savvy') ? 4 : 10;
   }
 
   inResult(): boolean {
@@ -419,11 +550,12 @@ export class ExploreDeckEngineV2 {
     // 若当前已在该区域的卡堆且尚未完成则保持现场（保存再进入由 state 恢复）
     if (s.exploreDeckV2 && s.exploreDeckV2.mode === 'region' && s.exploreDeckV2.regionId === regionId) return;
     const modifier = s.npcDynamic.hallScoutingByRegion?.[regionId] ?? 'normal';
-    const deck = buildDeckV2(regionId, s, () => this.engine.rng.next(), modifier);
+    const deck = buildDeckV2(regionId, s, () => this.engine.rng.next(), modifier, getEffectiveCorruptionForPenalty(this.engine.reg, s));
     this.engine.store.mutate((st) => {
       st.exploreDeckV2 = deck;
       st.exploreRunCount = (st.exploreRunCount ?? 0) + 1;
     });
+    applyExploreRoundStartBuffs(this.engine.store.getState(), this.engine.rng, (fx) => this.engine.effects.dispatch(fx));
     this.engine.bus.emit('EXPLORE_CARD_ADVANCED', {});
   }
 
@@ -431,7 +563,7 @@ export class ExploreDeckEngineV2 {
   openFootholdDeck(): boolean {
     const s = this.engine.store.getState();
     if (s.combat) return false;
-    const deck = buildFootholdDeck(s, () => this.engine.rng.next());
+    const deck = buildFootholdDeck(s, () => this.engine.rng.next(), getEffectiveCorruptionForPenalty(this.engine.reg, s));
     if (!deck.currentCardId) return false;
     this.engine.store.mutate((st) => {
       st.exploreDeckV2 = deck;
@@ -467,16 +599,27 @@ export class ExploreDeckEngineV2 {
     const s = this.engine.store.getState();
     if (!choiceAllowedV2(s, choice)) return false;
 
-    const fx = choice.effects;
-    // 快速拆拣被动：翻找耗时缩短 20%，概率额外翻出轻零件
-    const passiveEff = equippedArchetypes(s).passive;
-    let effectiveFx = fx;
-    if (passiveEff === 'field_salvage' && fx.timeMins && fx.timeMins >= 8) {
-      effectiveFx = { ...fx, timeMins: Math.max(3, Math.round(fx.timeMins * 0.8)) };
+    if (st.mode === 'region') {
+      // Store 返回的是实时对象，必须在时间推进、被动和战斗生效前拷贝数值。
+      const start: RegionActionStart = {
+        choiceId,
+        time: s.time,
+        exploration: s.regionIntel[st.regionId]?.exploration ?? 0,
+        stats: regionStats(s),
+        inventory: { ...s.inventory },
+      };
+      this.engine.store.mutate((state) => { state.exploreDeckV2!.actionStart = start; });
     }
-    const effChoice: ExploreChoiceDef = { ...choice, effects: effectiveFx };
-    let bonusSalvageLoot: { itemId: string; count: number } | undefined;
-    const effects = choiceEffectsToEffectList(effChoice, s);
+
+    const fx = choice.effects;
+    const passiveEff = equippedArchetypes(s).passive;
+    // 只减轻普通探索的正向雾蚀；剧情、净化及装备加成仍走原结算。
+    const effectiveFx = {
+      ...fx,
+      timeMins: explorationMinutes(s, choice),
+      pollution: st.mode === 'region' && fx.pollution && fx.pollution > 0 ? fx.pollution * 0.5 : fx.pollution,
+    };
+    const effects = choiceEffectsToEffectList({ ...choice, effects: effectiveFx }, s);
     if (passiveEff === 'field_salvage' && fx.loot && fx.loot.length > 0 && this.engine.rng.next() < 0.45) {
       const bonusItem = this.engine.rng.next() < 0.5 ? 'mat_metal' : 'mat_dust';
       effects.push({ type: 'addItem', itemId: bonusItem, count: 1 });
@@ -509,7 +652,7 @@ export class ExploreDeckEngineV2 {
       if (fx.setFlags) {
         // 已包含在 effects 中
       }
-      this.applyPostEffects(card, choice, fx, injectIds, false);
+      this.applyPostEffects(card, fx, injectIds, false);
       this.engine.combat.start(fx.startEncounter.enemyId, 0, {
         distance: fx.startEncounter.startDistance,
         poisePenalty: fx.startEncounter.enemyPoisePenalty,
@@ -520,16 +663,45 @@ export class ExploreDeckEngineV2 {
     }
 
     this.engine.effects.dispatch(effects);
-    this.applyPostEffects(card, choice, bonusSalvageLoot ? { ...fx, loot: [...(fx.loot ?? []), bonusSalvageLoot] } : fx, injectIds, true);
+    this.applyPostEffects(card, fx, injectIds, true);
     return true;
   }
 
-  private applyPostEffects(card: ExploreCardDefV2, _choice: ExploreChoiceDef, fxOverride: ExploreChoiceDef['effects'], injectIds: string[], finalizeResult: boolean): void {
-    const fx = fxOverride;
+  private applyPostEffects(card: ExploreCardDefV2, fx: ExploreChoiceDef['effects'], injectIds: string[], finalizeResult: boolean): void {
     const engine = this.engine;
+    const st = this.state;
+    const notes: string[] = [];
+    let nextQueueOverride: string[] | null = null;
+    if (st?.mode === 'region') {
+      const key = card.harvestKey;
+      if (key && fx.regrowDays) {
+        const readyDay = currentDay(engine.store.getState()) + fx.regrowDays;
+        engine.effects.dispatch([{ type: 'setFlag', key, value: readyDay }]);
+        notes.push(engine.reg.t('explore.deck.regrow', { day: readyDay }));
+      }
+      const followUp = fx.followUpCardId ? cardById(fx.followUpCardId) : undefined;
+      if (followUp && followUp.id !== card.id && followUp.regionIds?.includes(st.regionId) && cardHardConditionMet(engine.store.getState(), followUp)) {
+        nextQueueOverride = [followUp.id];
+      }
+    }
 
     if (fx.noahCorruption) engine.simulation.modifyNoahCorruption(fx.noahCorruption);
-    if (fx.fragmentId) grantLoreFragment(engine, fx.fragmentId);
+    if (fx.fragmentId && !engine.store.getState().loreFragments.includes(fx.fragmentId)) {
+      const fragmentId = fx.fragmentId;
+      grantLoreFragment(engine, fragmentId);
+      const set = LORE_FRAGMENT_SETS.find((entry) => entry.fragmentIds.includes(fragmentId));
+      if (set?.setId === 'set_night_patrol' && st?.mode === 'region') {
+        const flags = engine.store.getState().player.flags;
+        if (flags[`lore_${set.setId}_ready`]) {
+          notes.push(engine.reg.t('explore.deck.patrol_complete'));
+          if (st.regionId === set.targetRegionId && !flags[`${set.unlockCardId}_done`]) {
+            nextQueueOverride = [set.unlockCardId, ...(nextQueueOverride ?? [])];
+          }
+        } else {
+          notes.push(engine.reg.t(fragmentId === 'frag_patrol_1' ? 'explore.deck.patrol_porch' : 'explore.deck.patrol_wall'));
+        }
+      }
+    }
     if (fx.clueEnemyId || fx.startEncounter) {
       const target = fx.clueEnemyId ?? fx.startEncounter?.enemyId;
       if (target) recordEnemyClue(engine, target, fx.clueCount ?? 1);
@@ -540,7 +712,6 @@ export class ExploreDeckEngineV2 {
     if (fx.grantTrait) this.grantPlayerTrait(fx.grantTrait);
 
     // 非战斗即时处理 / 撤离卡推进
-    let nextQueueOverride: string[] | null = null;
     if (fx.advanceEvacStage) {
       const nextStep = fx.advanceEvacStage;
       engine.store.mutate((st) => {
@@ -556,7 +727,7 @@ export class ExploreDeckEngineV2 {
     }
 
     if (finalizeResult) {
-      this.finalizeCardResult(card, fx.resultText, fx.loot ?? [], fx.progressGain, nextQueueOverride, fx.gotoNodeId ?? null, injectIds);
+      this.finalizeCardResult(card, fx.resultText, fx.loot ?? [], fx.progressGain, nextQueueOverride, fx.gotoNodeId ?? null, injectIds, notes);
     } else if (injectIds.length > 0) {
       engine.store.mutate((st) => {
         const d = st.exploreDeckV2;
@@ -585,11 +756,11 @@ export class ExploreDeckEngineV2 {
     nextQueueOverride: string[] | null,
     gotoNodeId: string | null,
     injectIds: string[],
+    notes: string[] = [],
   ): void {
     const engine = this.engine;
     const st = this.state;
     if (!st) return;
-    const notes: string[] = [];
     const itemsShown = loot.map((l) => l.itemId);
 
     // 冷却记录
@@ -614,14 +785,18 @@ export class ExploreDeckEngineV2 {
         { type: 'updateRegionIntel', regionId: st.regionId, intelLevel: 'visited', exploration: nextProg },
       ]);
       if (meta) {
+        if (curProg < 25 && nextProg >= 25) {
+          notes.push(engine.reg.t('explore.deck.local_intel', { findings: meta.findings, risk: meta.risk }));
+        }
         if (curProg < 50 && nextProg >= 50) {
           engine.effects.dispatch(meta.fiftySupply.map((i) => ({ type: 'addItem', itemId: i.itemId, count: i.count }) as Effect));
           itemsShown.push(...meta.fiftySupply.map((i) => i.itemId));
-          notes.push('翻找过的地方越来越多了。补给已经放进包里。');
+          notes.push(engine.reg.t('explore.deck.supply'));
         }
+        if (curProg < 75 && nextProg >= 75) notes.push(engine.reg.t('explore.deck.warning_unlock'));
         if (curProg < 100 && nextProg >= 100) {
           if (meta.trait) this.grantPlayerTrait(meta.trait);
-          notes.push(st.regionId.length % 2 === 0 ? '这里已经没有什么东西了。' : '能翻的地方都已经翻完了。');
+          notes.push(engine.reg.t(st.regionId === 'dorm_outskirts' ? 'explore.deck.patrol_unlock' : 'explore.deck.shortcut_unlock'));
           if (meta.traitName) notes.push(`获得随身特质「${meta.traitName}」：${meta.traitDesc ?? ''}`);
         }
       }
@@ -636,14 +811,41 @@ export class ExploreDeckEngineV2 {
       if (!d.pendingCombat) {
         d.done += 1;
       }
+      if (injectIds.length > 0) d.queue = this.spliceInject(d.queue, injectIds, d.injected);
       if (nextQueueOverride) {
-        d.queue = [...nextQueueOverride, ...d.queue.filter((id) => !nextQueueOverride!.includes(id))];
-      } else if (injectIds.length > 0) {
-        d.queue = this.spliceInject(d.queue, injectIds, d.injected);
+        d.queue = [...nextQueueOverride, ...d.queue.filter((id) => !nextQueueOverride.includes(id))];
+      }
+      if (d.mode === 'region') {
+        // 同一块花坛只采一次，已排入队列但失效的事件也不能用来预览或领奖。
+        d.queue = d.queue.filter((id) => {
+          const queued = cardById(id);
+          return queued && cardHardConditionMet(s, queued);
+        });
+        d.total = d.done + d.queue.length;
+        if (d.actionStart?.choiceId === SHORTCUT_ID) d.shortcutUsed = true;
+        delete d.ahead;
+        const next = cardById(d.queue[0]);
+        if (!gotoNodeId && next && ordinaryHazard(next) && !d.warningUsed && (s.regionIntel[d.regionId]?.exploration ?? 0) >= 75) {
+          d.ahead = { cardId: next.id, source: 'warning', cost: 0 };
+          d.warningUsed = true;
+        }
       }
       d.resultText = resultText;
       d.resultItems = dedupItems;
       d.resultNotes = notes;
+      const start = d.actionStart;
+      if (d.mode === 'region' && start) {
+        // 在被动掉落、堆叠上限、战斗与区域里程碑都已结算后取差值，不重复发放物品。
+        d.actionResult = {
+          choiceId: start.choiceId,
+          minutes: s.time - start.time,
+          explorationBefore: start.exploration,
+          explorationAfter: s.regionIntel[d.regionId]?.exploration ?? 0,
+          statChanges: changedValues(start.stats, regionStats(s)),
+          itemChanges: changedValues(start.inventory, s.inventory),
+        };
+        delete d.actionStart;
+      }
       d.pendingGotoNodeId = gotoNodeId;
       d.pendingCombat = false;
     });
@@ -673,6 +875,8 @@ export class ExploreDeckEngineV2 {
       d.resultText = null;
       d.resultItems = [];
       d.resultNotes = [];
+      delete d.actionResult;
+      delete d.ahead;
       d.pendingGotoNodeId = null;
       d.total = d.done + d.queue.length + (next ? 1 : 0);
     });
@@ -761,7 +965,8 @@ export class ExploreDeckEngineV2 {
     if (!st) return { ok: false };
     if (this.engine.store.getState().combat) return { ok: false };
     const s = this.engine.store.getState();
-    const timeCost = st.tainted ? (hasTrait(s, 'route_savvy') ? 4 : 10) : 5;
+    if (st.mode === 'region' && (st.pendingGotoNodeId || st.pendingCombat || st.actionStart)) return { ok: false };
+    const timeCost = this.retreatMinutes();
     this.engine.effects.dispatch([{ type: 'advanceTime', minutes: timeCost }]);
     const mode = st.mode;
     const regionId = st.regionId;

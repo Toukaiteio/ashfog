@@ -24,7 +24,7 @@ export interface CombatIntent {
   kind: CombatIntentKind;
   /** 展示名（如 扑咬 / 狂暴猛扑 / 低伏逼近），已 i18n 化的纯文本 */
   label: string;
-  /** 预计伤害（攻击/蓄力类） */
+  /** 预计伤害（攻击/蓄力类，已含室外夜间加成，尚未减伤） */
   damage?: number;
   /** 附带雾蚀污染提示 */
   corruption?: number;
@@ -65,7 +65,7 @@ export interface CombatState {
   staggerConsumed: boolean;
   /** 回合雾蚀计数（每满 fogCounterMax 触发环境雾蚀） */
   fogCounter: number;
-  /** 雾蚀触发阈值（入夜缩短） */
+  /** 雾蚀触发阈值（仅室外入夜时缩短） */
   fogCounterMax: number;
   /** 诺亚援护冷却（0 = 就绪；无同行时为 -1） */
   noahSupportCooldown: number;
@@ -138,9 +138,9 @@ export const COMBAT_SPELLS = {
   },
 } as const;
 
-/** 雾蚀压迫：每满 N 回合触发一次环境雾蚀（入夜时缩短阈值） */
-export const FOG_COUNTER_MAX_DEFAULT = 2;
-export const FOG_COUNTER_MAX_NIGHT = 1;
+/** 雾蚀压迫：每满 N 回合触发一次环境雾蚀（仅室外入夜时缩短阈值） */
+export const FOG_COUNTER_MAX_DEFAULT = 4;
+export const FOG_COUNTER_MAX_NIGHT = 3;
 /** 失衡期间伤害加成（+30%） */
 export const STAGGER_DAMAGE_BONUS = 0.3;
 /** 诺亚援护冷却回合数 */

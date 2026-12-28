@@ -37,7 +37,10 @@ export function renderBuffBarHtml(engine: GameEngine): string {
       const remHtml = hours !== null && hours < 24
         ? `<span class="buff-rem">${escapeHtml(formatBuffRemainingShort(reg, hours))}</span>`
         : '';
-      return `<button type="button" class="buff-tag" data-buff-id="${escapeHtml(def.id)}" aria-label="${escapeHtml(reg.t(def.nameKey))}"><span class="buff-name">${escapeHtml(reg.t(def.nameKey))}</span>${remHtml}</button>`;
+      const stacksHtml = (active.stacks ?? 1) > 1
+        ? `<span class="buff-rem">×${active.stacks}</span>`
+        : '';
+      return `<button type="button" class="buff-tag" data-buff-id="${escapeHtml(def.id)}" aria-label="${escapeHtml(reg.t(def.nameKey))}"><span class="buff-name">${escapeHtml(reg.t(def.nameKey))}</span>${stacksHtml}${remHtml}</button>`;
     })
     .join('');
 }

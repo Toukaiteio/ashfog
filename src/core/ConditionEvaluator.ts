@@ -2,6 +2,7 @@ import type { Condition, EventPayloadMap, EventType, GameState } from './types';
 import type { ContentRegistry } from './Registry';
 import { createNpcRuntimeState, isNpcPermanentlyRemoved } from './npc/state';
 import { getTideInfo } from './exploration/tide';
+import { getEffectiveCorruptionForPenalty } from './equipment';
 
 function compare(actual: unknown, op: string, expected: unknown): boolean {
   switch (op) {
@@ -41,9 +42,23 @@ export function evaluateCondition(cond: Condition, ctx: ConditionContext): boole
   if ('all' in cond) return cond.all.every((c) => evaluateCondition(c, ctx));
   if ('any' in cond) return cond.any.some((c) => evaluateCondition(c, ctx));
   if ('not' in cond) return !evaluateCondition(cond.not, ctx);
-  if ('stat' in cond) return compare(state.stats[cond.stat] ?? 0, cond.op, cond.value);
+  if ('stat' in cond) {
+    const value = cond.stat === 'corruption' && event?.type === 'CORRUPTION_CHANGED' && ctx.reg
+      ? getEffectiveCorruptionForPenalty(ctx.reg, state)
+      : state.stats[cond.stat] ?? 0;
+    return compare(value, cond.op, cond.value);
+  }
   if ('hasTag' in cond) return state.tags.includes(cond.hasTag);
   if ('hasItem' in cond) return (state.inventory[cond.hasItem] ?? 0) >= (cond.count ?? 1);
+  if ('hasEquipped' in cond) return Object.values(state.equipment ?? {}).some((item) => item?.itemId === cond.hasEquipped);
+  if ('timedObjective' in cond) {
+    const objective = state.timedObjectives?.[cond.timedObjective];
+    if (!objective) return false;
+    const wantStatus = cond.status ?? 'completed';
+    if (objective.status !== wantStatus) return false;
+    if (cond.completedBy && objective.completedBy !== cond.completedBy) return false;
+    return true;
+  }
   if ('flag' in cond) return compare(state.flags[cond.flag] ?? false, 'eq', cond.equals);
   if ('npcAffection' in cond || 'npcAttitude' in cond) {
     const npcId = 'npcAffection' in cond ? cond.npcAffection : cond.npcAttitude;
@@ -157,6 +172,12 @@ export function explainCondition(
     return evaluateCondition(cond, { state, reg }) ? null : reg.t('ui.reason.unmet');
   }
   if ('npcRemoved' in cond) {
+    return evaluateCondition(cond, { state, reg }) ? null : reg.t('ui.reason.unmet');
+  }
+  if ('hasEquipped' in cond) {
+    return evaluateCondition(cond, { state, reg }) ? null : reg.t('ui.reason.unmet');
+  }
+  if ('timedObjective' in cond) {
     return evaluateCondition(cond, { state, reg }) ? null : reg.t('ui.reason.unmet');
   }
   if ('isCompanion' in cond || 'knowsSpell' in cond || 'regionExploration' in cond || 'cooldownReady' in cond || 'questStatus' in cond) {

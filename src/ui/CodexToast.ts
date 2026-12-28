@@ -6,7 +6,7 @@ import { escapeHtml } from './Modals';
 import { TOAST_SHARDS_SVG } from './icons';
 
 interface QueueItem {
-  kind: 'codex' | 'achievement' | 'quest' | 'recipe';
+  kind: 'codex' | 'achievement' | 'quest' | 'recipe' | 'objective';
   entryId: string;
   isNew: boolean;
   /** 任务提示子类型，决定提示模板（side_new / npc_new / completed） */
@@ -87,6 +87,19 @@ export class CodexToastQueue {
             isNew: action === 'accepted',
             variant,
             key: `quest:${questId}:${action}`,
+          },
+          true,
+        );
+      }),
+      this.engine.bus.on('TIMED_OBJECTIVE_UPDATED', ({ objectiveId, action }) => {
+        if (!this.reg.timedObjectives.tryGet(objectiveId)) return;
+        this.enqueue(
+          {
+            kind: 'objective',
+            entryId: objectiveId,
+            isNew: action === 'accepted',
+            variant: action,
+            key: `objective:${objectiveId}:${action}`,
           },
           true,
         );
@@ -176,6 +189,11 @@ export class CodexToastQueue {
       if (!recipe) { this.pump(); return; }
       accent = QUEST_ACCEPT_ACCENT;
       mainText = this.reg.t('ui.recipe_toast.unlocked', { name: recipe.name });
+    } else if (next.kind === 'objective') {
+      const obj = this.reg.timedObjectives.tryGet(next.entryId);
+      if (!obj) { this.pump(); return; }
+      accent = next.variant === 'completed' ? QUEST_COMPLETE_ACCENT : QUEST_ACCEPT_ACCENT;
+      mainText = this.reg.t(next.variant === 'completed' ? 'objective.toast.completed' : 'objective.toast.accepted', { name: this.reg.t(obj.titleKey) });
     } else {
       const entry = this.reg.glossary.tryGet(next.entryId);
       if (!entry) { this.pump(); return; }
@@ -218,8 +236,10 @@ export class CodexToastQueue {
         ? `data-achievement-id="${escapeHtml(next.entryId)}"`
         : next.kind === 'recipe'
           ? `data-recipe-id="${escapeHtml(next.entryId)}"`
-          : `data-quest-id="${escapeHtml(next.entryId)}"`;
-      const toastClass = next.kind === 'recipe' ? 'is-recipe' : 'is-achievement';
+          : next.kind === 'objective'
+            ? `data-objective-id="${escapeHtml(next.entryId)}"`
+            : `data-quest-id="${escapeHtml(next.entryId)}"`;
+      const toastClass = next.kind === 'recipe' ? 'is-recipe' : next.kind === 'objective' ? 'is-objective' : 'is-achievement';
       host.innerHTML = `<div class="codex-toast ${toastClass}" ${dataAttr} role="status">
         <span class="codex-toast-shards" aria-hidden="true">${TOAST_SHARDS_SVG}</span>
         <span class="codex-toast-body">

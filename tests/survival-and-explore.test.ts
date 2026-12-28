@@ -115,13 +115,25 @@ describe('Buff 续航、诺亚污染条与单照看苏醒机制', () => {
       expect(text).not.toMatch(/降了|提升|数值|-\d|\+\d/);
     }
 
-    // 去大厅：薇拉检查 -> 接取 side_vera_cure，外围情报提升为 rumored
+    // 先问药草，再接着问诺亚，等拿到配方才结算任务。
     engine.dispatch({ type: 'CHOOSE', choiceId: 'hub_go_hall' });
     expect(engine.store.getState().locationId).toBe('dorm_hall');
-    engine.dispatch({ type: 'CHOOSE', choiceId: 'vera_check_noah' });
+    const choices = () => engine.choiceViews().map((v) => v.choice.id);
+    engine.dispatch({ type: 'CHOOSE', choiceId: 'hall_talk_vera' });
+    expect(choices()).toEqual(['vera_intro_ask_doing', 'vera_intro_ask_noah']);
+    engine.dispatch({ type: 'CHOOSE', choiceId: 'vera_intro_ask_doing' });
+    expect(choices()).toEqual(['vera_intro_ask_noah', 'vera_intro_bye']);
+    engine.dispatch({ type: 'CHOOSE', choiceId: 'vera_intro_ask_noah', waitForText: true });
+    expect(engine.store.getState().player.flags.vera_recipe_unlocked).not.toBe(true);
+    expect(engine.store.getState().quests.side_vera_cure).toBeUndefined();
+    engine.dispatch({ type: 'FINISH_CHOICE_TEXT' });
+    expect(engine.store.getState().player.flags.vera_recipe_unlocked).toBe(true);
     expect(engine.store.getState().quests.side_vera_cure.status).toBe('active');
     expect(engine.store.getState().regionIntel.dorm_outskirts.intelLevel).toBe('rumored');
-    expect(engine.choiceViews().map((v) => v.choice.id)).not.toContain('vera_check_noah');
+    expect(choices()).toEqual(['vera_intro_bye']);
+    engine.dispatch({ type: 'CHOOSE', choiceId: 'vera_intro_bye' });
+    expect(choices()).toContain('hall_bulletin');
+    expect(choices()).not.toContain('vera_check_noah');
 
     // 未持有净化草时交付按钮不可见；持有后可见并交付
     expect(engine.choiceViews().map((v) => v.choice.id)).not.toContain('vera_deliver_cure');
@@ -177,6 +189,50 @@ describe('宿舍储物箱、物品检视彩蛋与三位 NPC 交互', () => {
     expect(engine.dispatch({ type: 'TRANSFER_ITEM', itemId: 'moss_water', toStorage: true, count: 1 })).toBe(true);
     engine.store.mutate((s) => { s.inventory.bandage = 1; });
     expect(engine.dispatch({ type: 'TRANSFER_ITEM', itemId: 'bandage', toStorage: true, count: 1 })).toBe(false);
+  });
+
+  it('诺亚没有昏迷时，询问药草后可告别，不会接到配药任务', () => {
+    const { engine } = makeEngine();
+    engine.dispatch({ type: 'NEW_GAME', seed: 21 });
+    engine.effects.dispatch([{ type: 'gotoNode', nodeId: 'dorm_hall' }]);
+    engine.store.mutate((s) => { s.npcs.noah.status = 'normal'; });
+    const choices = () => engine.choiceViews().map((v) => v.choice.id);
+    engine.dispatch({ type: 'CHOOSE', choiceId: 'hall_talk_vera' });
+    expect(choices()).toEqual(['vera_intro_ask_doing']);
+    engine.dispatch({ type: 'CHOOSE', choiceId: 'vera_intro_ask_doing' });
+    expect(choices()).toEqual(['vera_intro_bye']);
+    engine.dispatch({ type: 'CHOOSE', choiceId: 'vera_intro_bye' });
+    expect(choices()).toContain('hall_bulletin');
+    expect(choices()).not.toContain('vera_check_noah');
+    expect(engine.store.getState().quests.side_vera_cure).toBeUndefined();
+  });
+
+  it('霍尔转介后可追问灰雾，听完只剩告别，告别后才恢复大厅选项', () => {
+    const { engine } = makeEngine();
+    engine.dispatch({ type: 'NEW_GAME', seed: 21 });
+    engine.effects.dispatch([{ type: 'gotoNode', nodeId: 'dorm_hall' }]);
+    const choose = (choiceId: string) => engine.dispatch({ type: 'CHOOSE', choiceId });
+    const choices = () => engine.choiceViews().map((v) => v.choice.id);
+
+    choose('hall_talk_horl');
+    choose('horl_intro_ask_name');
+    expect(choices()).toEqual(['horl_intro_ask_fog', 'horl_intro_bye']);
+    const before = engine.store.getState().log.length;
+    choose('horl_intro_ask_fog');
+    const state = engine.store.getState();
+    expect(state.log.slice(before).map((l) => l.key)).toEqual([
+      'npc.hall.horl.intro_ask_fog', 'npc.story.hall_horl_fog_1', 'npc.story.hall_horl_fog_2',
+    ]);
+    expect(choices()).toEqual(['horl_intro_bye']);
+    expect(choose('horl_intro_ask_fog')).toBe(false);
+    expect(state.codex.entries['term:ash_erosion']).toBeDefined();
+    expect(state.codex.entries['term:lamp_shelter']).toBeDefined();
+    expect(state.achievements.ach_listen_teacher).toBeDefined();
+
+    choose('horl_intro_bye');
+    expect(state.log.slice(-2).map((l) => l.key)).toEqual(['npc.hall.horl.intro_bye', 'npc.story.hall_horl_bye_1']);
+    expect(choices()).toContain('hall_bulletin');
+    expect(choices()).not.toContain('horl_ask_fog_lamp');
   });
 
   it('检视洗发水触发定稿日志、成就与 Toast 文案，且不消耗物品；霍尔法术学习限制各 1 次', () => {

@@ -16,7 +16,10 @@ describe('日志 / 叙述文本特殊名自动标注', () => {
   it('appendLog 自动把普通文本里的特殊名写入 richText，同时 text 保持纯文本', () => {
     const { engine } = makeEngine();
     engine.effects.dispatch([{ type: 'gotoNode', nodeId: 'dorm_hall' }]);
-    engine.dispatch({ type: 'CHOOSE', choiceId: 'horl_ask_fog_lamp' });
+    engine.dispatch({ type: 'CHOOSE', choiceId: 'hall_talk_horl' });
+    engine.dispatch({ type: 'CHOOSE', choiceId: 'horl_intro_ask_name' });
+    engine.dispatch({ type: 'CHOOSE', choiceId: 'horl_intro_bye' });
+    expect(engine.dispatch({ type: 'CHOOSE', choiceId: 'horl_ask_fog_lamp' })).toBe(true);
 
     const s = engine.store.getState();
     const hallP1 = s.log.find((l) => l.key === 'explore.node.dorm_hall.p1')!;
@@ -24,16 +27,18 @@ describe('日志 / 叙述文本特殊名自动标注', () => {
     expect(hallP1.richText).toContain('[[宿舍楼大厅|loc]]');
     expect(hallP1.richText).toContain('[[魔石灯|term]]');
 
-    const horlLog = s.log.find((l) => l.key === 'npc.hall.horl.log_ask')!;
-    expect(horlLog.richText).toContain('[[霍尔老师|npc:horl]]');
-    expect(horlLog.richText).toContain('[[中心魔力塔|term:magic_tower]]');
-    expect(horlLog.richText).toContain('[[灰雾|term:ashfog]]');
-    expect(horlLog.text).toBe(richTextToPlain(horlLog.richText!));
+    const farewell = s.log.find((l) => l.key === 'npc.story.hall_horl_bye_1')!;
+    expect(farewell.richText).toContain('[[霍尔|npc:horl]]');
 
-    const story2 = s.log.find((l) => l.key === 'npc.story.hall_horl_ask_2')!;
-    expect(story2.richText).toContain('[[霍尔老师|npc:horl]]');
-    expect(story2.richText).toContain('[[魔石碎屑|item]]');
-    expect(story2.text).not.toContain('[[');
+    const fog = s.log.find((l) => l.key === 'npc.story.hall_horl_fog_1')!;
+    expect(fog.richText).toContain('[[中心魔力塔|term:magic_tower]]');
+    expect(fog.richText).toContain('[[灰雾|term:ashfog]]');
+    expect(fog.text).toBe(richTextToPlain(fog.richText!));
+
+    const lamp = s.log.find((l) => l.key === 'npc.story.hall_horl_fog_2')!;
+    expect(lamp.richText).toContain('[[魔石灯|term]]');
+    expect(lamp.richText).toContain('[[魔石碎屑|item]]');
+    expect(lamp.text).not.toContain('[[');
   });
 
   it('无标记的普通文本也能通过 renderInlineRichHtml 自动标注，并保留未注册词条降级高亮', () => {

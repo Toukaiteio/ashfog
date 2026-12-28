@@ -17,6 +17,7 @@ import type { StateStore } from '../StateStore';
 import type { EventBus } from '../EventBus';
 import type { EffectDispatcher } from '../EffectDispatcher';
 import type { RNG } from '../RNG';
+import { roundTo } from '../numeric';
 import { getTideInfo, isOutdoorNode } from '../exploration/tide';
 import { ARCHETYPE_SPELLS } from '../systems/config';
 import { effectiveSpellMpCost } from '../systems/deckEngineV2';
@@ -68,33 +69,30 @@ export class CombatController {
     return NOAH_PASSIVE_STAGES.includes(noah.attitudeStage);
   }
 
-  /** 外套是否完好可护雾（已穿戴且耐久 > 25） */
-  private coatIntact(s: GameState): boolean {
-    const coat = s.equipment?.outerwear;
-    return Boolean(coat && coat.durability > COAT_BROKEN_THRESHOLD);
-  }
-
-  /** 承受污染：外套完好时吸收 50% 并扣 3 点耐久，否则全额 */
-  private applyCorruption(raw: number): number {
+  /** 外套先吸收，时段与装备修正由 EffectDispatcher 统一结算，战报只记录实际净增。 */
+  private takeCorruption(raw: number, roundLog: string[], source: 'hit' | 'fog'): void {
+    if (raw <= 0) return;
     const s = this.store.getState();
-    if (raw <= 0) return 0;
-    if (this.coatIntact(s)) {
-      const absorbed = Math.ceil(raw * COAT_ABSORB_RATIO);
-      const taken = raw - absorbed;
-      const coat = s.equipment.outerwear!;
-      this.effects.dispatch([
-        { type: 'modifyStat', target: 'corruption', delta: taken },
-        { type: 'setEquipmentDurability', slot: 'outerwear', durability: coat.durability - COAT_ABSORB_DURABILITY_COST },
-      ]);
-      return absorbed;
+    const before = s.stats.corruption ?? 0;
+    const coat = s.equipment?.outerwear;
+    const intact = coat && coat.durability > COAT_BROKEN_THRESHOLD;
+    // 护幕减免后可能不足 1 点，向上取整的吸收量不能倒扣已有污染。
+    const taken = intact ? Math.max(0, raw - Math.ceil(raw * COAT_ABSORB_RATIO)) : raw;
+    const effects: Effect[] = [];
+    if (taken > 0) effects.push({ type: 'modifyStat', target: 'corruption', delta: taken });
+    if (intact) {
+      effects.push({ type: 'setEquipmentDurability', slot: 'outerwear', durability: coat.durability - COAT_ABSORB_DURABILITY_COST });
     }
-    this.effects.dispatch([{ type: 'modifyStat', target: 'corruption', delta: raw }]);
-    return raw;
+    this.effects.dispatch(effects);
+    const value = roundTo((this.store.getState().stats.corruption ?? 0) - before, 4);
+    if (value > 0) {
+      const key = source === 'hit' ? 'explore.combat.log_corruption' : 'explore.combat.log_fog_press';
+      roundLog.push(this.format(key, { value }));
+    }
   }
 
-  /** 战斗内的污染接收入口（环境雾蚀与敌方附带雾蚀统一走外套联动） */
-  private takeCorruption(raw: number): number {
-    return this.applyCorruption(raw);
+  private withTideBonus(c: CombatState, baseDamage: number): number {
+    return isOutdoorNode(c.originNodeId) ? baseDamage + getTideInfo(this.store.getState().time).enemyAtkBonus : baseDamage;
   }
 
   private analysisMul(enemyId: string): number {
@@ -114,7 +112,7 @@ export class CombatController {
     }
     log.push(this.format('explore.combat.log_start', { name: this.reg.t(def.nameKey) }));
 
-    const tide = getTideInfo(s.time);
+    const outdoorNight = isOutdoorNode(s.locationId) && getTideInfo(s.time).phase === 'night';
     const maxPoise = def.fogCreature ? 2 : 3;
     const combat: CombatState = {
       enemyId: def.id,
@@ -139,7 +137,7 @@ export class CombatController {
       staggered: false,
       staggerConsumed: false,
       fogCounter: 0,
-      fogCounterMax: tide.phase === 'night' ? FOG_COUNTER_MAX_NIGHT : FOG_COUNTER_MAX_DEFAULT,
+      fogCounterMax: outdoorNight ? FOG_COUNTER_MAX_NIGHT : FOG_COUNTER_MAX_DEFAULT,
       noahSupportCooldown: this.noahCompanion() ? 0 : -1,
       noahPassiveUsed: false,
       noahCovered: false,
@@ -187,20 +185,18 @@ export class CombatController {
     if (c.staggered) {
       return { kind: 'staggered', label: this.format('explore.combat.intent_staggered') };
     }
-    const tide = getTideInfo(this.store.getState().time);
     const melee = this.isMeleeEnemy(c);
     // 近战处于拉开状态：必须先逼近
     if (melee && c.distance === 'far') {
       return { kind: 'approach', label: this.format('explore.combat.intent_approach') };
     }
     const roll = this.rng.next();
-    // 蓄力重击：伤害约 2 倍
-    const heavy = Math.round((c.maxAtk + tide.enemyAtkBonus) * 2);
+    // 蓄力重击只翻倍基础伤害，室外夜间加成与普通攻击一样只计一次。
     if (c.round >= 2 && roll < 0.3) {
       return {
         kind: 'charge',
         label: this.format('explore.combat.intent_charge'),
-        damage: heavy,
+        damage: this.withTideBonus(c, Math.round(c.maxAtk * 2)),
         corruption: c.corruptionOnHit * 2,
         chargeTurns: 1,
       };
@@ -208,7 +204,7 @@ export class CombatController {
     return {
       kind: 'attack',
       label: this.format('explore.combat.intent_attack'),
-      damage: c.maxAtk + tide.enemyAtkBonus,
+      damage: this.withTideBonus(c, c.maxAtk),
       corruption: c.corruptionOnHit,
     };
   }
@@ -464,9 +460,6 @@ export class CombatController {
 
   /** 敌方回合：贴身施法反击 / 普通攻击与雾蚀 / 蓄力释放 / 逼近切换距离 / 诺亚被动减伤 */
   private enemyTurn(c: CombatState, roundLog: string[], ctx: { defending: boolean; guardParried: boolean; riskyCast: boolean }): void {
-    const tide = getTideInfo(this.store.getState().time);
-    const tideBonus = isOutdoorNode(c.originNodeId) ? tide.enemyAtkBonus : 0;
-
     // 蓄力意图：本回合推进进度，蓄满释放重击
     if (c.intent?.kind === 'charge') {
       c.chargeProgress += 1;
@@ -493,7 +486,8 @@ export class CombatController {
     if (ctx.riskyCast) return;
 
     const intent = c.intent;
-    let dmg = (intent?.damage ?? this.rng.int(c.minAtk, c.maxAtk)) + tideBonus;
+    // 意图已含时段加成，只有缺少预告伤害时才临时计算。
+    let dmg = intent?.damage ?? this.withTideBonus(c, this.rng.int(c.minAtk, c.maxAtk));
     if (ctx.defending) dmg = Math.max(1, Math.floor(dmg / 2));
     if (c.wardActive) dmg = Math.max(1, Math.round(dmg * 0.45));
     if (c.noahCovered && ctx.defending) dmg = Math.max(1, Math.round(dmg * 0.7));
@@ -519,10 +513,7 @@ export class CombatController {
 
     // 敌方附带雾蚀走外套联动
     const corruption = (intent?.corruption ?? c.corruptionOnHit) * (c.wardActive ? 0.25 : 1);
-    if (corruption > 0) {
-      const taken = this.takeCorruption(corruption);
-      roundLog.push(this.format('explore.combat.log_corruption', { value: taken }));
-    }
+    this.takeCorruption(corruption, roundLog, 'hit');
 
     // 蓄力释放后重置意图
     if (intent?.kind === 'charge') {
@@ -544,15 +535,12 @@ export class CombatController {
     }
   }
 
-  /** 回合雾蚀计时：每满 fogCounterMax 回合触发环境雾蚀（时段倍率 × 外套吸收） */
+  /** 每满 fogCounterMax 回合结算一次基础 2 点环境雾蚀，不在此处预乘时段倍率。 */
   private tickFog(c: CombatState, roundLog: string[]): void {
-    const tide = getTideInfo(this.store.getState().time);
     c.fogCounter += 1;
     if (c.fogCounter >= c.fogCounterMax) {
       c.fogCounter = 0;
-      const raw = Math.max(1, Math.round(2 * tide.fogMultiplier));
-      const taken = this.takeCorruption(raw);
-      roundLog.push(this.format('explore.combat.log_fog_press', { value: taken }));
+      this.takeCorruption(2, roundLog, 'fog');
     }
   }
 

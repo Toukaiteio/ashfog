@@ -164,7 +164,9 @@ describe('序章收尾三条分支与宿舍自由探索循环', () => {
     expect(engine.choiceViews().map((v) => v.choice.id)).not.toContain('hub_care_noah');
 
     engine.dispatch({ type: 'CHOOSE', choiceId: 'hub_go_hall' });
-    engine.dispatch({ type: 'CHOOSE', choiceId: 'vera_check_noah' });
+    engine.dispatch({ type: 'CHOOSE', choiceId: 'hall_talk_vera' });
+    engine.dispatch({ type: 'CHOOSE', choiceId: 'vera_intro_ask_noah' });
+    engine.dispatch({ type: 'CHOOSE', choiceId: 'vera_intro_bye' });
     engine.store.mutate((st) => { st.inventory.herb = 1; st.inventory.distilled_water = 1; st.inventory.pure_crystal = 1; });
     const questsEvents: Array<{ questId: string; action: string }> = [];
     engine.bus.on('QUEST_UPDATED', (e) => questsEvents.push(e));
@@ -307,6 +309,98 @@ describe('序章收尾三条分支与宿舍自由探索循环', () => {
       expect(engine.store.getState().inventory.noah_shampoo ?? 0).toBe(0);
       expect(engine.store.getState().log.at(-1)?.text).toBe('我把带过来的行李箱翻找了一遍，清点出一些能用上的干粮和清水。');
     }
+  });
+
+  it('保底完成：按诺亚状态、态度阈值 60 与是否佩戴手链选取正文，且不追加主动完成的手链归还对话', () => {
+    type GuaranteeSetup = { noahStatus: 'coma' | 'normal'; attitude: number; bracelet: boolean };
+    const triggerGuarantee = (setup: GuaranteeSetup) => {
+      const { engine, reg } = makeEngine();
+      engine.dispatch({ type: 'NEW_GAME', seed: 33 });
+      engine.store.mutate((s) => {
+        s.locationId = 'dorm_hub';
+        s.phase = 'world';
+        s.npcs.noah.met = true;
+        s.npcs.noah.status = setup.noahStatus;
+        s.npcs.noah.attitude = setup.attitude;
+        s.npcs.noah.affection = Math.floor(setup.attitude);
+        s.noahCorruption = 60;
+        if (setup.bracelet) {
+          s.equipment.accessory = { itemId: 'lina_bracelet', durability: 100, maxDurability: 100 };
+        } else {
+          delete s.equipment.accessory;
+        }
+        const deadlineAt = 100 + 2 * 24 * 60;
+        s.timedObjectives = {
+          find_ailin: { id: 'find_ailin', status: 'active', startedAt: 100, deadlineAt, guaranteeAt: deadlineAt - 60 },
+        };
+        s.time = deadlineAt - 65;
+      });
+      const beforeCount = engine.store.getState().log.length;
+      engine.effects.dispatch([{ type: 'advanceTime', minutes: 5 }]);
+      const after = engine.store.getState();
+      return {
+        reg,
+        after,
+        storyKeys: after.log.slice(beforeCount)
+          .map((l) => l.key)
+          .filter((k) => k.startsWith('lina_ailin.story.'))
+          .map((k) => k.replace('lina_ailin.story.', '')),
+      };
+    };
+
+    const comaWithBracelet = triggerGuarantee({ noahStatus: 'coma', attitude: 15, bracelet: true });
+    expect(comaWithBracelet.storyKeys).toEqual([
+      'guarantee_1', 'guarantee_2', 'guarantee_leave_coma', 'guarantee_3', 'guarantee_4',
+      'guarantee_bracelet', 'guarantee_5', 'guarantee_6', 'guarantee_7',
+      'guarantee_coma_1', 'guarantee_coma_2', 'guarantee_coma_3',
+    ]);
+    for (const key of ['guarantee_leave_coma', 'guarantee_bracelet', 'guarantee_coma_3']) {
+      expect(comaWithBracelet.after.log.some((l) => l.key === `lina_ailin.story.${key}`)).toBe(true);
+    }
+    expect(comaWithBracelet.reg.t('lina_ailin.story.guarantee_1')).toBe('外面的天色暗了下来，距离和莉娜约定的时间还剩最后一个小时。');
+    expect(comaWithBracelet.reg.t('lina_ailin.story.guarantee_7')).toBe('「谢谢大家。」莉娜向来帮忙的几个学生鞠了一躬，那几个学生很快就散开回去了。她转过头来对着我说，「也谢谢你。」然后对我鞠了一躬。');
+    expect(comaWithBracelet.after.timedObjectives?.find_ailin.completedBy).toBe('guarantee');
+    expect(comaWithBracelet.after.codex.entries['npc:ailin']).toBeDefined();
+    expect(comaWithBracelet.after.npcs.ailin.status).toBe('coma');
+    expect(comaWithBracelet.after.equipment.accessory?.itemId).toBe('lina_braided_bracelet');
+    expect(comaWithBracelet.after.inventory.lina_bracelet).toBeUndefined();
+
+    const awakeAt60WithoutBracelet = triggerGuarantee({ noahStatus: 'normal', attitude: 60, bracelet: false });
+    expect(awakeAt60WithoutBracelet.storyKeys).toEqual([
+      'guarantee_1', 'guarantee_2', 'guarantee_leave_awake', 'guarantee_3', 'guarantee_4',
+      'guarantee_5', 'guarantee_6', 'guarantee_7', 'guarantee_awake_1', 'guarantee_awake_2', 'guarantee_awake_3',
+    ]);
+
+    const awakeAbove60WithBracelet = triggerGuarantee({ noahStatus: 'normal', attitude: 61, bracelet: true });
+    expect(awakeAbove60WithBracelet.storyKeys).toEqual([
+      'guarantee_1', 'guarantee_2', 'guarantee_leave_awake', 'guarantee_3', 'guarantee_4',
+      'guarantee_bracelet', 'guarantee_5', 'guarantee_6', 'guarantee_7',
+      'guarantee_close_1', 'guarantee_close_2', 'guarantee_close_3', 'guarantee_close_4', 'guarantee_close_5', 'guarantee_close_6',
+    ]);
+    expect(awakeAbove60WithBracelet.reg.t('lina_ailin.story.guarantee_close_6')).toBe('我扭头对莉娜露出了一个歉意的表情，然后跟着诺亚回到了宿舍。');
+  });
+
+  it('主动完成艾琳目标仍播放手链归还正文，并完成相同奖励结算', () => {
+    const { engine } = makeEngine();
+    engine.dispatch({ type: 'NEW_GAME', seed: 34 });
+    engine.store.mutate((s) => {
+      s.locationId = 'dorm_hub';
+      s.phase = 'world';
+      s.npcs.noah.status = 'normal';
+      s.equipment.accessory = { itemId: 'lina_bracelet', durability: 100, maxDurability: 100 };
+      s.timedObjectives = {
+        find_ailin: { id: 'find_ailin', status: 'active', startedAt: 100, deadlineAt: 2980, guaranteeAt: 2920 },
+      };
+      s.time = 500;
+    });
+    const beforeCount = engine.store.getState().log.length;
+    engine.dispatch({ type: 'COMPLETE_TIMED_OBJECTIVE', objectiveId: 'find_ailin' });
+    const after = engine.store.getState();
+    expect(after.timedObjectives?.find_ailin.completedBy).toBe('player');
+    expect(after.log.slice(beforeCount).filter((l) => l.key.startsWith('lina_ailin.story.')).map((l) => l.key))
+      .toEqual(Array.from({ length: 7 }, (_, i) => `lina_ailin.story.return_${i + 1}`));
+    expect(after.equipment.accessory?.itemId).toBe('lina_braided_bracelet');
+    expect(after.inventory.lina_bracelet).toBeUndefined();
   });
 
   it('全部新增定稿正文（救援 12 段、搜刮正常/决裂、撤回正常/决裂、落点 A/B/C）逐字无标点改动校验', () => {

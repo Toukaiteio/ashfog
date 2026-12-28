@@ -123,6 +123,29 @@
   color: #CFD6DC;
 }
 
+.objective-list.quest-panel .quest-item-timed {
+  background: rgba(207, 166, 107, 0.075);
+}
+
+.quest-item-timed .quest-item-head {
+  cursor: default;
+}
+
+.quest-item-timer {
+  flex: 0 0 auto;
+  margin-left: auto;
+  font-family: var(--font-num);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: #CFA66B;
+  white-space: nowrap;
+}
+
+.objective-list.quest-panel .objective-plain {
+  padding: 8px 11px;
+  background: rgba(255, 255, 255, 0.028);
+}
+
 .quest-chevron {
   flex: 0 0 auto;
   color: #6E7781;

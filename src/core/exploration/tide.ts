@@ -3,7 +3,7 @@
  * - 06:00–10:00：清晨 · 雾气渐散（室外污染倍率 1.0x）
  * - 10:00–16:00：午间 · 低雾窗口（室外污染倍率 0.5x）
  * - 16:00–19:00：傍晚 · 雾气回涌（室外污染倍率 1.0x）
- * - 19:00–06:00：入夜 · 浓雾弥漫（室外污染倍率 2.0x，敌方攻击 +2）
+ * - 19:00–06:00：入夜 · 浓雾弥漫（室外污染倍率 1.2x，室外敌方攻击 +1）
  */
 
 export type TidePhase = 'dawn' | 'noon' | 'dusk' | 'night';
@@ -27,7 +27,7 @@ export function getTideInfo(timeMinutes: number): TideInfo {
   if (mins >= 16 * 60 && mins < 19 * 60) {
     return { phase: 'dusk', nameKey: 'explore.tide.dusk', fogMultiplier: 1.0, enemyAtkBonus: 0 };
   }
-  return { phase: 'night', nameKey: 'explore.tide.night', fogMultiplier: 2.0, enemyAtkBonus: 2 };
+  return { phase: 'night', nameKey: 'explore.tide.night', fogMultiplier: 1.2, enemyAtkBonus: 1 };
 }
 
 /** 室外区域判断：宿舍楼外围等户外地点受灰雾潮汐影响 */

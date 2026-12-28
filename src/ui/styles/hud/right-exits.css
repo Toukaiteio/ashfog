@@ -20,7 +20,7 @@
   width: 100%;
   min-width: 0;
   min-height: 34px;
-  padding: 0 8px 0 0;
+  padding: 0 8px 0 10px;
   margin: 0;
   border: 0;
   border-bottom: 1px solid rgba(255, 255, 255, 0.05);
@@ -59,19 +59,6 @@
   padding-top: 7px;
   padding-bottom: 7px;
 }
-
-.loc-bar {
-  flex: 0 0 2px;
-  align-self: stretch;
-  background-color: #3E464F;
-}
-
-.loc-bar.is-safe { background-color: #4E8C69; }
-.loc-bar.is-polluted { background-color: #C87D32; }
-.loc-bar.is-locked { background-color: #4A525B; }
-.loc-bar.is-muted { background-color: #3E464F; }
-.loc-bar.is-rumored { background-color: #CFA66B; }
-.loc-bar.is-current { background-color: #DCE2E8; }
 
 .loc-main {
   flex: 1 1 auto;
@@ -175,10 +162,6 @@
   color: #161A1E;
 }
 
-.loc-row.is-travel:focus-visible .loc-bar {
-  background-color: #161A1E;
-}
-
 .loc-row.is-travel:focus-visible .loc-name .rt-entity {
   color: #161A1E;
 }
@@ -193,10 +176,6 @@
   .loc-row.is-travel:hover .loc-note,
   .loc-row.is-travel:hover .loc-name .rt-entity {
     color: #161A1E;
-  }
-
-  .loc-row.is-travel:hover .loc-bar {
-    background-color: #161A1E;
   }
 }
 

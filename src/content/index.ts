@@ -11,9 +11,10 @@ import {
   ScavengePoolDefSchema,
   StatDefSchema,
   TagDefSchema,
+  TimedObjectiveDefSchema,
   TriggerDefSchema,
 } from '../core/schemas';
-import type { EventNode, ItemDef, ScavengePoolDef, StatDef, TagDef, TriggerDef } from '../core/types';
+import type { EventNode, ItemDef, ScavengePoolDef, StatDef, TagDef, TimedObjectiveDef, TriggerDef } from '../core/types';
 import type { CombatEnemyDef } from '../core/combat';
 import { z } from 'zod';
 import type { NpcDefinition } from '../core/npc/types';
@@ -41,6 +42,7 @@ const glossaryModules = import.meta.glob('./glossary/*.ts', { eager: true, impor
 const achievementModules = import.meta.glob('./achievements/*.ts', { eager: true, import: 'default' });
 const scavengeModules = import.meta.glob('./scavenge/*.ts', { eager: true, import: 'default' });
 const questModules = import.meta.glob('./quests/*.ts', { eager: true, import: 'default' });
+const objectiveModules = import.meta.glob('./objectives/*.ts', { eager: true, import: 'default' });
 const enemyModules = import.meta.glob('./enemies/*.ts', { eager: true, import: 'default' });
 const buffModules = import.meta.glob('./buffs/*.ts', { eager: true, import: 'default' });
 
@@ -104,6 +106,10 @@ export function createContentRegistry(locale = 'zh-CN'): ContentRegistry {
   for (const raw of Object.values(questModules)) {
     const def: QuestDefinition = QuestDefinitionSchema.parse(raw);
     reg.quests.register(def);
+  }
+  for (const raw of Object.values(objectiveModules)) {
+    const def: TimedObjectiveDef = TimedObjectiveDefSchema.parse(raw);
+    reg.timedObjectives.register(def);
   }
   for (const raw of Object.values(enemyModules)) {
     const def: CombatEnemyDef = EnemySchema.parse(raw);

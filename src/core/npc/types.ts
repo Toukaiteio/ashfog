@@ -16,6 +16,26 @@ export type NpcRelationship =
 
 export type NpcStatus = 'normal' | 'missing' | 'injured' | 'dead' | 'estranged' | 'coma';
 
+export interface NpcScheduleSlot {
+  /** 时段起始（24小时制 'HH:mm'，含） */
+  start: string;
+  /** 时段结束（24小时制 'HH:mm'，不含；支持跨夜） */
+  end: string;
+  /** 该时段所在区域/节点 id */
+  locationId: string;
+  /** 可选：该时段简短活动描述（供区域描述动态参考） */
+  activity?: string;
+}
+
+export interface NpcSchedule {
+  /** 睡眠时间（24小时制 'HH:mm'） */
+  sleepTime: string;
+  /** 起床时间（24小时制 'HH:mm'） */
+  wakeTime: string;
+  /** 活动时间表（各时段所在区域） */
+  slots: NpcScheduleSlot[];
+}
+
 /**
  * NPC 静态定义（纯数据，注册于 src/content/npcs/*.ts）。
  * 通过 id 与运行时状态 NpcRuntimeState 关联。
@@ -26,7 +46,11 @@ export interface NpcDefinition {
   gender: NpcGender;
   /** 是否可与玩家发展为“朋友之上（伴侣）”关系。通常仅异性 NPC 为 true，也支持特殊同性 NPC。 */
   romanceable: boolean;
-  initialAffection: number;
+  initialAffection?: number;
+  /** 为 true 时该 NPC 不参与好感/态度系统，不展示态度计量条。 */
+  noAttitude?: boolean;
+  /** 作息与活动时间表（睡眠时间、起床时间、各时段所在区域） */
+  schedule?: NpcSchedule;
   descriptionKey: string;
   tags?: string[];
 }

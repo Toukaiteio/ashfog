@@ -25,6 +25,35 @@ export function validateContentIntegrity(reg: ContentRegistry, locale = 'zh-CN')
     }
   };
 
+  const checkCond = (cond: Condition, where: string): void => {
+    if ('all' in cond) cond.all.forEach((c) => checkCond(c, where));
+    if ('any' in cond) cond.any.forEach((c) => checkCond(c, where));
+    if ('not' in cond) checkCond(cond.not, where);
+    if ('stat' in cond && !reg.stats.has(cond.stat)) errors.push(`${where} 条件引用未知属性 ${cond.stat}`);
+    if ('hasTag' in cond && !reg.tags.has(cond.hasTag)) errors.push(`${where} 条件引用未知词条 ${cond.hasTag}`);
+    if ('hasItem' in cond && !reg.items.has(cond.hasItem)) errors.push(`${where} 条件引用未知道具 ${cond.hasItem}`);
+    if ('hasEquipped' in cond && !reg.items.has(cond.hasEquipped)) errors.push(`${where} 条件引用未知道具 ${cond.hasEquipped}`);
+    if ('timedObjective' in cond && !reg.timedObjectives.has(cond.timedObjective)) errors.push(`${where} 条件引用未注册限时目标 ${cond.timedObjective}`);
+    if ('npcAffection' in cond && !reg.npcs.has(cond.npcAffection)) errors.push(`${where} 条件引用未知 NPC ${cond.npcAffection}`);
+    if ('npcAttitude' in cond && !reg.npcs.has(cond.npcAttitude)) errors.push(`${where} 条件引用未知 NPC ${cond.npcAttitude}`);
+    if ('npcRomanceable' in cond && !reg.npcs.has(cond.npcRomanceable)) errors.push(`${where} 条件引用未知 NPC ${cond.npcRomanceable}`);
+    if ('npcStatus' in cond && !reg.npcs.has(cond.npcStatus)) errors.push(`${where} 条件引用未知 NPC ${cond.npcStatus}`);
+    if ('npcRemoved' in cond && !reg.npcs.has(cond.npcRemoved)) errors.push(`${where} 条件引用未知 NPC ${cond.npcRemoved}`);
+    if ('isCompanion' in cond && !reg.npcs.has(cond.isCompanion)) errors.push(`${where} 条件引用未知 NPC ${cond.isCompanion}`);
+    if ('knowsSpell' in cond && !['glimmer_bolt', 'glimmer_scout'].includes(cond.knowsSpell)) errors.push(`${where} 条件引用未知法术 ${cond.knowsSpell}`);
+    if ('questStatus' in cond && !reg.quests.has(cond.questStatus.questId)) errors.push(`${where} 条件引用未注册任务 ${cond.questStatus.questId}`);
+  };
+
+  const checkLog = (eff: Extract<Effect, { type: 'emitLog' }>, where: string): void => {
+    const keys = [...(eff.keys ?? []), ...(eff.key ? [eff.key] : [])];
+    for (const entry of eff.conditionalKeys ?? []) {
+      keys.push(entry.key);
+      if (entry.condition) checkCond(entry.condition, `${where} 条件日志`);
+    }
+    if (keys.length === 0) errors.push(`${where} 日志缺少文案`);
+    for (const key of keys) if (!hasKey(key)) errors.push(`${where} 日志缺少文案 ${key}`);
+  };
+
   for (const s of reg.stats.all()) {
     if (!hasKey(s.nameKey)) errors.push(`属性 ${s.id} 缺少文案 ${s.nameKey}`);
     if (!hasKey(s.descKey)) errors.push(`属性 ${s.id} 缺少文案 ${s.descKey}`);
@@ -37,11 +66,7 @@ export function validateContentIntegrity(reg: ContentRegistry, locale = 'zh-CN')
       checkCg(e, `道具 ${item.id} 使用`);
       if (e.type === 'modifyStat' && !reg.stats.has(e.target)) errors.push(`道具 ${item.id} 使用效果引用未知属性 ${e.target}`);
       if ((e.type === 'addItem' || e.type === 'removeItem') && !reg.items.has(e.itemId)) errors.push(`道具 ${item.id} 使用效果引用未知道具 ${e.itemId}`);
-      if (e.type === 'emitLog') {
-        const keys = e.keys ?? (e.key ? [e.key] : []);
-        if (keys.length === 0) errors.push(`道具 ${item.id} 使用效果缺少日志文案`);
-        for (const k of keys) if (!hasKey(k)) errors.push(`道具 ${item.id} 使用效果缺少日志文案 ${k}`);
-      }
+      if (e.type === 'emitLog') checkLog(e, `道具 ${item.id} 使用效果`);
       void idx;
     });
   }
@@ -82,23 +107,6 @@ export function validateContentIntegrity(reg: ContentRegistry, locale = 'zh-CN')
     if (!hasKey(npc.descriptionKey)) errors.push(`NPC ${npc.id} 缺少描述文案 ${npc.descriptionKey}`);
   }
 
-  const checkCond = (cond: Condition, where: string): void => {
-    if ('all' in cond) cond.all.forEach((c) => checkCond(c, where));
-    if ('any' in cond) cond.any.forEach((c) => checkCond(c, where));
-    if ('not' in cond) checkCond(cond.not, where);
-    if ('stat' in cond && !reg.stats.has(cond.stat)) errors.push(`${where} 条件引用未知属性 ${cond.stat}`);
-    if ('hasTag' in cond && !reg.tags.has(cond.hasTag)) errors.push(`${where} 条件引用未知词条 ${cond.hasTag}`);
-    if ('hasItem' in cond && !reg.items.has(cond.hasItem)) errors.push(`${where} 条件引用未知道具 ${cond.hasItem}`);
-    if ('npcAffection' in cond && !reg.npcs.has(cond.npcAffection)) errors.push(`${where} 条件引用未知 NPC ${cond.npcAffection}`);
-    if ('npcAttitude' in cond && !reg.npcs.has(cond.npcAttitude)) errors.push(`${where} 条件引用未知 NPC ${cond.npcAttitude}`);
-    if ('npcRomanceable' in cond && !reg.npcs.has(cond.npcRomanceable)) errors.push(`${where} 条件引用未知 NPC ${cond.npcRomanceable}`);
-    if ('npcStatus' in cond && !reg.npcs.has(cond.npcStatus)) errors.push(`${where} 条件引用未知 NPC ${cond.npcStatus}`);
-    if ('npcRemoved' in cond && !reg.npcs.has(cond.npcRemoved)) errors.push(`${where} 条件引用未知 NPC ${cond.npcRemoved}`);
-    if ('isCompanion' in cond && !reg.npcs.has(cond.isCompanion)) errors.push(`${where} 条件引用未知 NPC ${cond.isCompanion}`);
-    if ('knowsSpell' in cond && !['glimmer_bolt', 'glimmer_scout'].includes(cond.knowsSpell)) errors.push(`${where} 条件引用未知法术 ${cond.knowsSpell}`);
-    if ('questStatus' in cond && !reg.quests.has(cond.questStatus.questId)) errors.push(`${where} 条件引用未注册任务 ${cond.questStatus.questId}`);
-  };
-
   const checkEffect = (eff: Effect, where: string): void => {
     checkCg(eff, where);
     if (eff.type === 'modifyStat' && !reg.stats.has(eff.target)) {
@@ -114,9 +122,7 @@ export function validateContentIntegrity(reg: ContentRegistry, locale = 'zh-CN')
       errors.push(`${where} 效果跳转未知节点 ${eff.nodeId}`);
     }
     if (eff.type === 'emitLog') {
-      const keys = eff.keys ?? (eff.key ? [eff.key] : []);
-      if (keys.length === 0) errors.push(`${where} 日志缺少文案`);
-      for (const k of keys) if (!hasKey(k)) errors.push(`${where} 日志缺少文案 ${k}`);
+      checkLog(eff, where);
     }
     if (eff.type === 'setObjective' && !hasKey(eff.textKey)) {
       errors.push(`${where} 目标文案不存在：${eff.textKey}`);
@@ -169,6 +175,12 @@ export function validateContentIntegrity(reg: ContentRegistry, locale = 'zh-CN')
     }
     if (eff.type === 'startCombat' && !reg.enemies.has(eff.enemyId)) {
       errors.push(`${where} 战斗效果引用未注册敌人 ${eff.enemyId}`);
+    }
+    if ((eff.type === 'autoEquipItem' || eff.type === 'removeItemEverywhere') && !reg.items.has(eff.itemId)) {
+      errors.push(`${where} 效果引用未知道具 ${eff.itemId}`);
+    }
+    if ((eff.type === 'startTimedObjective' || eff.type === 'completeTimedObjective') && !reg.timedObjectives.has(eff.objectiveId)) {
+      errors.push(`${where} 效果引用未注册限时目标 ${eff.objectiveId}`);
     }
   };
 
@@ -229,6 +241,7 @@ export function validateContentIntegrity(reg: ContentRegistry, locale = 'zh-CN')
       if (c.warningKey && !hasKey(c.warningKey)) errors.push(`节点 ${node.id} 选项缺少警告文案 ${c.warningKey}`);
       if (c.condition) checkCond(c.condition, `${node.id}.${c.id}`);
       c.effects.forEach((e) => checkEffect(e, `${node.id}.${c.id}`));
+      c.afterTextEffects?.forEach((e) => checkEffect(e, `${node.id}.${c.id}.afterTextEffects`));
       for (const ce of c.conditionalEffects ?? []) {
         checkCond(ce.condition, `${node.id}.${c.id}.conditionalEffects`);
         ce.effects.forEach((e) => checkEffect(e, `${node.id}.${c.id}.conditionalEffects`));
@@ -264,6 +277,16 @@ export function validateContentIntegrity(reg: ContentRegistry, locale = 'zh-CN')
     if (!hasKey(q.titleKey)) errors.push(`任务 ${q.id} 缺少标题文案 ${q.titleKey}`);
     if (!hasKey(q.descriptionKey)) errors.push(`任务 ${q.id} 缺少描述文案 ${q.descriptionKey}`);
     if (q.giverNpcId && !reg.npcs.has(q.giverNpcId)) errors.push(`任务 ${q.id} 发布者 NPC 不存在 ${q.giverNpcId}`);
+  }
+
+  for (const obj of reg.timedObjectives.all()) {
+    if (!hasKey(obj.titleKey)) errors.push(`限时目标 ${obj.id} 缺少标题文案 ${obj.titleKey}`);
+    if (obj.durationMinutes <= 0) errors.push(`限时目标 ${obj.id} 时长必须为正数`);
+    if (obj.guaranteeLeadMinutes !== undefined && obj.guaranteeLeadMinutes > obj.durationMinutes) {
+      errors.push(`限时目标 ${obj.id} 保底提前时间不能大于总时长`);
+    }
+    obj.guaranteeEffects?.forEach((e) => checkEffect(e, `${obj.id}.guarantee`));
+    obj.completeEffects?.forEach((e) => checkEffect(e, `${obj.id}.complete`));
   }
 
   if (errors.length > 0) {

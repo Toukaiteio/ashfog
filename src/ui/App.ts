@@ -31,23 +31,33 @@ import {
 } from './equipmentView';
 import { PLAYER_NAME_MAX_LENGTH } from '../core/defaults';
 import { regionMetaById } from '../core/systems/config';
+import { canExchangeLinaOffer, getLinaBarterOffers } from '../core/systems/linaBarter';
+import { openOldParcel } from '../core/systems/npcEco';
 import { renderNpcRowsHtml } from './npcView';
 import { renderObjectivesHtml, reconcileObjectiveList, usesQuestPanel } from './questView';
 import { renderBuffBarHtml, renderNoahCorruptionBarHtml } from './hudExtras';
 import { bindLocationDirectory, renderLocationDirectoryHtml } from './locationDirectory';
 import { CombatPanel } from './CombatPanel';
-import { openBarterModal, openBulletinModal, openGiftModal, openStorageModal } from './featureModals';
+import { openBulletinModal, openGiftModal, openStorageModal } from './featureModals';
 import { bindDragModeDelegation, renderDragModeSwitchHtml } from './dragControls';
 import { ensureAttitudeLockDelegation } from './attitudeView';
 import { iconMarkup } from './components/Icon';
+import { bindChoiceWarning } from './choiceWarning';
 import { CHOICE_NEXT_SHARDS_SVG, iconMarkup as iconGeo } from './icons';
 import { SingleCardStage } from './SingleCardStage';
 import { HallCommunityView } from './HallCommunityView';
 import { openPortableCraftModal } from './PortableCraftModal';
+import { openPartyModal } from './PartyModal';
 import { CgDirector, CgGalleryStore } from './cg/CgGallery';
 import { formatStatDelta, formatStatValue, statPercent } from './statFormat';
 
 type Screen = 'title' | 'game';
+
+type LinaGoodsRow = {
+  label: string;
+  meta: string;
+  enabled: boolean;
+} & ({ kind: 'trade'; tradeId: string } | { kind: 'parcel' });
 
 interface StatRowRefs {
   root: HTMLElement;
@@ -84,16 +94,20 @@ export class App implements ModalHost {
   private cardStage: SingleCardStage | null = null;
   private hallCommunity: HallCommunityView | null = null;
   private choiceHost: HTMLElement | null = null;
+  private choiceWarningEvents?: AbortController;
   private atmosphere = new TitleAtmosphere();
   private titleTransitioning = false;
   private currentViews: ReturnType<GameEngine['choiceViews']> = [];
   private statRefs = new Map<string, StatRowRefs>();
   private choiceRevealTimer: ReturnType<typeof setTimeout> | null = null;
   private choicesAwaitingText = false;
+  private timedStoryVisible = false;
   private choicesDirty = true;
   private lastRenderedChoiceNode = '';
   private lastChoiceSig = '';
   private packTooltip: HTMLElement | null = null;
+  private cardItemTipId: string | null = null;
+  private cardItemTipAnchor: HTMLElement | null = null;
   private saveFeedbackTimer: ReturnType<typeof setTimeout> | null = null;
   private mobileHud: MobileHud;
   private readonly cgDirector: CgDirector;
@@ -133,6 +147,7 @@ export class App implements ModalHost {
     // priority 高于引擎内置监听器（默认 0），在正文 push 之前就锁住选项区，
     // 避免先渲染出选项再被隐藏造成的闪烁
     this.engine.bus.on('NODE_ENTERED', () => {
+      this.timedStoryVisible = false;
       this.choicesDirty = true;
       this.entityDetail?.close();
       this.logRenderer?.prepareNewNode();
@@ -140,11 +155,29 @@ export class App implements ModalHost {
     }, { priority: 100 });
 
     this.engine.bus.on('LOG_CLEARED', () => {
+      this.timedStoryVisible = false;
       if (this.screen !== 'game') return;
       this.entityDetail?.close();
       this.logRenderer?.prepareNewNode();
       this.holdChoicesUntilTextSettled();
     }, { priority: 100 });
+
+    // 跨过保底点时可能正在探索或刚睡醒抽到驻地卡；在原卡上方显示正文，不重置牌组。
+    this.engine.bus.on('TIMED_OBJECTIVE_UPDATED', ({ action, objectiveId }) => {
+      if (action !== 'completed' || this.screen !== 'game') return;
+      const def = this.engine.reg.timedObjectives.tryGet(objectiveId);
+      const guaranteed = this.engine.store.getState().timedObjectives?.[objectiveId]?.completedBy === 'guarantee';
+      if (!def?.completeEffects?.some((e) => e.type === 'emitLog') &&
+        !(guaranteed && def?.guaranteeEffects?.some((e) => e.type === 'emitLog'))) return;
+      this.timedStoryVisible = true;
+      this.logHost?.removeAttribute('hidden');
+    });
+    this.engine.bus.on('EXPLORE_CARD_ADVANCED', () => {
+      const deck = this.engine.store.getState().exploreDeckV2;
+      if (!this.timedStoryVisible || !deck || deck.done === 0) return;
+      this.timedStoryVisible = false;
+      this.logHost?.setAttribute('hidden', '');
+    });
 
     this.engine.bus.on('TEXT_RENDER_REQUEST', ({ entry }) => {
       if (this.screen === 'game' && this.logRenderer) {
@@ -154,10 +187,11 @@ export class App implements ModalHost {
     });
 
     this.engine.bus.on('LOAD_COMPLETED', () => {
+      this.timedStoryVisible = false;
       const state = this.engine.store.getState();
       if (this.screen !== 'game') {
         this.screen = 'game';
-        this.renderGameShell(false);
+        this.renderGameShell(Boolean(state.pendingChoiceText));
       }
       this.choicesDirty = true;
       if (this.logRenderer) this.logRenderer.reset(state.log.slice(-6), true);
@@ -165,6 +199,7 @@ export class App implements ModalHost {
     });
 
     this.engine.bus.on('CHOICE_SELECTED', ({ risk }) => {
+      this.timedStoryVisible = false;
       this.choicesDirty = true;
       this.sound.play(risk === 'danger' ? 'ui.danger' : 'ui.click');
     });
@@ -287,6 +322,7 @@ export class App implements ModalHost {
   private renderTitle(): void {
     this.titleTransitioning = false;
     this.screen = 'title';
+    this.choiceWarningEvents?.abort();
     this.entityDetail?.close();
     this.cgDirector.close();
     this.codexToast?.clear();
@@ -294,6 +330,8 @@ export class App implements ModalHost {
     this.logRenderer = null;
     this.statRefs.clear();
     this.packTooltip = null;
+    this.cardItemTipId = null;
+    this.cardItemTipAnchor = null;
     this.clearSaveFeedback();
     this.clearTransientEffects();
     this.mobileHud.reset();
@@ -493,6 +531,7 @@ export class App implements ModalHost {
           <button type="button" class="top-link m-menu-trigger" id="btn-m-menu" aria-label="${escapeHtml(reg.t('ui.hud.act_menu'))}" aria-expanded="false" aria-controls="m-menu-pop">${iconMarkup({ name: 'list', size: 14 })}<span class="top-link-text">${escapeHtml(reg.t('ui.hud.act_menu'))}</span></button>
           <div class="m-menu-pop" id="m-menu-pop" hidden>
             <button type="button" class="m-menu-item m-menu-codex" data-m-act="codex" hidden><span class="m-menu-codex-label">${escapeHtml(reg.t('glossary.codex.title'))}</span><span class="m-menu-codex-count" data-codex-count hidden></span></button>
+            <button type="button" class="m-menu-item" data-m-act="party">编队</button>
             <button type="button" class="m-menu-item" data-m-act="save">${escapeHtml(reg.t('ui.hud.act_save'))}</button>
             <button type="button" class="m-menu-item" data-m-act="saves">${escapeHtml(reg.t('ui.hud.act_saves'))}</button>
             <button type="button" class="m-menu-item" data-m-act="settings">${escapeHtml(reg.t('ui.hud.act_settings'))}</button>
@@ -501,6 +540,7 @@ export class App implements ModalHost {
         </div>
         <nav class="top-links desktop-top-links">
           <button type="button" class="top-link sound-toggle-btn" id="btn-sound-toggle" aria-label="声音" title="声音"></button>
+          <button type="button" class="top-link" id="btn-top-party">${iconMarkup({ name: 'users', size: 14 })}<span class="top-link-text">队伍</span></button>
           <button type="button" class="top-link" id="btn-top-craft">${iconMarkup({ name: 'list', size: 14 })}<span class="top-link-text">制作</span></button>
           <button type="button" class="top-link" id="btn-top-codex" hidden>${iconMarkup({ name: 'book-open', size: 14 })}<span class="top-link-text">${escapeHtml(reg.t('glossary.codex.title'))}</span><span class="top-link-count" id="btn-top-codex-count" hidden></span></button>
           <button type="button" class="top-link" id="btn-top-save">${iconMarkup({ name: 'floppy-disk', size: 14 })}<span class="top-link-text">${escapeHtml(reg.t('ui.hud.act_save'))}</span></button>
@@ -623,6 +663,9 @@ export class App implements ModalHost {
     this.choiceHost = shell.querySelector('#choice-list');
     this.logRenderer = new LogRenderer(this.logHost!, {
       onSettled: () => {
+        if (this.engine.store.getState().pendingChoiceText) {
+          this.engine.dispatch({ type: 'FINISH_CHOICE_TEXT' });
+        }
         this.cgDirector.resume();
         this.choicesAwaitingText = false;
         this.releaseChoicesWithStagger();
@@ -637,6 +680,9 @@ export class App implements ModalHost {
     this.logRenderer.configure({ speed: this.settings.get().textSpeed, motion: this.motionEnabled() });
 
     shell.querySelector('#btn-top-codex')?.addEventListener('click', () => this.openCodex());
+    shell.querySelector('#btn-top-party')?.addEventListener('click', () => {
+      openPartyModal(this, this.engine);
+    });
     shell.querySelector('#btn-top-craft')?.addEventListener('click', () => {
       openPortableCraftModal(this, this.engine);
     });
@@ -773,9 +819,14 @@ export class App implements ModalHost {
     this.syncHudLock(state, initial);
 
     const nextViews = this.engine.choiceViews(node);
-    const sig = `${node.id}:${node.guidanceKey ?? ''}:` + nextViews.map((v) => `${v.choice.id}:${v.enabled ? 1 : 0}`).join('|');
+    const goods = this.linaGoodsRows(state);
+    // 兑换和拆包不会触发 CHOICE_SELECTED，库存与限购状态也要参与选项刷新。
+    const sig = `${node.id}:${node.guidanceKey ?? ''}:` + nextViews.map((v) => `${v.choice.id}:${v.enabled ? 1 : 0}`).join('|')
+      + (goods.length ? JSON.stringify(goods) : '');
     if (this.choicesDirty || this.lastRenderedChoiceNode !== node.id || this.lastChoiceSig !== sig) {
       this.choicesDirty = false;
+      this.choiceWarningEvents?.abort();
+      this.choiceWarningEvents = undefined;
       this.lastRenderedChoiceNode = node.id;
       this.lastChoiceSig = sig;
       this.currentViews = nextViews;
@@ -789,7 +840,7 @@ export class App implements ModalHost {
         this.choiceHost?.classList.remove('is-revealed');
         this.choiceHost?.classList.add('is-held');
       }
-      this.renderChoices(typingNow);
+      this.renderChoices(goods, typingNow);
     }
   }
 
@@ -1180,6 +1231,8 @@ export class App implements ModalHost {
   private showPackTooltip(anchor: HTMLElement, html: string): void {
     const tip = this.packTooltip;
     if (!tip) return;
+    this.cardItemTipId = null;
+    this.cardItemTipAnchor = null;
     tip.innerHTML = html;
     tip.hidden = false;
     const rect = anchor.getBoundingClientRect();
@@ -1197,6 +1250,21 @@ export class App implements ModalHost {
 
   private hidePackTooltip(): void {
     if (this.packTooltip) this.packTooltip.hidden = true;
+    this.cardItemTipId = null;
+    this.cardItemTipAnchor = null;
+  }
+
+  private toggleCardItemTooltip(itemId: string, anchor: HTMLElement): void {
+    const tip = this.packTooltip;
+    if (!tip) return;
+    if (!tip.hidden && this.cardItemTipId === itemId && this.cardItemTipAnchor === anchor) {
+      this.hidePackTooltip();
+      return;
+    }
+    const info = describeItemForTooltip(this.engine, itemId);
+    this.showPackTooltip(anchor, this.buildPackTipHtml(info, info.desc, info.stats, info.weight));
+    this.cardItemTipId = itemId;
+    this.cardItemTipAnchor = anchor;
   }
 
   /* ---------- 右栏：区域情报 / 目标 / 周边动向 ---------- */
@@ -1312,7 +1380,10 @@ export class App implements ModalHost {
       Boolean(state.combat && (regionNodeIds.has(state.locationId) || state.exploreDeckV2?.mode !== undefined));
 
     if (cardStageActive) {
-      if (!this.cardStage) this.cardStage = new SingleCardStage(this.engine);
+      if (!this.cardStage) {
+        this.cardStage = new SingleCardStage(this.engine, () => openPortableCraftModal(this, this.engine));
+        this.cardStage.setItemClickHandler((itemId, anchor) => this.toggleCardItemTooltip(itemId, anchor));
+      }
       this.cardStage.mount();
       this.cardStage.render();
     } else if (this.cardStage) {
@@ -1323,7 +1394,7 @@ export class App implements ModalHost {
     if (cardStageActive) {
       const dock = document.getElementById('decision-zone');
       if (dock) dock.hidden = true;
-      document.getElementById('log-box')?.setAttribute('hidden', '');
+      this.logHost?.toggleAttribute('hidden', !this.timedStoryVisible);
     } else if (!state.combat) {
       const dock = document.getElementById('decision-zone');
       if (dock) dock.hidden = false;
@@ -1342,21 +1413,22 @@ export class App implements ModalHost {
   private syncCombatPanel(): void {
     const dock = document.getElementById('decision-zone');
     if (!dock) return;
+    const st = this.engine.store.getState();
     const cardStageActive =
-      Boolean(this.engine.store.getState().exploreDeckV2) ||
-      Boolean(this.engine.store.getState().combat && this.engine.currentNode()?.world && this.engine.currentNode().id !== 'dorm_hall' && this.engine.currentNode().id !== 'dorm_hub');
+      Boolean(st.exploreDeckV2) ||
+      Boolean(st.combat && this.engine.currentNode()?.world && this.engine.currentNode().id !== 'dorm_hall' && this.engine.currentNode().id !== 'dorm_hub');
     if (this.engine.store.getState().combat && !cardStageActive) {
       if (!this.combatPanel) this.combatPanel = new CombatPanel(this.engine);
       this.combatPanel.mount(dock);
       this.combatPanel.render();
       dock.hidden = true;
-      document.getElementById('log-box')?.setAttribute('hidden', '');
+      this.logHost?.toggleAttribute('hidden', !this.timedStoryVisible);
     } else {
       if (this.combatPanel) {
         this.combatPanel.unmount();
         this.combatPanel = null;
       }
-      if (!this.engine.store.getState().exploreDeckV2) {
+      if (!cardStageActive) {
         dock.hidden = false;
         document.getElementById('log-box')?.removeAttribute('hidden');
       }
@@ -1376,10 +1448,64 @@ export class App implements ModalHost {
   }
 
   /* ---------- 中栏底部：单列全宽选项区（右侧代价标签 10px 间距） ---------- */
-  private renderChoices(typingNow = false): void {
+  private linaGoodsRows(state: GameState): LinaGoodsRow[] {
+    if (state.locationId !== 'dorm_hall' || state.player.flags.lina_goods_open !== true || state.combat) return [];
+    const reg = this.engine.reg;
+    const rows = getLinaBarterOffers(this.engine).map<LinaGoodsRow>((offer) => {
+      const soldOut = offer.limitFlag && state.player.flags[offer.limitFlag] === true;
+      return {
+        kind: 'trade',
+        tradeId: offer.id,
+        label: reg.t('npc.hall.lina.trade_label', {
+          cost: `${reg.t(reg.items.get(offer.costItem).nameKey)} ×${offer.costCount}`,
+          gain: `${reg.t(reg.items.get(offer.gainItem).nameKey)} ×${offer.gainCount}`,
+        }),
+        meta: soldOut ? reg.t('equipment.ui.barter_sold_out') : `${state.inventory[offer.costItem] ?? 0}/${offer.costCount}`,
+        enabled: canExchangeLinaOffer(this.engine, offer),
+      };
+    });
+    const count = state.inventory.parcel_old ?? 0;
+    if (count > 0) {
+      rows.push({
+        kind: 'parcel',
+        label: reg.t('equipment.ui.barter_parcel_open'),
+        meta: reg.t('equipment.ui.barter_parcel_have', { count }),
+        enabled: true,
+      });
+    }
+    return rows;
+  }
+
+  private createChoiceRow(
+    index: number, label: string, enabled: boolean,
+    parts: { npcTagsHtml?: string; tagsHtml?: string; advancesStory?: boolean },
+  ): HTMLButtonElement {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'choice-row';
+    btn.disabled = !enabled;
+    btn.title = label;
+    btn.style.setProperty('--opt-delay', `${index * 45}ms`);
+    btn.innerHTML = `
+      <span class="choice-sweep" aria-hidden="true"></span>
+      <span class="choice-main">
+        ${parts.npcTagsHtml ?? ''}
+        <span class="choice-label">${escapeHtml(label)}</span>
+      </span>
+      ${parts.tagsHtml ? `<span class="choice-tags">${parts.tagsHtml}</span>` : ''}
+      ${parts.advancesStory ? `<span class="choice-next" aria-hidden="true">${CHOICE_NEXT_SHARDS_SVG}</span>` : ''}
+    `;
+    return btn;
+  }
+
+  private renderChoices(goods: LinaGoodsRow[], typingNow = false): void {
     if (!this.choiceHost) return;
     const reg = this.engine.reg;
     const node = this.engine.currentNode();
+    const active = document.activeElement;
+    const previous = goods.length && active instanceof HTMLButtonElement && this.choiceHost.contains(active) ? active.dataset : null;
+    let refocus: HTMLButtonElement | undefined;
+    if (goods.length && !typingNow) this.choiceHost.classList.remove('is-revealed');
     this.choiceHost.innerHTML = '';
 
     if (node.naming) this.renderNamingRow(node.naming);
@@ -1393,14 +1519,23 @@ export class App implements ModalHost {
       this.choiceHost.appendChild(tip);
     }
 
-    this.currentViews.forEach((view, idx) => {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'choice-row';
-      btn.disabled = !view.enabled;
-      btn.dataset.choiceId = view.choice.id;
-      btn.style.setProperty('--opt-delay', `${idx * 45}ms`);
+    for (const [idx, row] of goods.entries()) {
+      const btn = this.createChoiceRow(idx, row.label, row.enabled, {
+        tagsHtml: `<span class="choice-meta meta-neutral">${escapeHtml(row.meta)}</span>`,
+      });
+      if (row.kind === 'trade') {
+        btn.dataset.linaTrade = row.tradeId;
+        btn.addEventListener('click', () => this.engine.dispatch({ type: 'BARTER_ITEM', tradeId: row.tradeId }));
+        if (previous?.linaTrade === row.tradeId) refocus = btn;
+      } else {
+        btn.dataset.linaParcel = '1';
+        btn.addEventListener('click', () => openOldParcel(this.engine));
+        if (previous?.linaParcel) refocus = btn;
+      }
+      this.choiceHost.appendChild(btn);
+    }
 
+    this.currentViews.forEach((view, idx) => {
       const badges: BadgeView[] = [
         ...(view.choice.hideEffectBadges ? [] : deriveEffectBadges(view.choice.effects, reg)),
         ...(view.choice.badges ?? []),
@@ -1412,10 +1547,7 @@ export class App implements ModalHost {
         seen.add(b.text);
         allBadges.push({ text: b.text, tone: b.tone });
       }
-      const renderBadges = (arr: Array<{ text: string; tone: ToneColor }>) => arr.map((b) => `<span class="choice-meta meta-${b.tone}">${escapeHtml(b.text)}</span>`).join('');
-      const warningHtml = view.choice.warningKey
-        ? `<span class="choice-warning">${escapeHtml(reg.t(view.choice.warningKey))}</span>`
-        : '';
+      const badgeHtml = allBadges.map((b) => `<span class="choice-meta meta-${b.tone}">${escapeHtml(b.text)}</span>`).join('');
       const npcIds: string[] = [];
       for (const id of [view.choice.npcId, ...(view.choice.npcIds ?? [])]) {
         if (id && !npcIds.includes(id)) npcIds.push(id);
@@ -1427,28 +1559,26 @@ export class App implements ModalHost {
           return `<span class="choice-npc" data-npc-id="${escapeHtml(id)}">${escapeHtml(npc.name)}</span>`;
         })
         .join('');
-      const desktopTags = warningHtml + renderBadges(allBadges);
-      const mobileTags = warningHtml + renderBadges(allBadges);
-      const hasTags = !!view.lockReason || allBadges.length > 0 || Boolean(warningHtml);
       const tagsHtml = view.lockReason
         ? `<span class="choice-meta lock-tag">${escapeHtml(reg.t('ui.hud.locked_prefix'))}${escapeHtml(view.lockReason)}</span>`
-        : `<span class="tags-desktop">${desktopTags}</span><span class="tags-mobile">${mobileTags}</span>`;
+        : badgeHtml && `<span class="tags-desktop">${badgeHtml}</span><span class="tags-mobile">${badgeHtml}</span>`;
 
-      btn.innerHTML = `
-        <span class="choice-sweep" aria-hidden="true"></span>
-        <span class="choice-main">
-          ${npcTagsHtml}
-          <span class="choice-label">${escapeHtml(reg.t(view.choice.labelKey))}</span>
-        </span>
-        ${hasTags ? `<span class="choice-tags">${tagsHtml}</span>` : ''}
-        ${view.choice.advancesStory ? `<span class="choice-next" aria-hidden="true">${CHOICE_NEXT_SHARDS_SVG}</span>` : ''}
-      `;
-      btn.title = reg.t(view.choice.labelKey);
+      const btn = this.createChoiceRow(goods.length + idx, reg.t(view.choice.labelKey), view.enabled, {
+        npcTagsHtml,
+        tagsHtml,
+        advancesStory: view.choice.advancesStory,
+      });
+      btn.dataset.choiceId = view.choice.id;
       btn.addEventListener('click', () => this.performChoice(view.choice.id, btn));
       this.choiceHost!.appendChild(btn);
+      if (view.choice.warningKey) {
+        this.choiceWarningEvents ??= new AbortController();
+        bindChoiceWarning(btn, reg.t(view.choice.warningKey), this.choiceWarningEvents.signal);
+      }
     });
 
     if (!typingNow || !this.motionEnabled()) this.releaseChoicesWithStagger();
+    refocus?.focus({ preventScroll: true });
   }
 
   private renderNamingRow(naming: NodeNaming): void {
@@ -1532,7 +1662,6 @@ export class App implements ModalHost {
         this.engine.dispatch({ type: 'CHOOSE', choiceId });
       }
       if (openPanel === 'storage') openStorageModal(this, this.engine, () => this.closeModal());
-      else if (openPanel === 'barter') openBarterModal(this, this.engine);
       else if (openPanel === 'gift') openGiftModal(this, this.engine);
       else if (openPanel === 'bulletin') openBulletinModal(this, this.engine);
       return;
@@ -1552,7 +1681,7 @@ export class App implements ModalHost {
     this.choicesAwaitingText = false;
     this.choiceHost?.classList.remove('is-revealed');
     if (sourceBtn && this.motionEnabled()) sourceBtn.classList.add('is-committed');
-    this.engine.dispatch({ type: 'CHOOSE', choiceId });
+    this.engine.dispatch({ type: 'CHOOSE', choiceId, waitForText: Boolean(this.logRenderer) });
   }
 
   /* ---------- 打击反馈（属性条短促脉冲，无边缘红条） ---------- */
@@ -1810,6 +1939,15 @@ export class App implements ModalHost {
       return;
     }
     if (this.modalOverlay || this.screen !== 'game') return;
+
+    const gs = this.engine.store.getState();
+    if (gs.locationId === 'dorm_hall' && gs.player.flags.lina_goods_open === true) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        this.engine.dispatch({ type: 'CHOOSE', choiceId: 'lina_goods_close' });
+      }
+      return;
+    }
 
     if (e.key === ' ' || e.key === 'Enter') {
       const focusedBtn = target && target.tagName === 'BUTTON' ? (target as HTMLButtonElement) : null;

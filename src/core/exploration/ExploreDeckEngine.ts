@@ -1,5 +1,6 @@
 import type { GameEngine } from '../../core/GameEngine';
 import type { Effect, GameState } from '../../core/types';
+import { applyExploreRoundStartBuffs } from '../party';
 
 /**
  * 野外事件卡堆引擎（纯 TS）：
@@ -219,6 +220,7 @@ export class ExploreDeckEngine {
         processed: [],
       };
     });
+    applyExploreRoundStartBuffs(this.engine.store.getState(), this.engine.rng, (fx) => this.engine.effects.dispatch(fx));
   }
 
   /** 离开区域时清空卡堆 */

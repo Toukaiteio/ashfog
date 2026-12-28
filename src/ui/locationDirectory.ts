@@ -2,7 +2,7 @@ import type { GameEngine } from '../core/GameEngine';
 import type { ContentRegistry } from '../core/Registry';
 import type { GameState } from '../core/types';
 import { evaluateCondition, explainCondition } from '../core/ConditionEvaluator';
-import { REGIONS_META, regionMetaByNodeId, type RegionMetaDef } from '../core/systems/config';
+import { REGIONS_META, regionMetaById, regionMetaByNodeId, type RegionMetaDef } from '../core/systems/config';
 import { escapeHtml } from './Modals';
 import { renderInlineRichHtml } from './richInlineHtml';
 import { iconMarkup } from './components/Icon';
@@ -15,7 +15,6 @@ interface LocationRow {
   nameHtml: string;
   infoHtml: string;
   infoTone: LocTone;
-  barTone: LocTone;
   action: LocAction;
   targetNodeId?: string;
   regionId?: string;
@@ -44,7 +43,9 @@ function regionIntelView(reg: ContentRegistry, state: GameState, regionId: strin
     };
   }
   const pct = Math.max(0, Math.min(100, Math.round(intel.exploration ?? 0)));
-  return { info: `${pct}%`, tone: 'safe' };
+  const meta = regionMetaById(regionId);
+  const note = meta && intel.exploration >= 25 ? `${meta.findings} · ${meta.risk}` : undefined;
+  return { info: `${pct}%`, tone: 'safe', note };
 }
 
 function regionMetaByLabelKey(reg: ContentRegistry, labelKey: string): RegionMetaDef | undefined {
@@ -83,7 +84,7 @@ function renderLocationRow(row: LocationRow): string {
   if (row.title) attrs += ` title="${escapeHtml(row.title)}"`;
 
   const noteHtml = row.noteHtml ? `<span class="loc-note">${row.noteHtml}</span>` : '';
-  return `<${tag} class="${classes.join(' ')}"${attrs}><span class="loc-bar is-${row.barTone}" aria-hidden="true"></span><span class="loc-main"><span class="loc-head"><span class="loc-name">${row.nameHtml}</span><span class="loc-info is-${row.infoTone}">${row.infoHtml}</span></span>${noteHtml}</span></${tag}>`;
+  return `<${tag} class="${classes.join(' ')}"${attrs}><span class="loc-main"><span class="loc-head"><span class="loc-name">${row.nameHtml}</span><span class="loc-info is-${row.infoTone}">${row.infoHtml}</span></span>${noteHtml}</span></${tag}>`;
 }
 
 /**
@@ -114,7 +115,6 @@ export function renderLocationDirectoryHtml(engine: GameEngine, state: GameState
       : target === 'dorm_hub' || target === 'dorm_hall'
         ? 'inner'
         : 'other';
-    const barTone: LocTone = meta ? (meta.indoor ? 'safe' : 'polluted') : groupKey === 'inner' ? 'safe' : 'muted';
 
     if (placeholderSet.has(ex)) {
       if (!ex.placeholderKey) continue;
@@ -122,7 +122,6 @@ export function renderLocationDirectoryHtml(engine: GameEngine, state: GameState
         nameHtml,
         infoHtml: escapeHtml(reg.t('ui.hud.loc_placeholder')),
         infoTone: 'muted',
-        barTone: 'muted',
         action: 'placeholder',
         placeholderKey: ex.placeholderKey,
         title: reg.t(ex.placeholderKey),
@@ -138,7 +137,6 @@ export function renderLocationDirectoryHtml(engine: GameEngine, state: GameState
         nameHtml,
         infoHtml: view ? escapeHtml(view.info) : iconMarkup({ name: 'arrow-right', size: 12 }),
         infoTone: view ? view.tone : 'muted',
-        barTone,
         action: 'travel',
         targetNodeId: target,
         noteHtml: view?.note ? renderInlineRichHtml(reg, view.note, false) : undefined,
@@ -161,7 +159,6 @@ export function renderLocationDirectoryHtml(engine: GameEngine, state: GameState
       nameHtml,
       infoHtml: escapeHtml(reason ?? reg.t('ui.hud.loc_locked')),
       infoTone: 'locked',
-      barTone: 'locked',
       action: 'locked',
       title: label,
     });
@@ -180,7 +177,6 @@ export function renderLocationDirectoryHtml(engine: GameEngine, state: GameState
           nameHtml: escapeHtml(name),
           infoHtml: escapeHtml(reg.t('ui.hud.loc_need_item', { name: itemName })),
           infoTone: 'locked',
-          barTone: 'locked',
           action: 'locked',
           title: `${name} · ${meta.risk}`,
         });
@@ -191,7 +187,6 @@ export function renderLocationDirectoryHtml(engine: GameEngine, state: GameState
         nameHtml: escapeHtml(name),
         infoHtml: escapeHtml(view.info),
         infoTone: view.tone,
-        barTone: meta.indoor ? 'safe' : 'polluted',
         action: 'region',
         regionId: meta.id,
         noteHtml: view.note ? renderInlineRichHtml(reg, view.note, false) : undefined,
@@ -206,7 +201,6 @@ export function renderLocationDirectoryHtml(engine: GameEngine, state: GameState
       nameHtml: escapeHtml(currentName),
       infoHtml: escapeHtml(reg.t('ui.hud.loc_current')),
       infoTone: 'current',
-      barTone: 'current',
       action: 'current',
     }),
   ];

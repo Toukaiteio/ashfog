@@ -34,9 +34,6 @@
   .m-panel .pack-slot.is-usable:active .pack-slot-icon {
     color: #161A1E !important;
   }
-  .m-panel .loc-row.is-travel:active .loc-bar {
-    background-color: #161A1E !important;
-  }
 }
 
 @media (max-width: 767px) {

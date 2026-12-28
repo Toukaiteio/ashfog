@@ -26,6 +26,7 @@ const node: EventNode = {
       { labelKey: 'explore.map.dorm_room', targetNodeId: 'dorm_hub', statusKey: 'world.exitStatus.open' },
       { labelKey: 'explore.map.campus_shop', targetNodeId: 'campus_shop', statusKey: 'world.exitStatus.open' },
       { labelKey: 'expansion.map.shed_yard', targetNodeId: 'region_shed_yard', statusKey: 'world.exitStatus.open' },
+      { labelKey: 'expansion.map.back_lot', targetNodeId: 'region_back_lot', statusKey: 'world.exitStatus.open' },
     ],
   },
   textKeys: [`${P}.p1`],

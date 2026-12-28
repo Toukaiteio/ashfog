@@ -41,6 +41,8 @@ export type Condition =
   | { stat: string; op: StatOp; value: number }
   | { hasTag: string }
   | { hasItem: string; count?: number }
+  | { hasEquipped: string }
+  | { timedObjective: string; status?: 'active' | 'completed'; completedBy?: 'player' | 'guarantee' }
   | { flag: string; equals: boolean | number | string }
   | { npcAffection: string; op: StatOp; value: number }
   | { npcAttitude: string; op: StatOp; value: number }
@@ -76,7 +78,15 @@ export type Effect =
   | { type: 'advanceTime'; minutes: number }
   | { type: 'setFlag'; key: string; value: boolean | number | string; scope?: 'player' | 'world' }
   | { type: 'gotoNode'; nodeId: string }
-  | { type: 'emitLog'; key?: string; keys?: string[]; style?: LogStyle; params?: Record<string, string | number>; clearBefore?: boolean }
+  | {
+      type: 'emitLog';
+      key?: string;
+      keys?: string[];
+      conditionalKeys?: Array<{ key: string; condition?: Condition }>;
+      style?: LogStyle;
+      params?: Record<string, string | number>;
+      clearBefore?: boolean;
+    }
   | { type: 'feedback'; kind: 'shake' | 'flash' | 'pop'; tone?: ToneColor }
   | { type: 'modifyNpcAffection'; npcId: string; delta?: number; set?: number; canDemote?: boolean; source?: string }
   | { type: 'modifyNpcAttitude'; npcId: string; delta?: number; set?: number; canDemote?: boolean; source?: string }
@@ -96,6 +106,10 @@ export type Effect =
   | { type: 'removeNpcPermanently'; npcId: string }
   | { type: 'unlockAchievement'; id: string }
   | { type: 'unlockRecipe'; recipeId: string }
+  | { type: 'startTimedObjective'; objectiveId: string }
+  | { type: 'completeTimedObjective'; objectiveId: string; by?: 'player' | 'guarantee' }
+  | { type: 'autoEquipItem'; itemId: string }
+  | { type: 'removeItemEverywhere'; itemId: string }
   | { type: 'acceptQuest'; questId: string }
   | { type: 'completeQuest'; questId: string }
   | { type: 'failQuest'; questId: string }
@@ -151,6 +165,8 @@ export interface EventChoice {
   warningKey?: string;
   /** 可选：在条件分支中执行的效果（纯数据驱动，避免拆成多个同文案选项） */
   conditionalEffects?: Array<{ condition: Condition; effects: Effect[] }>;
+  /** 在本次选项的正文全部显示后生效，避免逐字播放时提前透露信息。 */
+  afterTextEffects?: Effect[];
   /** 可选：点击后由 UI 打开对应功能面板（storage 储物箱 / barter 以物易物 / gift 赠礼 / bulletin 公告栏） */
   openPanel?: 'storage' | 'barter' | 'gift' | 'bulletin';
   effects: Effect[];
@@ -248,6 +264,8 @@ export interface StatDef {
   icon?: string;
   /** 属性分组：core 为核心 2×2 网格，survival 为生存 3 列指标（缺省 core） */
   group?: 'core' | 'survival';
+  /** 隐藏属性：参与数值计算但不显示在界面属性面板中 */
+  hidden?: boolean;
   order: number;
 }
 
@@ -261,6 +279,14 @@ export interface EquipmentStats {
   attack?: number;
   extraSlots?: number;
   innerWeightReduction?: number;
+  /** 污染增长修正（-0.5 表示污染增长 -50%） */
+  corruptionGrowthModifier?: number;
+  /** 污染产生的负面影响修正（-0.8 表示污染影响 -80%） */
+  corruptionImpactModifier?: number;
+  /** 魔力自然恢复附加值（每分钟） */
+  manaRegenPerMinute?: number;
+  /** 幸运值加成 */
+  luck?: number;
 }
 
 export interface EquippedItemState {
@@ -269,6 +295,30 @@ export interface EquippedItemState {
   maxDurability: number;
   /** 诺亚的包等容器型装备附带：包内物品计数 */
   contents?: Record<string, number>;
+}
+
+export interface GiftRejectionRule {
+  /** 匹配条件（按顺序求值，首条命中生效；省略表示默认回复） */
+  condition?: Condition;
+  /** 拒绝回复文案 i18n key（单段） */
+  logKey?: string;
+  /** 拒绝回复文案 i18n keys（多段） */
+  logKeys?: string[];
+}
+
+export interface GiftConfig {
+  /** 可枚举对象（会出现在赠送选择列表中的 NPC id，点击可触发专属交互/拒绝反馈） */
+  enumerableTargets: string[];
+  /** 可赠送对象（满足条件时真正完成赠送并消耗道具的目标 NPC id） */
+  validTargets: string[];
+  /** 赠送条件（如好感度阈值；不满足时不消耗道具） */
+  condition?: Condition;
+  /** 不满足赠送条件时的默认提示文案 key */
+  conditionFailLogKey?: string;
+  /** 不满足赠送条件时的分级回复规则（按顺序匹配，首条命中生效） */
+  conditionFailRules?: GiftRejectionRule[];
+  /** 非目标角色的专属拒绝回复（按 NPC id 索引，数组按顺序匹配） */
+  rejectReplies?: Record<string, GiftRejectionRule[]>;
 }
 
 export interface ItemDef {
@@ -289,6 +339,8 @@ export interface ItemDef {
   rarity: ItemRarity;
   /** 物品大类：equipment 表示可装备到对应槽位，gift/easter_egg 表示彩蛋礼物 */
   category?: 'consumable' | 'material' | 'quest' | 'gift' | 'easter_egg' | 'equipment';
+  /** 礼物赠送规则配置（分离可枚举对象、可赠送对象、条件与拒绝回复） */
+  giftConfig?: GiftConfig;
   /** 装备槽位与基础耐久（仅 category === 'equipment' 时有效） */
   slot?: EquipSlot;
   durability?: number;
@@ -339,6 +391,7 @@ export type EventPayloadMap = {
   CODEX_READ: { entryId: string };
   ACHIEVEMENT_UNLOCKED: { achievementId: string; hidden: boolean };
   QUEST_UPDATED: { questId: string; action: QuestUpdateAction };
+  TIMED_OBJECTIVE_UPDATED: { objectiveId: string; action: 'accepted' | 'completed' };
   BUFFS_UPDATED: Record<string, never>;
   LAMP_FUEL_CHANGED: { hours: number };
   NOAH_CORRUPTION_CHANGED: { value: number; delta: number };
@@ -397,6 +450,7 @@ export const EVENT_TYPES: EventType[] = [
   'CODEX_READ',
   'ACHIEVEMENT_UNLOCKED',
   'QUEST_UPDATED',
+  'TIMED_OBJECTIVE_UPDATED',
   'BUFFS_UPDATED',
   'LAMP_FUEL_CHANGED',
   'NOAH_CORRUPTION_CHANGED',
@@ -436,12 +490,37 @@ export type FlagValue = boolean | number | string;
 
 export type Gender = 'male' | 'female' | 'other';
 
+export interface TimedObjectiveDef {
+  id: string;
+  titleKey: string;
+  /** 限时总时长（游戏内分钟） */
+  durationMinutes: number;
+  /** 结束前多少分钟自动触发保底完成 */
+  guaranteeLeadMinutes?: number;
+  /** 保底触发时先执行的效果（如保底完成剧情文本） */
+  guaranteeEffects?: Effect[];
+  /** 目标完成（主动或保底）时统一执行的效果 */
+  completeEffects?: Effect[];
+}
+
+export interface TimedObjectiveState {
+  id: string;
+  status: 'active' | 'completed' | 'failed';
+  startedAt: number;
+  deadlineAt: number;
+  guaranteeAt?: number;
+  completedAt?: number;
+  completedBy?: 'player' | 'guarantee';
+}
+
 export interface PlayerState {
   /** 主角名字；支持 i18n 的 {playerName} 占位符自动注入 */
   name: string;
   gender: Gender;
   /** 预留剧情事件与特殊互动标记位 */
   flags: Record<string, FlagValue>;
+  /** 派生隐藏属性：基础幸运值 + 装备/饰品幸运加成 */
+  luck?: number;
 }
 
 export interface ItemStack {
@@ -461,6 +540,8 @@ export interface GameState {
   player: PlayerState;
   /** 模块级 HUD 解锁状态：某模块为 true 时对应 HUD 模块平滑滑入 */
   unlockedHud: Record<HudModule, boolean>;
+  /** 逐字播放期间只记录来源，读档后仍由节点定义提供效果。 */
+  pendingChoiceText?: { nodeId: string; choiceId: string };
   /** 当前目标文案 key（支持运行期 setObjective 动态更新） */
   objectiveKey: string | null;
   /** NPC 运行时状态，按 NPC id 索引 */
@@ -471,8 +552,12 @@ export interface GameState {
   achievements: Record<string, { unlockedAt: number }>;
   /** 任务进度：questId -> { status, acceptedAt, completedAt? } */
   quests: Record<string, QuestProgress>;
+  /** 限时目标：objectiveId -> 进行/完成状态与截止时间 */
+  timedObjectives?: Record<string, TimedObjectiveState>;
   /** 当前激活的 Buff 列表 */
   buffs: ActiveBuff[];
+  /** 当前探索编队成员 NPC id 列表 */
+  partyMembers?: string[];
   /** 宿舍楼魔石灯剩余续航小时数 */
   dormLampFuelHours: number;
   /** 诺亚体内灰雾污染（0~100） */
@@ -547,7 +632,8 @@ export interface GameState {
 
 export type Command =
   | { type: 'NEW_GAME'; seed?: number }
-  | { type: 'CHOOSE'; choiceId: string }
+  | { type: 'CHOOSE'; choiceId: string; waitForText?: boolean }
+  | { type: 'FINISH_CHOICE_TEXT' }
   | { type: 'LOAD_SLOT'; slotId: string }
   | { type: 'SAVE_SLOT'; slotId: string; label?: string }
   | { type: 'DELETE_SAVE'; slotId: string }
@@ -558,7 +644,8 @@ export type Command =
   | { type: 'EQUIP_ITEM'; itemId: string }
   | { type: 'UNEQUIP_ITEM'; slot: EquipSlot }
   | { type: 'MOVE_ITEM'; itemId: string; from: ItemContainerId; to: ItemContainerId; count?: number; fromSlot?: number; toSlot?: number; targetItemId?: string; fromStack?: number; targetStack?: number; toEmptySlot?: boolean }
-  | { type: 'GIVE_GIFT'; itemId: string }
+  | { type: 'GIVE_GIFT'; itemId: string; targetNpcId?: string }
+  | { type: 'TOGGLE_PARTY_MEMBER'; npcId: string }
   | { type: 'SUBMIT_NAME'; name: string }
   | { type: 'MARK_CODEX_READ'; entryId: string }
   | { type: 'MARK_ALL_CODEX_READ' }
@@ -567,12 +654,15 @@ export type Command =
   | { type: 'TRANSFER_ITEM'; itemId: string; toStorage: boolean; count?: number }
   | { type: 'STORAGE_TRANSFER_ALL'; toStorage: boolean; container?: 'inventory' | 'bag' | 'storage' }
   | { type: 'BARTER_ITEM'; tradeId: string }
+  | { type: 'COMPLETE_TIMED_OBJECTIVE'; objectiveId: string }
   | { type: 'COMBAT_ACTION'; action: 'attack' | 'spell' | 'defend' | 'item' | 'retreat'; spellId?: string; itemId?: string }
   | { type: 'COMBAT_SUPPORT'; kind: 'mana' | 'distract' }
   | { type: 'COMBAT_COVER' }
   | { type: 'TOGGLE_CARD'; cardId: string }
   | { type: 'CHOOSE_CARD'; cardId: string; choiceId: string }
   | { type: 'COLLECT_REGION' }
+  | { type: 'OPEN_EXPLORE_REGION'; regionId: string }
+  | { type: 'EXPLORE_V2_SCOUT' }
   | { type: 'EXPLORE_V2_CHOOSE'; choiceId: string }
   | { type: 'EXPLORE_V2_ADVANCE' }
   | { type: 'EXPLORE_V2_RETREAT' }

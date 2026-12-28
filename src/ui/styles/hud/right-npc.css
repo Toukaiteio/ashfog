@@ -24,6 +24,10 @@
   margin-bottom: 3px;
 }
 
+.npc-row.is-status-only .npc-row-head {
+  margin-bottom: 0;
+}
+
 .npc-name {
   font-size: 13px;
   font-weight: 600;

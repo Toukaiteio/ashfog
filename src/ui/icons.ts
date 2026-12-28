@@ -1,6 +1,6 @@
 /**
  * 全局唯一图标注册表（定稿几何线稿 SVG）。
- * 所有 9 个定稿图标严格使用统一 viewBox="0 0 24 24"、fill="none"、stroke="currentColor"、
+ * 所有定稿图标严格使用统一 viewBox="0 0 24 24"、fill="none"、stroke="currentColor"、
  * stroke-width="1.5"、stroke-linecap="square"、stroke-linejoin="miter"，不含 defs/渐变/滤镜/Emoji。
  */
 
@@ -21,6 +21,8 @@ export const ICONS = {
   check: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"><path d="M4 12l5 5L20 6"/></svg>`,
   // 剧情推进（小尺寸 45° 非重叠碎裂小正方形向右箭头，与按钮右侧定稿装饰同构）
   choice_next: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"><rect x="1.9" y="5.9" width="2.2" height="2.2" transform="rotate(45 3 7)" fill="currentColor" fill-opacity="0.45" stroke="none"/><rect x="1.9" y="15.9" width="2.2" height="2.2" transform="rotate(45 3 17)" fill="currentColor" fill-opacity="0.45" stroke="none"/><rect x="6.4" y="10.4" width="3.2" height="3.2" transform="rotate(45 8 12)" fill="currentColor" fill-opacity="0.6" stroke="none"/><rect x="10.9" y="4.9" width="4.2" height="4.2" transform="rotate(45 13 7)" fill="currentColor" fill-opacity="0.82" stroke="none"/><rect x="10.9" y="14.9" width="4.2" height="4.2" transform="rotate(45 13 17)" fill="currentColor" fill-opacity="0.72" stroke="none"/><rect x="15.7" y="9.7" width="4.6" height="4.6" transform="rotate(45 18 12)" fill="currentColor" stroke="none"/></svg>`,
+  // 重大剧情影响
+  choice_skull: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"><path d="M7 21v-3.5C4.2 16.6 2.5 14.3 2.5 11a9.5 8.5 0 0 1 19 0c0 3.3-1.7 5.6-4.5 6.5V21zM10.3 18.5V21m3.4-2.5V21"/><g fill="currentColor" stroke="none"><circle cx="8" cy="11.5" r="2.3"/><circle cx="16" cy="11.5" r="2.3"/><path d="M12 13.5l-1.6 3h3.2z"/></g></svg>`,
   // 意图：攻击/扑咬
   intent_attack: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"><path d="M19 5L5 19M14 5h5v5M5 14v5h5"/></svg>`,
   // 意图：蓄力重击
@@ -63,6 +65,8 @@ export const ICONS = {
   slot_accessory: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"><circle cx="12" cy="14" r="5"/><path d="M9 4l3 5 3-5"/></svg>`,
   // 特殊礼盒
   gift_box: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"><rect x="3" y="8" width="18" height="4"/><rect x="5" y="12" width="14" height="9"/><path d="M12 8v13M12 8c0-2.5-3-4-4-2s1.5 2 4 2zm0 0c0-2.5 3-4 4-2s-1.5 2-4 2z"/></svg>`,
+  // 队伍 / 编队
+  party: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"><circle cx="9" cy="8" r="3"/><path d="M3.5 19v-2.5A3.5 3.5 0 0 1 7 13h4a3.5 3.5 0 0 1 3.5 3.5V19"/><circle cx="17" cy="9" r="2.2"/><path d="M16 14h2a2.5 2.5 0 0 1 2.5 2.5V19"/></svg>`,
 } as const;
 
 export type IconName = keyof typeof ICONS;
@@ -82,6 +86,8 @@ export const ICON_ALIASES: Record<string, IconName> = {
   list: 'craft',
   package: 'note',
   archive: 'saves',
+  users: 'party',
+  party: 'party',
   scissors: 'note',
   scissors2: 'note',
   vending: 'vending',

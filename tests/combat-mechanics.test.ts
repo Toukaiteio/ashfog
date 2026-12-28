@@ -11,10 +11,10 @@ function makeEngine() {
   return { engine, reg };
 }
 
-/** 正午开局（雾蚀倍率 0.5、无夜间加成），保持在拉开距离以便安全施法 */
-function startCombat(engine: GameEngine, timeMinutes = 12 * 60) {
+/** 默认正午室外开局，保持在拉开距离以便安全施法 */
+function startCombat(engine: GameEngine, timeMinutes = 12 * 60, locationId = 'dorm_outskirts') {
   engine.store.mutate((s) => {
-    s.locationId = 'dorm_outskirts';
+    s.locationId = locationId;
     s.time = timeMinutes;
     s.learnedSpells = ['glimmer_bolt'];
     s.stats.aether = 80;
@@ -38,13 +38,58 @@ describe('五大战斗机制', () => {
     expect(c.intent?.kind).toBe('approach');
     expect(c.maxPoise).toBe(2);
     expect(c.poise).toBe(2);
-    expect(c.fogCounterMax).toBe(2);
+    expect(c.fogCounterMax).toBe(4);
 
     // 走一回合：敌方逼近 -> 贴身
     engine.dispatch({ type: 'COMBAT_ACTION', action: 'defend' });
     const c2 = engine.store.getState().combat!;
     expect(c2.distance).toBe('close');
     expect(c2.poise).toBe(2); // 格挡只在攻击意图下削减破绽
+  });
+
+  it.each([
+    { locationId: 'dorm_outskirts', hour: 12, bonus: 0 },
+    { locationId: 'dorm_outskirts', hour: 22, bonus: 1 },
+    { locationId: 'dorm_hub', hour: 22, bonus: 0 },
+  ])('$locationId $hour 时：普通攻击和蓄力的预告与实际扣血一致，夜间加成只计一次', ({ locationId, hour, bonus }) => {
+    const { engine } = makeEngine();
+    engine.store.mutate((s) => { s.locationId = locationId; s.time = hour * 60; });
+    engine.rng.next = () => 0; // 贴身首回合必为普攻，第二回合固定掷出蓄力
+    engine.combat.start('feral_dog', 0, { distance: 'close' });
+    const { maxAtk } = engine.store.getState().combat!;
+    for (const [kind, damage] of [['attack', maxAtk + bonus], ['charge', maxAtk * 2 + bonus]] as const) {
+      const before = engine.store.getState();
+      const hp = before.stats.hp;
+      expect(before.combat!.intent).toMatchObject({ kind, damage });
+      expect(engine.dispatch({ type: 'COMBAT_ACTION', action: 'attack' })).toBe(true);
+      expect(hp - engine.store.getState().stats.hp).toBe(damage);
+    }
+  });
+
+  it.each([
+    { locationId: 'dorm_outskirts', hour: 12, rounds: 4, amount: 0.85 },
+    { locationId: 'dorm_outskirts', hour: 22, rounds: 3, amount: 2.04 },
+    { locationId: 'dorm_hub', hour: 12, rounds: 4, amount: 1.7 },
+    { locationId: 'dorm_hub', hour: 22, rounds: 4, amount: 1.7 },
+  ])('$locationId $hour 时：连续两轮环境雾蚀按基础 2 点只乘一次时段，战报与实际净增一致', ({ locationId, hour, rounds, amount }) => {
+    const { engine, reg } = makeEngine();
+    const c = startCombat(engine, hour * 60, locationId);
+    expect(c.fogCounterMax).toBe(rounds);
+    engine.store.mutate((s) => {
+      s.combat!.corruptionOnHit = 0; // 首回合只逼近，后续攻击不附带污染
+      s.stats.corruption = 10;
+      delete s.equipment.outerwear;
+      // 保留小数，避免整数取整掩盖正午重复乘 0.5 的错误。
+      s.equipment.accessory = { itemId: 'lina_braided_bracelet', durability: 100, maxDurability: 100 };
+    });
+    for (let turn = 1; turn <= rounds * 2; turn++) {
+      expect(engine.dispatch({ type: 'COMBAT_ACTION', action: 'defend' })).toBe(true);
+      const s = engine.store.getState();
+      expect(s.combat!.fogCounter).toBe(turn % rounds);
+      expect(s.stats.corruption).toBeCloseTo(10 + Math.floor(turn / rounds) * amount, 4);
+    }
+    const line = reg.t('explore.combat.log_fog_press', { value: amount });
+    expect(engine.store.getState().combat!.log.filter((l) => l === line)).toHaveLength(2);
   });
 
   it('拉开施法安全：重置雾蚀计数 + 削减破绽；两发打空破绽进入失衡', () => {
@@ -61,7 +106,7 @@ describe('五大战斗机制', () => {
     expect(engine.dispatch({ type: 'COMBAT_ACTION', action: 'spell', spellId: 'glimmer_bolt' })).toBe(true);
     let s = engine.store.getState();
     expect(s.stats.hp).toBe(hpBefore); // 拉开施法无反击
-    // 驱雾在施法瞬间重置为 0，回合推进的雾蚀计时又 +1（正午阈值 2）
+    // 驱雾在施法瞬间重置为 0，回合推进的雾蚀计时又 +1（正午阈值 4）
     expect(s.combat!.fogCounter).toBe(1);
     expect(s.combat!.poise).toBe(1); // 克制法术破绽 -1
 
@@ -163,7 +208,7 @@ describe('五大战斗机制', () => {
   });
 
   it('外套完好吸收 50% 战斗污染并扣耐久；破损外套全额承伤', () => {
-    const { engine } = makeEngine();
+    const { engine, reg } = makeEngine();
     startCombat(engine);
     // 完好外套：敌人攻击意图附带 4 点污染
     engine.store.mutate((s) => {
@@ -179,6 +224,7 @@ describe('五大战斗机制', () => {
     let s = engine.store.getState();
     // 4 点 → 外套吸收一半后玩家承担 2 → EffectDispatcher 户外正午雾蚀倍率 0.5 → 实际 +1；外套扣 3 耐久
     expect(s.stats.corruption).toBe(1);
+    expect(s.combat!.log).toContain(reg.t('explore.combat.log_corruption', { value: 1 }));
     expect(s.equipment.outerwear!.durability).toBe(coatBefore - 3);
 
     // 破损外套（<=25）：无法吸收，全额污染（正午倍率后 +2），不再扣耐久
@@ -194,7 +240,41 @@ describe('五大战斗机制', () => {
     engine.dispatch({ type: 'COMBAT_ACTION', action: 'defend' });
     s = engine.store.getState();
     expect(s.stats.corruption).toBe(2);
+    expect(s.combat!.log).toContain(reg.t('explore.combat.log_corruption', { value: 2 }));
     expect(s.equipment.outerwear!.durability).toBe(coatBefore2);
+  });
+
+  it('护幕把受击污染降至 0.5，外套完全吸收后只保留护幕自身的净化，不报污染增加', () => {
+    const { engine } = makeEngine();
+    startCombat(engine);
+    engine.store.mutate((s) => {
+      s.archetypeSlots.actives = ['radiant_ward', ''];
+      s.equipment.outerwear = { itemId: 'equip_uniform_coat', durability: 60, maxDurability: 60 };
+      s.stats.corruption = 10.2;
+      s.combat!.intent = { kind: 'attack', label: '扑咬', damage: 7, corruption: 2 };
+    });
+    expect(engine.dispatch({ type: 'COMBAT_ACTION', action: 'spell', spellId: 'radiant_ward' })).toBe(true);
+    const s = engine.store.getState();
+    expect(s.stats.corruption).toBe(8.2);
+    expect(s.equipment.outerwear!.durability).toBe(57);
+    expect(s.combat!.log.some((line) => line.includes('污染 +'))).toBe(false);
+  });
+
+  it('受击到达污染上限时仅报告实际净增，同回合环境雾蚀不报 +0', () => {
+    const { engine, reg } = makeEngine();
+    startCombat(engine);
+    engine.store.mutate((s) => {
+      s.stats.corruption = 99.8;
+      s.combat!.intent = { kind: 'attack', label: '扑咬', damage: 7, corruption: 4 };
+      s.combat!.fogCounter = s.combat!.fogCounterMax - 1;
+    });
+    engine.dispatch({ type: 'COMBAT_ACTION', action: 'defend' });
+    const s = engine.store.getState();
+    expect(s.stats.corruption).toBe(100);
+    expect(s.combat!.fogCounter).toBe(0);
+    expect(s.combat!.log.filter((line) => line.includes('污染 +'))).toEqual([
+      reg.t('explore.combat.log_corruption', { value: 0.2 }),
+    ]);
   });
 
   it('诺亚同行激活援护：魔力分流 / 牵制干扰与 3 回合冷却；掩护计入 noahCoopSurviveCount', () => {

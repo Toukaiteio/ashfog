@@ -86,9 +86,9 @@ function rollModifier(roll: number): RegionDayModifier {
 
 function rollVeraOrder(engine: GameEngine): VeraOrder {
   const orders: Array<Omit<VeraOrder, 'completed'>> = [
-    { id: 'vera_herb', requireItemId: 'herb', requireCount: 2, rewardDesc: '医用蒸馏水 ×1 · 碎布料 ×2', rewardItems: [{ itemId: 'distilled_water', count: 1 }, { itemId: 'mat_cloth', count: 2 }], attitudeDelta: 3 },
-    { id: 'vera_dust', requireItemId: 'mat_dust', requireCount: 3, rewardDesc: '清洁饮水 ×2 · 魔石碎屑 ×1', rewardItems: [{ itemId: 'clean_water', count: 2 }, { itemId: 'stone_shard', count: 1 }], attitudeDelta: 3 },
-    { id: 'vera_cloth', requireItemId: 'mat_cloth', requireCount: 3, rewardDesc: '魔力结晶 ×1', rewardItems: [{ itemId: 'pure_crystal', count: 1 }], attitudeDelta: 2 },
+    { id: 'vera_herb', requireItemId: 'herb', requireCount: 2, rewardDesc: '医用蒸馏水 ×1 · 碎布料 ×2', rewardItems: [{ itemId: 'distilled_water', count: 1 }, { itemId: 'mat_cloth', count: 2 }] },
+    { id: 'vera_dust', requireItemId: 'mat_dust', requireCount: 3, rewardDesc: '清洁饮水 ×2 · 魔石碎屑 ×1', rewardItems: [{ itemId: 'clean_water', count: 2 }, { itemId: 'stone_shard', count: 1 }] },
+    { id: 'vera_cloth', requireItemId: 'mat_cloth', requireCount: 3, rewardDesc: '魔力结晶 ×1', rewardItems: [{ itemId: 'pure_crystal', count: 1 }] },
   ];
   const pick = orders[Math.floor(engine.rng.next() * orders.length)];
   return { ...pick, completed: false };

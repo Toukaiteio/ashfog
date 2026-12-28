@@ -5,6 +5,15 @@ import type { EventBus } from './EventBus';
 import type { EffectDispatcher } from './EffectDispatcher';
 import { LAMP_SHELTER_BUFF_ID, isInLampShelterLocation } from './buffs';
 import { applyDailyAttitudeDecay, getAttitudeConfig } from './relationship/AttitudeSystem';
+import { getManaRegenPerMinute } from './equipment';
+import {
+  EXTRA_CONSUMPTION_BUFF_ID,
+  MAGIC_SUPPORT_BUFF_ID,
+  MAID_NOAH_BUFF_ID,
+  getComaPartyCount,
+  hasMagicSupportBuff,
+  hasMaidNoahBuff,
+} from './party';
 
 export const NOAH_CORRUPTION_MAX = 100;
 export const NOAH_CORRUPTION_ON_COMA = 60;
@@ -25,11 +34,9 @@ export class WorldSimulation {
   constructor(
     private readonly store: StateStore,
     private readonly bus: EventBus,
-    reg: ContentRegistry,
+    private readonly reg: ContentRegistry,
     private readonly effects: EffectDispatcher,
-  ) {
-    void reg;
-  }
+  ) {}
 
   hasLampShelter(state: GameState = this.store.getState()): boolean {
     if (state.locationId === 'exile_drain_room') {
@@ -47,6 +54,7 @@ export class WorldSimulation {
     this.store.mutate((s) => {
       for (const runtime of Object.values(s.npcs)) {
         if (!runtime) continue;
+        if (this.reg.npcs.tryGet(runtime.id)?.noAttitude === true) continue;
         applyDailyAttitudeDecay(runtime, days, getAttitudeConfig(runtime.id));
       }
     });
@@ -64,6 +72,42 @@ export class WorldSimulation {
       });
       this.bus.emit('BUFFS_UPDATED', {});
     }
+    this.syncPartyBuffs();
+  }
+
+  /** 同步队伍增益/减益 Buff（魔法支援、女仆诺亚、额外消耗层数） */
+  syncPartyBuffs(): void {
+    const state = this.store.getState();
+    const wantMagic = hasMagicSupportBuff(state);
+    const wantMaid = hasMaidNoahBuff(state);
+    const comaStacks = getComaPartyCount(state);
+    const wantExtra = comaStacks > 0;
+
+    const current = state.buffs ?? [];
+    const curMagic = current.find((b) => b.id === MAGIC_SUPPORT_BUFF_ID);
+    const curMaid = current.find((b) => b.id === MAID_NOAH_BUFF_ID);
+    const curExtra = current.find((b) => b.id === EXTRA_CONSUMPTION_BUFF_ID);
+
+    const changed =
+      Boolean(curMagic) !== wantMagic ||
+      Boolean(curMaid) !== wantMaid ||
+      Boolean(curExtra) !== wantExtra ||
+      (wantExtra && (curExtra?.stacks ?? 1) !== comaStacks);
+    if (!changed) return;
+
+    this.store.mutate((s) => {
+      const kept = (s.buffs ?? []).filter(
+        (b) =>
+          b.id !== MAGIC_SUPPORT_BUFF_ID &&
+          b.id !== MAID_NOAH_BUFF_ID &&
+          b.id !== EXTRA_CONSUMPTION_BUFF_ID,
+      );
+      if (wantMagic) kept.push({ id: MAGIC_SUPPORT_BUFF_ID, appliedAt: curMagic?.appliedAt ?? s.time, stacks: 1 });
+      if (wantMaid) kept.push({ id: MAID_NOAH_BUFF_ID, appliedAt: curMaid?.appliedAt ?? s.time, stacks: 1 });
+      if (wantExtra) kept.push({ id: EXTRA_CONSUMPTION_BUFF_ID, appliedAt: curExtra?.appliedAt ?? s.time, stacks: comaStacks });
+      s.buffs = kept;
+    });
+    this.bus.emit('BUFFS_UPDATED', {});
   }
 
   /** 诺亚进入昏迷时初始化污染进度（仅首次从非 coma 转入 coma 且尚未初始化时写入 60） */
@@ -102,10 +146,11 @@ export class WorldSimulation {
   }
 
   /** 时间流逝回调：扣减宿舍魔石灯续航，按小时恢复主角与昏迷诺亚污染 */
-  afterTimeElapsed(minutes: number): void {
+  afterTimeElapsed(minutes: number, _finishesAction = true): void {
     if (minutes <= 0) return;
     this.syncLampBuffs();
     const s = this.store.getState();
+    const manaBonus = getManaRegenPerMinute(this.reg, s) * minutes;
     if (this.hasLampShelter(s)) {
       const hours = minutes / 60;
       // 续航扣减（精确累计小数小时，避免出现 71.999h）
@@ -114,20 +159,17 @@ export class WorldSimulation {
       });
       this.bus.emit('LAMP_FUEL_CHANGED', { hours: this.store.getState().dormLampFuelHours });
 
-      // 主角灰雾污染自然下降（守夜档位调节：亮灯全速 / 微光折中 / 熄灯减半并附加夜间污染）
+      // 主角灰雾污染自然下降（守夜档位调节：亮灯全速 / 微光折中 / 熄灯减半；休息本身不再附加污染惩罚）
       const vigil = s.vigilLight ?? 'lit';
       const vigilMul = vigil === 'lit' ? 1 : vigil === 'dim' ? 0.8 : 0.5;
       if ((s.stats.corruption ?? 0) > 0) {
         this.effects.dispatch([{ type: 'modifyStat', target: 'corruption', delta: -Math.round(LAMP_CORRUPTION_RECOVER_PER_HOUR * hours * vigilMul) }]);
       }
-      // 微光/熄灯档附加轻度夜间污染
-      if (vigil === 'dim') this.effects.dispatch([{ type: 'modifyStat', target: 'corruption', delta: 3 }]);
-      if (vigil === 'dark') this.effects.dispatch([{ type: 'modifyStat', target: 'corruption', delta: 8 }]);
       // 营养 <40 回魔变慢；>=75 恢复加快
       const nutrition = s.stats.nutrition ?? 100;
       const nutMul = nutrition < 40 ? 0.7 : nutrition >= 75 ? 1.15 : 1;
       const hpRec = Math.round(2 * hours * nutMul * vigilMul);
-      const mpRec = Math.round(3 * hours * nutMul * vigilMul);
+      const mpRec = Math.round(3 * hours * nutMul * vigilMul) + manaBonus;
       if (hpRec > 0 || mpRec > 0) {
         this.effects.dispatch([
           { type: 'modifyStat', target: 'hp', delta: hpRec },
@@ -144,6 +186,8 @@ export class WorldSimulation {
         this.modifyNoahCorruption(-LAMP_CORRUPTION_RECOVER_PER_HOUR * hours * nutTier);
       }
       this.syncLampBuffs();
+    } else if (manaBonus > 0) {
+      this.effects.dispatch([{ type: 'modifyStat', target: 'aether', delta: manaBonus }]);
     }
 
     // 非庇护区时间流逝后同样检查药品/前置阈值标记（例如在外面吃药后标记已就绪，回宿舍触发）

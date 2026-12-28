@@ -40,6 +40,7 @@ const messages = {
     shed_yard: '后勤棚屋与杂物院',
     clinic_wing: '校医室侧翼',
     bleachers: '操场看台与旧器材库',
+    back_lot: '校园后的空地',
     drain_stone_room: '旧排水石室 · 临时死角',
   },
   node: {
@@ -55,6 +56,7 @@ const messages = {
     clinic_wing: { title: '校医室侧翼', p1: '校医室侧面的小门虚掩着，药柜的玻璃门碎了两扇，空气里还有淡淡的酒精和薄荷味。' },
     bleachers: { title: '操场看台与旧器材库', p1: '水泥看台下面一排低矮的器材库铁门，雾把远处的跑道整个吞掉了，只能听见草叶刮擦的声音。' },
     drain_stone_room: { title: '旧排水石室 · 临时死角', p1: '这里目前的灰雾还算稀薄，预计还能停留几天。拱形的旧石渠顶面渗着水，空气顺着侧面低处的通风口往外流，灰雾很难积在这里。' },
+    back_lot: { title: '校园后的空地', p1: '校园后方一片空旷的杂草地，被灰雾笼得又暗又静。', c_explore: '继续搜寻空地' },
   },
   hall: {
     open_inner: '查看宿舍内部分区',

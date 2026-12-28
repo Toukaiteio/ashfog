@@ -209,9 +209,11 @@ export class EntityDetailController {
       metaLines.push(
         `<div class="edc-live-status"><span data-field="npc-status">${escapeHtml(this.reg.t('glossary.card.npc_status', { status: statusText }))}</span></div>`,
       );
-      metaLines.push(
-        `<div class="edc-attitude" data-field="npc-attitude">${renderAttitudeMeterHtml(this.reg, title, npcInfo.attitudeInfo)}</div>`,
-      );
+      if (npcMeta?.noAttitude !== true) {
+        metaLines.push(
+          `<div class="edc-attitude" data-field="npc-attitude">${renderAttitudeMeterHtml(this.reg, title, npcInfo.attitudeInfo)}</div>`,
+        );
+      }
     }
     if (itemCount !== null) {
       metaLines.push(

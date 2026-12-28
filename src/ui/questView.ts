@@ -12,10 +12,35 @@ export function hasVisibleObjective(
   return renderObjectivesHtml(reg, state, fallbackWorldObjectiveKeys).length > 0;
 }
 
-export function usesQuestPanel(reg: ContentRegistry, state: GameState): boolean {
-  return Object.entries(state.quests ?? {}).some(
-    ([id, p]) => p.status === 'active' && reg.quests.tryGet(id)?.type === 'main',
+export function hasActiveTimedObjective(reg: ContentRegistry, state: GameState): boolean {
+  return Object.values(state.timedObjectives ?? {}).some(
+    (obj) => obj.status === 'active' && Boolean(reg.timedObjectives.tryGet(obj.id)),
   );
+}
+
+export function usesQuestPanel(reg: ContentRegistry, state: GameState): boolean {
+  return (
+    hasActiveTimedObjective(reg, state) ||
+    Object.entries(state.quests ?? {}).some(
+      ([id, p]) => p.status === 'active' && reg.quests.tryGet(id)?.type === 'main',
+    )
+  );
+}
+
+/** 限时目标倒计时文案：优先显示天/小时，其次小时/分钟，最后一分钟内显示分钟或即将结束 */
+export function formatTimedObjectiveRemaining(
+  reg: ContentRegistry,
+  state: GameState,
+  deadlineAt: number,
+): string {
+  const remaining = Math.max(0, deadlineAt - state.time);
+  if (remaining <= 0) return reg.t('objective.timer.ending');
+  const days = Math.floor(remaining / 1440);
+  const hours = Math.floor((remaining % 1440) / 60);
+  const minutes = remaining % 60;
+  if (days > 0) return reg.t('objective.timer.remaining_days_hours', { days, hours });
+  if (hours > 0) return reg.t('objective.timer.remaining_hours_minutes', { hours, minutes });
+  return reg.t('objective.timer.remaining_minutes', { minutes });
 }
 
 /**
@@ -38,17 +63,28 @@ export function renderObjectivesHtml(
   );
 
   const mains = visible.filter((x) => x.def.type === 'main');
+  const timedEntries = Object.values(state.timedObjectives ?? {})
+    .filter((obj) => obj.status === 'active')
+    .map((obj) => ({ obj, def: reg.timedObjectives.tryGet(obj.id) }))
+    .filter((x): x is { obj: typeof x.obj; def: NonNullable<typeof x.def> } => Boolean(x.def));
+
+  const timedParts: string[] = timedEntries.map(({ obj, def }) => {
+    const title = reg.t(def.titleKey);
+    const remainingText = formatTimedObjectiveRemaining(reg, state, obj.deadlineAt);
+    return `<li class="quest-item quest-item-timed" data-timed-objective-id="${escapeHtml(def.id)}"><div class="quest-item-head"><span class="quest-item-title">${escapeHtml(title)}</span><span class="quest-item-timer">${escapeHtml(remainingText)}</span></div></li>`;
+  });
+
   if (mains.length === 0) {
     const keys = state.objectiveKey ? [state.objectiveKey] : fallbackWorldObjectiveKeys;
-    return keys
+    const plainParts = keys
       .map((k) => ({ key: k, text: k ? reg.t(k).trim() : '' }))
       .filter(({ text }) => text.length > 0 && !text.startsWith('[missing:'))
-      .map(({ text }) => `<li>${escapeHtml(text)}</li>`)
-      .join('');
+      .map(({ text }) => `<li${timedParts.length > 0 ? ' class="objective-plain"' : ''}>${escapeHtml(text)}</li>`);
+    return [...timedParts, ...plainParts].join('');
   }
 
   const others = visible.filter((x) => x.def.type !== 'main');
-  const parts: string[] = [];
+  const parts: string[] = [...timedParts];
   const chevron = `<svg class="quest-chevron" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square" aria-hidden="true"><path d="M6 4l4 4-4 4"/></svg>`;
   for (const m of mains) {
     parts.push(

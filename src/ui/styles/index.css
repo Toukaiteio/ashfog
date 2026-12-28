@@ -23,6 +23,7 @@
 @import './overlays/entity-detail.css';
 @import './hud/hud-motion.css';
 @import './overlays/codex.css';
+@import './overlays/party.css';
 @import './overlays/toast.css';
 @import './overlays/cg.css';
 @import './overlays/entity-detail-stages.css';

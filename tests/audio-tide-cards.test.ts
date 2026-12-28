@@ -11,7 +11,7 @@ import {
   SFX_MUTE_STORAGE_KEY,
   getTideInfo,
 } from '../src/core';
-import type { AudioHandle, MuteStorage } from '../src/core';
+import type { AudioHandle, GameState, MuteStorage } from '../src/core';
 import { ICONS, ICON_ALIASES, iconHtml } from '../src/ui/icons';
 import { GameEngine as EngineClass } from '../src/core';
 
@@ -88,11 +88,11 @@ describe('外部音效管理器（严禁合成、静默降级、静音持久化�
 });
 
 describe('统一几何线稿 SVG 图标注册表（src/ui/icons.ts）', () => {
-  it('29 个定稿 SVG 属性严格统一、无渐变/defs/滤镜/Emoji，所有别名均落到 ICONS 内', () => {
+  it('定稿 SVG 属性严格统一、无渐变/defs/滤镜/Emoji，所有别名均落到 ICONS 内', () => {
     const expectedKeys = [
       'lamp', 'medkit', 'note', 'vending', 'beast', 'lock', 'check', 'clock', 'settings', 'home', 'craft', 'codex', 'save', 'saves', 'sound_on', 'sound_off',
       'slot_hand', 'slot_backpack', 'slot_outerwear', 'slot_top', 'slot_bottom', 'slot_shoes', 'slot_accessory', 'gift_box',
-      'choice_next',
+      'choice_next', 'choice_skull',
       'intent_attack', 'intent_charge', 'intent_move', 'distance_icon',
     ];
     expect(Object.keys(ICONS).sort()).toEqual([...expectedKeys].sort());
@@ -109,7 +109,7 @@ describe('统一几何线稿 SVG 图标注册表（src/ui/icons.ts）', () => {
 });
 
 describe('昼夜时段与灰雾潮汐 + 地点卡片递进', () => {
-  it('四个昼夜时段的区间边界、污染倍率与夜间敌方 +2 攻击', () => {
+  it('四个昼夜时段的区间边界、污染倍率与夜间室外敌方 +1 攻击', () => {
     expect(getTideInfo(6 * 60).nameKey).toBe('explore.tide.dawn');
     expect(getTideInfo(9 * 60 + 59).fogMultiplier).toBe(1.0);
     expect(getTideInfo(10 * 60).phase).toBe('noon');
@@ -118,12 +118,12 @@ describe('昼夜时段与灰雾潮汐 + 地点卡片递进', () => {
     expect(getTideInfo(16 * 60).phase).toBe('dusk');
     expect(getTideInfo(18 * 60 + 59).fogMultiplier).toBe(1.0);
     expect(getTideInfo(19 * 60).phase).toBe('night');
-    expect(getTideInfo(23 * 60).fogMultiplier).toBe(2.0);
-    expect(getTideInfo(23 * 60).enemyAtkBonus).toBe(2);
+    expect(getTideInfo(23 * 60).fogMultiplier).toBe(1.2);
+    expect(getTideInfo(23 * 60).enemyAtkBonus).toBe(1);
     expect(getTideInfo(5 * 60 + 59).phase).toBe('night');
   });
 
-  it('室外污染倍率生效（午间 0.5x / 夜间 2.0x），室内宿舍不受潮汐影响', () => {
+  it('室外污染倍率生效（午间 0.5x / 夜间 1.2x），室内宿舍不受潮汐影响', () => {
     const { engine } = makeEngine();
     engine.dispatch({ type: 'NEW_GAME', seed: 2 });
     engine.store.mutate((s) => {
@@ -137,7 +137,7 @@ describe('昼夜时段与灰雾潮汐 + 地点卡片递进', () => {
 
     engine.store.mutate((s) => { s.time = 22 * 60; }); // 夜间
     engine.effects.dispatch([{ type: 'modifyStat', target: 'corruption', delta: 4 }]);
-    expect(engine.store.getState().stats.corruption).toBe(20); // +4 * 2.0 = +8
+    expect(engine.store.getState().stats.corruption).toBe(17); // +4 * 1.2 = 4.8，按分发器规则取整为 +5
 
     // 宿舍室内不受潮汐影响
     engine.store.mutate((s) => { s.locationId = 'dorm_hub'; s.stats.corruption = 10; });
@@ -145,7 +145,27 @@ describe('昼夜时段与灰雾潮汐 + 地点卡片递进', () => {
     expect(engine.store.getState().stats.corruption).toBe(14);
   });
 
-  it('薇拉三材料支线：请她看诺亚发布 side_vera_cure 且外围传闻解锁，集齐 3 材料交付 -40 污染，12h 包扎冷却', () => {
+  it('艾琳首次被提到时状态为失踪，而非默认正常', () => {
+    const { engine } = makeEngine();
+    engine.dispatch({ type: 'NEW_GAME', seed: 7 });
+    engine.effects.dispatch([{ type: 'gotoNode', nodeId: 'dorm_hall' }]);
+    engine.store.mutate((s) => { s.phase = 'world'; s.player.flags.lina_ailin_stage = 'room'; });
+    expect(engine.dispatch({ type: 'CHOOSE', choiceId: 'lina_ailin_accept' })).toBe(true);
+    expect(engine.store.getState().npcs.ailin.status).toBe('missing');
+  });
+
+  it('莉娜请求寻找室友时，仅拒绝选项标记重大剧情影响', () => {
+    const { reg } = makeEngine();
+    const choices = reg.nodes.get('dorm_hall').choices;
+    const refuse = choices.find((c) => c.id === 'lina_ailin_refuse')!;
+    const accept = choices.find((c) => c.id === 'lina_ailin_accept')!;
+    expect(accept.warningKey).toBeUndefined();
+    expect(refuse.warningKey).toBe('ui.warning.major_story_impact');
+    expect(reg.t(refuse.warningKey!)).toBe('对剧情有重大影响');
+    expect(refuse.advancesStory).toBe(true);
+  });
+
+  it('薇拉支线：问过药草后可回来询问诺亚，接取配药任务，交付两种材料后可包扎', () => {
     const { engine, reg } = makeEngine();
     engine.dispatch({ type: 'NEW_GAME', seed: 4 });
     engine.store.mutate((s) => {
@@ -154,36 +174,50 @@ describe('昼夜时段与灰雾潮汐 + 地点卡片递进', () => {
       s.npcs.noah.met = true;
       s.npcs.noah.status = 'coma';
       s.noahCorruption = 60;
-      s.stats.hp = 60;
+      s.stats.hp = 50;
     });
+    const choices = () => engine.choiceViews().map((v) => v.choice.id);
+    engine.dispatch({ type: 'CHOOSE', choiceId: 'hall_talk_vera' });
+    engine.dispatch({ type: 'CHOOSE', choiceId: 'vera_intro_ask_doing' });
+    engine.dispatch({ type: 'CHOOSE', choiceId: 'vera_intro_bye' });
+    expect(choices()).toContain('vera_check_noah');
+    expect(engine.store.getState().quests.side_vera_cure).toBeUndefined();
+    engine.dispatch({ type: 'CHOOSE', choiceId: 'hall_talk_lina' });
+    engine.dispatch({ type: 'CHOOSE', choiceId: 'lina_intro_view_goods' });
+    expect(choices()).not.toContain('lina_goods_ask_medicine');
+    engine.dispatch({ type: 'CHOOSE', choiceId: 'lina_goods_close' });
     engine.dispatch({ type: 'CHOOSE', choiceId: 'vera_check_noah' });
     const s1 = engine.store.getState();
     expect(s1.quests.side_vera_cure.status).toBe('active');
     expect(s1.regionIntel.dorm_outskirts.intelLevel).toBe('rumored');
-    const veraLog = s1.log.filter((l) => l.key.startsWith('npc.story.hall_vera_check')).map((l) => l.text).join('\n');
-    expect(veraLog).toContain('宿舍楼外围的新鲜净化草、小卖部那边的医用蒸馏水，还有教学楼里的纯净魔力结晶');
-    expect(veraLog).toContain('趁白雾淡一点的时候去找找看。');
+    expect(s1.log.filter((l) => l.key.startsWith('npc.story.hall_vera_noah_'))).toHaveLength(5);
+    expect(choices()).toEqual(['vera_intro_bye']);
+    engine.dispatch({ type: 'CHOOSE', choiceId: 'vera_intro_bye' });
+    expect(choices()).not.toContain('vera_check_noah');
+    engine.dispatch({ type: 'CHOOSE', choiceId: 'lina_open_barter' });
+    expect(choices()).toContain('lina_goods_ask_medicine');
+    engine.dispatch({ type: 'CHOOSE', choiceId: 'lina_goods_close' });
 
-    // 集齐三样才出现交付项
-    engine.store.mutate((s) => { s.inventory.herb = 1; s.inventory.distilled_water = 1; });
-    expect(engine.choiceViews().map((v) => v.choice.id)).not.toContain('vera_deliver_cure');
-    engine.store.mutate((s) => { s.inventory.pure_crystal = 1; });
-    expect(engine.choiceViews().map((v) => v.choice.id)).toContain('vera_deliver_cure');
+    engine.store.mutate((s) => { s.inventory.herb = 1; });
+    expect(choices()).not.toContain('vera_deliver_cure');
+    engine.store.mutate((s) => { s.inventory.distilled_water = 1; });
+    expect(choices()).toContain('vera_deliver_cure');
 
     engine.dispatch({ type: 'CHOOSE', choiceId: 'vera_deliver_cure' });
     const after = engine.store.getState();
     expect(after.inventory.herb ?? 0).toBe(0);
     expect(after.inventory.distilled_water ?? 0).toBe(0);
-    expect(after.inventory.pure_crystal ?? 0).toBe(0);
     expect(after.quests.side_vera_cure.status).toBe('completed');
     expect(after.noahCorruption).toBeLessThan(20);
     expect(after.player.flags.noah_ready_to_wake).toBe(true);
-    expect(reg.t(reg.quests.get('side_vera_cure').titleKey)).toBe('收集清雾药剂材料');
+    expect(reg.t(reg.quests.get('side_vera_cure').titleKey)).toBe('调配恢复药剂');
 
     // 基础包扎 12h 冷却
-    engine.dispatch({ type: 'CHOOSE', choiceId: 'vera_basic_heal' });
-    expect(engine.store.getState().stats.hp).toBe(85);
-    expect(engine.choiceViews().map((v) => v.choice.id)).not.toContain('vera_basic_heal');
+    const hp = after.stats.hp;
+    expect(engine.dispatch({ type: 'CHOOSE', choiceId: 'vera_basic_heal' })).toBe(true);
+    expect(engine.store.getState().stats.hp).toBe(hp + 25);
+    engine.store.mutate((s) => { s.stats.hp = hp; });
+    expect(choices()).not.toContain('vera_basic_heal');
   });
 
   it('莉娜第三档交换为干粮换长木棍，长木棍用于应急箱工具检定无伤破局', () => {
@@ -227,4 +261,47 @@ describe('昼夜时段与灰雾潮汐 + 地点卡片递进', () => {
     expect(() => engine.dispatch({ type: 'LOAD_SLOT', slotId: 'manual_1' })).not.toThrow();
   });
 
+});
+
+describe('艾琳喂药结算与寝室休息无污染惩罚', () => {
+  it('莉娜喂下两瓶恢复药剂后，诺亚污染实际降低 8 点并接续限时目标', () => {
+    const { engine } = makeEngine();
+    engine.dispatch({ type: 'NEW_GAME', seed: 71 });
+    engine.effects.dispatch([{ type: 'gotoNode', nodeId: 'dorm_hall' }]);
+    engine.store.mutate((s) => {
+      s.phase = 'world';
+      s.npcs.noah.status = 'coma';
+      s.noahCorruption = 60;
+      s.player.flags.lina_ailin_stage = 'enter_dorm';
+      s.player.flags.lina_ailin_flow = true;
+    });
+    expect(engine.dispatch({ type: 'CHOOSE', choiceId: 'lina_ailin_enter_dorm' })).toBe(true);
+    const after = engine.store.getState();
+    expect(after.noahCorruption).toBe(52);
+    expect(after.timedObjectives?.find_ailin.status).toBe('active');
+  });
+
+  it('寝室亮灯/微光/熄灯睡眠与短休息均不再增加污染', () => {
+    const cases: Array<{ choiceId: string; prepare: (s: GameState) => void }> = [
+      { choiceId: 'hub_sleep_vigil_lit', prepare: (s) => { s.inventory.stone_shard = 1; } },
+      { choiceId: 'hub_sleep_vigil_dim', prepare: (s) => { s.inventory.mat_dust = 1; } },
+      { choiceId: 'hub_sleep_until_morning', prepare: (s) => { s.vigilLight = 'dark'; } },
+      { choiceId: 'hub_rest', prepare: (s) => { s.vigilLight = 'dark'; s.time = 1200; } },
+    ];
+    for (const testCase of cases) {
+      const { engine } = makeEngine();
+      engine.dispatch({ type: 'NEW_GAME', seed: 72 });
+      engine.effects.dispatch([{ type: 'gotoNode', nodeId: 'dorm_hub' }]);
+      engine.store.mutate((s) => {
+        s.phase = 'world';
+        s.stats.corruption = 0;
+        s.stats.hp = 50;
+        s.stats.aether = 30;
+        s.time = 1200;
+        testCase.prepare(s);
+      });
+      expect(engine.dispatch({ type: 'CHOOSE', choiceId: testCase.choiceId })).toBe(true);
+      expect(engine.store.getState().stats.corruption).toBe(0);
+    }
+  });
 });

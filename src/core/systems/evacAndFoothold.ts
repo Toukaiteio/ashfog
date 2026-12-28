@@ -5,6 +5,7 @@ import { regionMetaById } from './config';
 import { restRecoveryMultiplier } from './portableCraft';
 import { hasTrait, isNoahComaPresent } from './deckEngineV2';
 import { refreshNpcDynamic } from './npcEco';
+import { DEFAULT_WAKE_MINUTES, getForcedDressMorningWakeMinutes } from '../npc/schedule';
 
 export type VigilMode = 'lit' | 'dim' | 'dark';
 
@@ -18,7 +19,7 @@ export const VIGIL_OPTIONS: Array<{
   footholdChance: number;
 }> = [
   { mode: 'lit', label: '亮灯', costText: '碎屑 ×1', desc: '恢复 100%', costItem: 'stone_shard', restoreRatio: 1, footholdChance: 0.22 },
-  { mode: 'dim', label: '微光', costText: '魔石粉 ×1', desc: '恢复 80% · 轻度污染', costItem: 'mat_dust', restoreRatio: 0.8, footholdChance: 0.6 },
+  { mode: 'dim', label: '微光', costText: '魔石粉 ×1', desc: '恢复 80%', costItem: 'mat_dust', restoreRatio: 0.8, footholdChance: 0.6 },
   { mode: 'dark', label: '熄灯', costText: '无消耗', desc: '恢复 55% · 易出事', costItem: null, restoreRatio: 0.55, footholdChance: 0.95 },
 ];
 
@@ -39,8 +40,10 @@ export function sleepWithVigil(engine: GameEngine, mode: VigilMode, opts?: { noa
   if (!canAffordVigil(engine, mode)) return false;
 
   const prev = s.time;
-  const nextDayStart = (Math.floor(prev / 1440) + 1) * 1440;
-  const target = nextDayStart + 7 * 60;
+  const nextDayIndex = Math.floor(prev / 1440) + 1;
+  const nextDayStart = nextDayIndex * 1440;
+  const forcedWake = getForcedDressMorningWakeMinutes(s, engine.reg, nextDayIndex + 1);
+  const target = nextDayStart + (forcedWake ?? DEFAULT_WAKE_MINUTES);
   const opt = VIGIL_OPTIONS.find((o) => o.mode === mode)!;
 
   const effects: Effect[] = [{ type: 'setFlag', key: 'sleep_in_progress', value: true }];
@@ -59,9 +62,7 @@ export function sleepWithVigil(engine: GameEngine, mode: VigilMode, opts?: { noa
   const maxMp = 100;
   effects.push({ type: 'modifyStat', target: 'hp', set: Math.min(maxHp, Math.round((s.stats.hp ?? maxHp) + (maxHp - (s.stats.hp ?? 0)) * ratio)) });
   effects.push({ type: 'modifyStat', target: 'aether', set: Math.min(maxMp, Math.round((s.stats.aether ?? 0) + (maxMp - (s.stats.aether ?? 0)) * ratio)) });
-  // 熄灯额外渗雾
-  if (mode === 'dim') effects.push({ type: 'modifyStat', target: 'corruption', delta: 3 });
-  if (mode === 'dark') effects.push({ type: 'modifyStat', target: 'corruption', delta: 8 });
+  // 休息只区分恢复比例，不再按守夜模式附加污染惩罚。
 
   // 直接在 store 写入时间与 vigilLight，然后统一走 EffectDispatcher 推进 cross-day 回调
   engine.store.mutate((st) => {
@@ -159,12 +160,11 @@ export function checkEvacOmenProgress(engine: GameEngine, day: number): void {
     const firstSeen = Boolean(s.player.flags.evac_omen_1_dealt);
     const lastDay = s.evacOmenLastDay ?? day;
     if (firstSeen && !s.player.flags.evac_omen_2_dealt && (day > lastDay || s.player.flags.omen_frost_seen)) {
+      // 跨日时不覆盖正在结算的探索、战斗或前一张征兆。
+      if (s.combat || s.exploreDeckV2 || !engine.deckEngineV2.openStoryDeck(['evac_omen_flicker'])) return;
       engine.store.mutate((st) => {
         st.evacOmenLastDay = day;
         st.player.flags.evac_omen_2_dealt = true;
-      });
-      engine.deckEngineV2.openStoryDeck(['evac_omen_flicker']);
-      engine.store.mutate((st) => {
         if (st.exploreDeckV2) st.exploreDeckV2.mode = 'foothold';
       });
     } else if (s.player.flags.evac_omen_2_dealt && s.player.flags.omen_flicker_seen) {

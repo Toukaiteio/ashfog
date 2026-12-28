@@ -36,7 +36,7 @@ export function relationshipForAffection(
 
 export function createNpcRuntimeState(def: NpcDefinition): NpcRuntimeState {
   const caps = createDefaultUnlockedCaps();
-  const initial = clampNpcAffection(def.initialAffection);
+  const initial = clampNpcAffection(def.initialAffection ?? 0);
   const runtime: NpcRuntimeState = {
     id: def.id,
     met: false,
@@ -101,7 +101,7 @@ export function ensureNpcRuntime(
   if (!existing.flags || typeof existing.flags !== 'object') existing.flags = {};
   existing.unlockedCaps = ensureUnlockedCaps(existing.unlockedCaps);
   if (typeof existing.attitude !== 'number') {
-    const legacy = typeof existing.affection === 'number' ? existing.affection : def.initialAffection;
+    const legacy = typeof existing.affection === 'number' ? existing.affection : def.initialAffection ?? 0;
     existing.attitude = clampNpcAffection(legacy);
   }
   refreshNpcRelationship(def, existing);

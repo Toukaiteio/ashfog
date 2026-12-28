@@ -64,7 +64,6 @@ export interface VeraOrder {
   requireCount: number;
   rewardDesc: string;
   rewardItems: { itemId: string; count: number }[];
-  attitudeDelta: number;
   completed: boolean;
 }
 
@@ -139,6 +138,9 @@ export interface CardChoiceEffects {
   noahAttitudeDelta?: number;
   npcAttitude?: { npcId: string; delta: number };
   injectCardIds?: string[];
+  /** 行动直接引出的下一处发现，不受随机追击的规避判定影响。 */
+  followUpCardId?: string;
+  regrowDays?: number;
   startEncounter?: { enemyId: string; startDistance: 'far' | 'close'; enemyPoisePenalty?: number };
   clueEnemyId?: string;
   clueCount?: number;
@@ -163,6 +165,8 @@ export interface ExploreCardDefV2 {
   weight: number;
   isTail?: boolean;
   onceFlag?: string;
+  /** 同一采集点共用的下次可采日期（游戏内天数）。 */
+  harvestKey?: string;
   cooldownRuns?: number;
   minTimePhase?: 'day' | 'dusk' | 'night';
   condition?: {
@@ -187,6 +191,7 @@ export interface RegionMetaDef {
   id: string;
   nodeId: string;
   name: string;
+  findings: string;
   risk: string;
   indoor: boolean;
   listedInHall?: boolean;
@@ -206,7 +211,8 @@ export const REGIONS_META: RegionMetaDef[] = [
     id: 'water_room',
     nodeId: 'region_water_room',
     name: '公共水房与洗衣间',
-    risk: '低～中风险 · 潮湿容易渗雾',
+    findings: '清水、麻布',
+    risk: '地面湿滑',
     indoor: true,
     listedInHall: true,
     landmarkCardId: 'wm_valve',
@@ -221,7 +227,8 @@ export const REGIONS_META: RegionMetaDef[] = [
     id: 'corridor_dorm',
     nodeId: 'region_corridor_dorm',
     name: '公共走廊与空寝室',
-    risk: '中风险 · 雾气随天数加重',
+    findings: '布料、干粮',
+    risk: '转角视野受阻',
     indoor: true,
     listedInHall: true,
     landmarkCardId: 'cr_room307',
@@ -236,7 +243,8 @@ export const REGIONS_META: RegionMetaDef[] = [
     id: 'keeper_room',
     nodeId: 'region_keeper_room',
     name: '宿管值班室与信件房',
-    risk: '低～中风险 · 钥匙与线索中心',
+    findings: '信件、旧包裹',
+    risk: '柜锁容易发出响动',
     indoor: true,
     listedInHall: true,
     landmarkCardId: 'kp_safe_box',
@@ -252,7 +260,8 @@ export const REGIONS_META: RegionMetaDef[] = [
     id: 'boiler_room',
     nodeId: 'region_boiler_room',
     name: '地下储藏室与供暖炉房',
-    risk: '中～高风险 · 昏暗压抑',
+    findings: '金属、旧灯芯',
+    risk: '炉房光线昏暗',
     indoor: true,
     listedInHall: true,
     landmarkCardId: 'bl_sewer_map',
@@ -267,7 +276,8 @@ export const REGIONS_META: RegionMetaDef[] = [
     id: 'study_room',
     nodeId: 'region_study_room',
     name: '公共自习室与旧书角',
-    risk: '低战斗 · 信息密集',
+    findings: '纸张、魔石碎屑',
+    risk: '书架间过道狭窄',
     indoor: true,
     listedInHall: true,
     landmarkCardId: 'sr_notes',
@@ -283,7 +293,8 @@ export const REGIONS_META: RegionMetaDef[] = [
     id: 'rooftop',
     nodeId: 'region_rooftop',
     name: '楼顶天台与蓄水池',
-    risk: '高雾暴露 · 开阔高风险',
+    findings: '清水、魔石碎屑',
+    risk: '风大，水池边湿滑',
     indoor: true,
     listedInHall: true,
     landmarkCardId: 'rt_fog_map',
@@ -300,7 +311,8 @@ export const REGIONS_META: RegionMetaDef[] = [
     id: 'dorm_outskirts',
     nodeId: 'dorm_outskirts',
     name: '宿舍楼外围',
-    risk: '低～中风险 · 灰雾弥漫',
+    findings: '净化草、魔石碎屑',
+    risk: '后墙有野犬出没',
     indoor: false,
     landmarkCardId: 'os_lamp_pile',
     landmarkName: '杂物堆里的旧提灯',
@@ -312,7 +324,8 @@ export const REGIONS_META: RegionMetaDef[] = [
     id: 'campus_shop',
     nodeId: 'campus_shop',
     name: '校园小卖部',
-    risk: '中风险 · 货架间有抓挠声',
+    findings: '牛奶、干粮',
+    risk: '货架间有抓挠声',
     indoor: false,
     landmarkCardId: 'shop_back_medkit',
     landmarkName: '暗仓门缝里的急救木箱',
@@ -324,7 +337,8 @@ export const REGIONS_META: RegionMetaDef[] = [
     id: 'teaching_corridor',
     nodeId: 'teaching_corridor',
     name: '教学楼走廊',
-    risk: '中～高风险 · 魔石灯不稳',
+    findings: '晶体、魔石碎屑',
+    risk: '魔石灯忽明忽暗',
     indoor: false,
     landmarkCardId: 'teach_fog_cluster',
     landmarkName: '浓雾凝结的异常晶簇',
@@ -336,7 +350,8 @@ export const REGIONS_META: RegionMetaDef[] = [
     id: 'shed_yard',
     nodeId: 'region_shed_yard',
     name: '后勤棚屋与杂物院',
-    risk: '中风险 · 杂物堆积',
+    findings: '油布、金属',
+    risk: '堆叠的杂物容易滑落',
     indoor: false,
     landmarkCardId: 'sy_cart',
     landmarkName: '旧木制手推车与油布棚',
@@ -347,7 +362,8 @@ export const REGIONS_META: RegionMetaDef[] = [
     id: 'clinic_wing',
     nodeId: 'region_clinic_wing',
     name: '校医室侧翼',
-    risk: '中风险 · 草药味混着雾味',
+    findings: '药草、绷带',
+    risk: '地上有碎玻璃',
     indoor: false,
     landmarkCardId: 'cw_cabinet',
     landmarkName: '校医室配药木柜',
@@ -359,7 +375,8 @@ export const REGIONS_META: RegionMetaDef[] = [
     id: 'bleachers',
     nodeId: 'region_bleachers',
     name: '操场看台与旧器材库',
-    risk: '高风险 · 野犬活动频繁',
+    findings: '绳线、油布',
+    risk: '野犬活动频繁',
     indoor: false,
     landmarkCardId: 'bl_whistle',
     landmarkName: '器材库深处的铜哨箱',
@@ -367,10 +384,23 @@ export const REGIONS_META: RegionMetaDef[] = [
     fiftySupply: [{ itemId: 'mat_tape', count: 2 }],
   },
   {
+    id: 'back_lot',
+    nodeId: 'region_back_lot',
+    name: '校园后的空地',
+    findings: '脚印、杂草',
+    risk: '距离宿舍较远，雾气浓重',
+    indoor: false,
+    landmarkCardId: '',
+    landmarkName: '背风的墙根',
+    landmarkLoot: [],
+    fiftySupply: [],
+  },
+  {
     id: 'drain_stone_room',
     nodeId: 'exile_drain_room',
     name: '旧排水石室 · 临时死角',
-    risk: '流亡据点 · 低雾死角',
+    findings: '清水、干粮',
+    risk: '排水渠边潮湿',
     indoor: true,
     landmarkCardId: 'ex_drain_cache',
     landmarkName: '排水渠拐角的旧补给龛',
@@ -662,7 +692,7 @@ export const LINA_OFFER_POOL: string[] = ['mat_tape', 'mat_cloth', 'stone_shard'
 
 export const HORL_MODIFIER_LABEL: Record<RegionDayModifier, string> = {
   normal: '雾情平稳',
-  dense_fog: '浓雾加重的倾向',
+  dense_fog: '浓雾中易发现线索',
   high_threat: '兽群活跃的倾向',
   rich_loot: '物资散落的倾向',
   rare_trace: '异常痕迹频现',

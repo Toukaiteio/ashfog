@@ -10,6 +10,14 @@ const npc: NpcDefinition = {
   gender: 'male',
   romanceable: true,
   initialAffection: 15,
+  schedule: {
+    sleepTime: '23:00',
+    wakeTime: '06:30',
+    slots: [
+      { start: '23:00', end: '06:30', locationId: 'dorm_hub', activity: '在寝室休息' },
+      { start: '06:30', end: '23:00', locationId: 'dorm_hub', activity: '在宿舍房间里' },
+    ],
+  },
   descriptionKey: 'npc.noah.desc',
 };
 

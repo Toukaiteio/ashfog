@@ -1,10 +1,13 @@
-import type { Effect, GameState, LogEntry, LogStyle, StatDef } from './types';
+import type { Effect, EquipSlot, GameState, LogEntry, LogStyle, StatDef } from './types';
 import type { ContentRegistry } from './Registry';
 import type { EventBus } from './EventBus';
 import type { StateStore } from './StateStore';
 import { RNG } from './RNG';
+import { evaluateCondition } from './ConditionEvaluator';
+import { roundTo } from './numeric';
 import { DEFAULT_PLAYER_NAME, normalizePlayerName } from './defaults';
 import { ensureNpcRuntime, isNpcPermanentlyRemoved, refreshNpcRelationship } from './npc/state';
+import { DEFAULT_WAKE_MINUTES, getForcedDressMorningWakeMinutes } from './npc/schedule';
 import {
   applyAttitudeDelta,
   getAttitudeConfig,
@@ -18,8 +21,16 @@ import {
   type UnlockCapResult,
 } from './relationship/AttitudeSystem';
 import { getTideInfo, isOutdoorNode } from './exploration/tide';
-import { NOAH_BAG_ITEM_ID, NOAH_BAG_STARTER_LOOT, ownsItemAnywhere } from './equipment';
+import {
+  NOAH_BAG_ITEM_ID,
+  NOAH_BAG_STARTER_LOOT,
+  getCorruptionGrowthMultiplier,
+  mainPackFreeSlots,
+  ownsItemAnywhere,
+} from './equipment';
+import { aggregateStacks, getEffectiveStorageSlots, storagePositionsFromSlots } from './itemStacks';
 import { CRAFT_RECIPES } from './systems/config';
+import { getPartyManaCostMultiplier, getPartySurvivalCostMultiplier } from './party';
 
 export const MAX_LOG_ENTRIES = 300;
 
@@ -54,7 +65,7 @@ export interface EffectRuntime {
 }
 
 export interface SimulationHooks {
-  afterTimeElapsed?(minutes: number): void;
+  afterTimeElapsed?(minutes: number, finishesAction: boolean): void;
   afterItemUsed?(): void;
   onEnterComa?(npcId: string): void;
   startCombat?(enemyId: string, initialDamage?: number, opts?: { distance?: 'far' | 'close'; poisePenalty?: number }): void;
@@ -111,22 +122,40 @@ export class EffectDispatcher {
       let variance = 0;
       if (e.variance && e.variance > 0) variance = rt.rng.int(-e.variance, e.variance);
 
-      const tideMul = e.target === 'corruption' && (e.delta ?? 0) > 0 && isOutdoorNode(rt.store.getState().locationId)
-        ? getTideInfo(rt.store.getState().time).fogMultiplier
+      const stateNow = rt.store.getState();
+      const tideMul = e.target === 'corruption' && (e.delta ?? 0) > 0 && isOutdoorNode(stateNow.locationId)
+        ? getTideInfo(stateNow.time).fogMultiplier
         : 1;
-      const effectiveDelta = e.delta !== undefined && tideMul !== 1 ? Math.round(e.delta * tideMul) : e.delta;
+      const growthMul = e.target === 'corruption' && (e.delta ?? 0) > 0
+        ? getCorruptionGrowthMultiplier(rt.reg, stateNow)
+        : 1;
+      const partyCostMul = (e.delta ?? 0) < 0
+        ? e.target === 'aether'
+          ? getPartyManaCostMultiplier(stateNow)
+          : e.target === 'hunger' || e.target === 'thirst' || e.target === 'nutrition'
+            ? getPartySurvivalCostMultiplier(stateNow)
+            : 1
+        : 1;
+      const baseDelta = (e.delta ?? 0) * tideMul;
+      const effectiveDelta = growthMul !== 1
+        ? baseDelta * growthMul
+        : partyCostMul !== 1
+          ? baseDelta * partyCostMul
+          : tideMul !== 1
+            ? Math.round(baseDelta)
+            : baseDelta;
+      const before = stateNow.stats[e.target] ?? 0;
+      const value = (e.set ?? (before + effectiveDelta)) + variance;
+      // 装备回魔和污染修正含小数，不能在每次短行动后取整丢失或放大加成。
+      const rounded = e.target === 'aether' || (e.target === 'corruption' && (growthMul !== 1 || !Number.isInteger(before)))
+        ? roundTo(value, 4)
+        : Math.round(value);
       rt.store.mutate((s) => {
-        if (e.set !== undefined) {
-          s.stats[e.target] = e.set;
-        } else {
-          s.stats[e.target] = (s.stats[e.target] ?? 0) + (effectiveDelta ?? 0);
-        }
-        s.stats[e.target] = Math.max(min, Math.min(max, Math.round(s.stats[e.target] + variance)));
+        s.stats[e.target] = Math.max(min, Math.min(max, rounded));
       });
 
       const after = rt.store.getState().stats[e.target];
-      const before = e.set !== undefined ? e.set : after - (e.delta ?? 0) - variance;
-      const actualDelta = after - before;
+      const actualDelta = roundTo(after - before, 4);
       if (actualDelta !== 0) {
         rt.bus.emit('STAT_CHANGED', { stat: e.target, before, after, delta: actualDelta });
         if (e.target === 'corruption') {
@@ -201,14 +230,7 @@ export class EffectDispatcher {
 
     this.registerHandler('advanceTime', (raw, rt) => {
       const e = raw as Extract<Effect, { type: 'advanceTime' }>;
-      const prevTime = rt.store.getState().time;
-      rt.store.mutate((s) => {
-        s.time += e.minutes;
-      });
-      const nextTime = rt.store.getState().time;
-      rt.bus.emit('TIME_ADVANCED', { delta: e.minutes, total: nextTime });
-      this.triggerDayAdvanceIfNeeded(prevTime, nextTime);
-      this.simHooks.afterTimeElapsed?.(e.minutes);
+      this.moveClockTo(rt.store.getState().time + e.minutes);
     });
 
     this.registerHandler('setFlag', (raw, rt) => {
@@ -260,7 +282,16 @@ export class EffectDispatcher {
       if (e.clearBefore) {
         rt.bus.emit('LOG_CLEARED', {});
       }
-      // 支持单段 key 与多段 keys（多段视为同一次交互节拍，仅组首段加 beatStart 留白区隔）
+      // 条件段落按配置顺序过滤，保证同一次剧情节拍前后的分支读取一致状态。
+      if (e.conditionalKeys && e.conditionalKeys.length > 0) {
+        const state = rt.store.getState();
+        const keys = e.conditionalKeys
+          .filter((entry) => !entry.condition || evaluateCondition(entry.condition, { state, reg: rt.reg }))
+          .map((entry) => entry.key);
+        keys.forEach((key, idx) => rt.appendLog(key, style, e.params, idx === 0 && !e.clearBefore));
+        return;
+      }
+      // 支持多段 keys（多段视为同一次交互节拍，仅组首段加 beatStart 留白区隔）。
       if (e.keys && e.keys.length > 0) {
         e.keys.forEach((key, idx) => {
           rt.appendLog(key, style, e.params, idx === 0 && !e.clearBefore);
@@ -283,7 +314,7 @@ export class EffectDispatcher {
     ): void => {
       const e = raw as Extract<Effect, { type: 'modifyNpcAffection' | 'modifyNpcAttitude' }>;
       const def = rt.reg.npcs.tryGet(e.npcId);
-      if (!def) return;
+      if (!def || def.noAttitude === true) return;
       let result: AttitudeChangeResult | null = null;
       rt.store.mutate((s) => {
         if (isNpcPermanentlyRemoved(s, e.npcId)) return;
@@ -308,7 +339,7 @@ export class EffectDispatcher {
     this.registerHandler('unlockNpcCap', (raw, rt) => {
       const e = raw as Extract<Effect, { type: 'unlockNpcCap' }>;
       const def = rt.reg.npcs.tryGet(e.npcId);
-      if (!def) return;
+      if (!def || def.noAttitude === true) return;
       let result: UnlockCapResult | null = null;
       rt.store.mutate((s) => {
         if (isNpcPermanentlyRemoved(s, e.npcId)) return;
@@ -327,7 +358,7 @@ export class EffectDispatcher {
     this.registerHandler('attitudeCounter', (raw, rt) => {
       const e = raw as Extract<Effect, { type: 'attitudeCounter' }>;
       const def = rt.reg.npcs.tryGet(e.npcId);
-      if (!def) return;
+      if (!def || def.noAttitude === true) return;
       let newlyUnlockedCaps: AttitudeCapId[] = [];
       let stageChangedNpcIds: string[] = [];
       rt.store.mutate((s) => {
@@ -556,15 +587,12 @@ export class EffectDispatcher {
     });
 
     this.registerHandler('sleepUntilMorning', (_raw, rt) => {
-      const prev = rt.store.getState().time;
-      const nextDayStart = (Math.floor(prev / 1440) + 1) * 1440;
-      const target = nextDayStart + 7 * 60;
-      rt.store.mutate((st) => {
-        st.time = target;
-      });
-      rt.bus.emit('TIME_ADVANCED', { delta: target - prev, total: target });
-      this.triggerDayAdvanceIfNeeded(prev, target);
-      this.simHooks.afterTimeElapsed?.(target - prev);
+      const state = rt.store.getState();
+      const prev = state.time;
+      const nextDayIndex = Math.floor(prev / 1440) + 1;
+      const nextDayStart = nextDayIndex * 1440;
+      const forcedWake = getForcedDressMorningWakeMinutes(state, rt.reg, nextDayIndex + 1);
+      this.moveClockTo(nextDayStart + (forcedWake ?? DEFAULT_WAKE_MINUTES));
     });
 
     this.registerHandler('removeBuff', (raw, rt) => {
@@ -607,6 +635,109 @@ export class EffectDispatcher {
       if (unlocked) rt.bus.emit('RECIPE_UNLOCKED', { recipeId: recipe.id });
     });
 
+    this.registerHandler('startTimedObjective', (raw, rt) => {
+      const e = raw as Extract<Effect, { type: 'startTimedObjective' }>;
+      const def = rt.reg.timedObjectives.tryGet(e.objectiveId);
+      if (!def) return;
+      let started = false;
+      rt.store.mutate((s) => {
+        if (!s.timedObjectives) s.timedObjectives = {};
+        if (s.timedObjectives[e.objectiveId]) return;
+        const deadlineAt = s.time + def.durationMinutes;
+        s.timedObjectives[e.objectiveId] = {
+          id: e.objectiveId,
+          status: 'active',
+          startedAt: s.time,
+          deadlineAt,
+          guaranteeAt: def.guaranteeLeadMinutes !== undefined ? deadlineAt - def.guaranteeLeadMinutes : undefined,
+        };
+        started = true;
+      });
+      if (started) {
+        this.dispatch([{ type: 'unlockHudModules', modules: ['objective'] }]);
+        rt.bus.emit('TIMED_OBJECTIVE_UPDATED', { objectiveId: e.objectiveId, action: 'accepted' });
+      }
+    });
+
+    this.registerHandler('completeTimedObjective', (raw, rt) => {
+      const e = raw as Extract<Effect, { type: 'completeTimedObjective' }>;
+      const def = rt.reg.timedObjectives.tryGet(e.objectiveId);
+      let completed = false;
+      rt.store.mutate((s) => {
+        const obj = s.timedObjectives?.[e.objectiveId];
+        if (!obj || obj.status !== 'active') return;
+        obj.status = 'completed';
+        obj.completedAt = s.time;
+        obj.completedBy = e.by ?? 'player';
+        completed = true;
+      });
+      if (!completed) return;
+      if (e.by === 'guarantee' && def?.guaranteeEffects?.length) this.dispatch(def.guaranteeEffects);
+      rt.bus.emit('TIMED_OBJECTIVE_UPDATED', { objectiveId: e.objectiveId, action: 'completed' });
+      if (def?.completeEffects?.length) this.dispatch(def.completeEffects);
+    });
+
+    this.registerHandler('autoEquipItem', (raw, rt) => {
+      const e = raw as Extract<Effect, { type: 'autoEquipItem' }>;
+      const item = rt.reg.items.tryGet(e.itemId);
+      if (!item?.slot || item.category !== 'equipment') return;
+      const slot = item.slot;
+      const before = rt.store.getState();
+      const old = before.equipment?.[slot];
+      if (old?.itemId === e.itemId) return;
+      const newInInventory = (before.inventory[e.itemId] ?? 0) > 0;
+      const freeAfterRemove = mainPackFreeSlots(before) + (newInInventory ? 1 : 0);
+      rt.store.mutate((st) => {
+        st.equipment ??= {};
+        const cur = st.equipment[slot];
+        if (cur && cur.itemId !== e.itemId) {
+          if (freeAfterRemove >= 1) {
+            st.inventory[cur.itemId] = (st.inventory[cur.itemId] ?? 0) + 1;
+          } else {
+            const slots = getEffectiveStorageSlots(st);
+            const maxStack = rt.reg.items.tryGet(cur.itemId)?.maxStack ?? 999;
+            const existing = slots.findIndex((s) => s && s.itemId === cur.itemId && s.count < maxStack);
+            const target = existing >= 0 ? existing : slots.findIndex((s) => !s);
+            if (target >= 0) {
+              if (existing >= 0) slots[target]!.count += 1;
+              else slots[target] = { itemId: cur.itemId, count: 1 };
+              st.storageSlots = slots;
+              st.storage = aggregateStacks(slots);
+              st.storagePositions = storagePositionsFromSlots(slots);
+            } else {
+              st.inventory[cur.itemId] = (st.inventory[cur.itemId] ?? 0) + 1;
+            }
+          }
+        }
+        const invCount = st.inventory[e.itemId] ?? 0;
+        if (invCount > 0) {
+          if (invCount <= 1) delete st.inventory[e.itemId];
+          else st.inventory[e.itemId] = invCount - 1;
+        }
+        st.equipment[slot] = {
+          itemId: e.itemId,
+          durability: item.durability ?? item.maxDurability ?? 100,
+          maxDurability: item.maxDurability ?? 100,
+        };
+      });
+    });
+
+    this.registerHandler('removeItemEverywhere', (raw, rt) => {
+      const e = raw as Extract<Effect, { type: 'removeItemEverywhere' }>;
+      rt.store.mutate((st) => {
+        delete st.inventory[e.itemId];
+        delete st.bagContents[e.itemId];
+        delete st.storage[e.itemId];
+        if (st.inventoryStacks) st.inventoryStacks = st.inventoryStacks.filter((s) => s.itemId !== e.itemId);
+        if (st.bagStacks) st.bagStacks = st.bagStacks.filter((s) => s.itemId !== e.itemId);
+        if (st.storageSlots) st.storageSlots = st.storageSlots.map((s) => (s?.itemId === e.itemId ? null : s));
+        if (st.storagePositions) delete st.storagePositions[e.itemId];
+        for (const slot of Object.keys(st.equipment ?? {}) as EquipSlot[]) {
+          if (st.equipment?.[slot]?.itemId === e.itemId) delete st.equipment[slot];
+        }
+      });
+    });
+
     this.registerHandler('setPlayerName', (raw, rt) => {
       const e = raw as Extract<Effect, { type: 'setPlayerName' }>;
       const name = normalizePlayerName(e.name ?? DEFAULT_PLAYER_NAME);
@@ -638,15 +769,9 @@ export class EffectDispatcher {
       });
     });
 
-    this.registerHandler('setTime', (raw, rt) => {
+    this.registerHandler('setTime', (raw) => {
       const e = raw as Extract<Effect, { type: 'setTime' }>;
-      const prev = rt.store.getState().time;
-      rt.store.mutate((s) => {
-        s.time = e.minutes;
-      });
-      rt.bus.emit('TIME_ADVANCED', { delta: e.minutes - prev, total: e.minutes });
-      this.triggerDayAdvanceIfNeeded(prev, e.minutes);
-      if (e.minutes > prev) this.simHooks.afterTimeElapsed?.(e.minutes - prev);
+      this.moveClockTo(e.minutes);
     });
 
     this.registerHandler('unlockGlossary', (raw, rt) => {
@@ -786,6 +911,37 @@ export class EffectDispatcher {
       const e = raw as Extract<Effect, { type: 'showCg' }>;
       rt.bus.emit('CG_REQUESTED', { cgId: e.cgId });
     });
+  }
+
+  /** 睡眠、赶路和直接设定时刻统一在保底点分段结算，换装后的加成只影响余下时间。 */
+  private moveClockTo(target: number): void {
+    const { store, bus, reg } = this.runtime;
+    const start = store.getState().time;
+    const stops = new Map<number, string[]>([[target, []]]);
+    if (target > start) {
+      for (const obj of Object.values(store.getState().timedObjectives ?? {})) {
+        if (obj.status !== 'active' || obj.guaranteeAt === undefined || obj.guaranteeAt > target) continue;
+        if (!reg.timedObjectives.has(obj.id)) continue;
+        const at = Math.max(start, obj.guaranteeAt);
+        const ids = stops.get(at) ?? [];
+        ids.push(obj.id);
+        stops.set(at, ids);
+      }
+    }
+
+    for (const [at, ids] of [...stops].sort(([a], [b]) => a - b)) {
+      const prev = store.getState().time;
+      store.mutate((s) => { s.time = at; });
+      // 裂纹提灯等按行动触发的被动不因时间分段重复扣费。
+      if (at === target) bus.emit('TIME_ADVANCED', { delta: target - start, total: target });
+      if (at > prev) {
+        this.triggerDayAdvanceIfNeeded(prev, at);
+        this.simHooks.afterTimeElapsed?.(at - prev, at === target);
+      }
+      for (const objectiveId of ids) {
+        this.dispatchOne({ type: 'completeTimedObjective', objectiveId, by: 'guarantee' });
+      }
+    }
   }
 
   private triggerDayAdvanceIfNeeded(prevTime: number, nextTime: number): void {

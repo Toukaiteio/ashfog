@@ -7,12 +7,15 @@ export interface ActiveBuff {
   appliedAt: number;
   /** 可选：若有时长限制则为到期游戏内时间；魔石灯庇护由燃料驱动不设 expiresAt */
   expiresAt?: number;
+  /** 可选：叠加层数（如额外消耗） */
+  stacks?: number;
 }
 
 export const ActiveBuffSchema = z.object({
   id: z.string().min(1),
   appliedAt: z.number(),
   expiresAt: z.number().optional(),
+  stacks: z.number().int().positive().optional(),
 });
 
 export const BuffsStateSchema = z.array(ActiveBuffSchema);

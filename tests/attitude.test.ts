@@ -495,6 +495,26 @@ describe('态度 UI 呈现（纯扁平 + 锁头）', () => {
     expect(adoreHtml).not.toContain('attitude-lock-btn');
   });
 
+  it('霍尔与薇拉没有好感度系统：不渲染态度条，也不接受态度效果修改', () => {
+    const { engine, reg } = makeEngine();
+    engine.effects.dispatch([
+      { type: 'setNpcMet', npcId: 'horl', met: true },
+      { type: 'setNpcMet', npcId: 'vera', met: true },
+      { type: 'modifyNpcAffection', npcId: 'horl', delta: 10 },
+      { type: 'modifyNpcAttitude', npcId: 'vera', delta: 10 },
+    ]);
+    const s = engine.store.getState();
+    expect(reg.npcs.get('horl').noAttitude).toBe(true);
+    expect(reg.npcs.get('vera').noAttitude).toBe(true);
+    expect(s.npcs.horl.attitude).toBe(0);
+    expect(s.npcs.vera.attitude).toBe(0);
+    const html = renderNpcRowsHtml(reg, s);
+    expect(html).toMatch(/data-npc-id="horl"/);
+    expect(html).toMatch(/data-npc-id="vera"/);
+    expect(html).not.toMatch(/data-npc-id="horl"[^>]*data-attitude-stage/);
+    expect(html).not.toMatch(/data-npc-id="vera"[^>]*data-attitude-stage/);
+  });
+
   it('UI 标签不出现“好感”或替玩家预设双向感情的措辞；阶段变动日志无百分比与内部小数', () => {
     const reg = createContentRegistry('zh-CN');
     const texts = [

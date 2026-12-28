@@ -1,0 +1,231 @@
+/* 探索编队弹窗（与存档/设置/图鉴/制作共享冷雾扁平几何语言） */
+.modal-sheet.party-modal-sheet {
+  width: min(620px, calc(100vw - 40px));
+  max-width: 620px;
+  max-height: calc(100dvh - 80px);
+  padding: 28px 34px 28px;
+  background: #1B1F24;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.party-head {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding-bottom: 14px;
+  margin-bottom: 20px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  flex-shrink: 0;
+}
+
+.party-head::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  bottom: -3px;
+  width: 5px;
+  height: 5px;
+  background: rgba(220, 226, 232, 0.58);
+  transform: rotate(45deg);
+  pointer-events: none;
+}
+
+.party-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: 0.05em;
+  color: #E6EDF3;
+}
+
+.party-head-right {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-shrink: 0;
+}
+
+.party-summary {
+  font-family: var(--font-num);
+  font-size: 12px;
+  color: #8B949E;
+  font-variant-numeric: tabular-nums;
+}
+
+.party-body {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.party-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.party-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  min-height: 58px;
+  padding: 10px 14px;
+  background: rgba(255, 255, 255, 0.032);
+}
+
+.party-row.is-in-party {
+  background: rgba(220, 226, 232, 0.08);
+}
+
+.party-row.is-disabled {
+  background: rgba(255, 255, 255, 0.018);
+}
+
+.party-row-main {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.party-row-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.party-row-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: #E6EDF3;
+}
+
+.party-row.is-disabled .party-row-name {
+  color: #7C858E;
+}
+
+.party-row-status {
+  font-size: 11.5px;
+  color: #8B949E;
+}
+
+.party-row-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+
+.party-tag {
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.party-tag.is-good {
+  color: #7EB0AE;
+}
+
+.party-tag.is-bad {
+  color: #C96A64;
+}
+
+.party-row-action {
+  flex-shrink: 0;
+}
+
+.party-toggle-btn {
+  min-height: 34px;
+  padding: 0 14px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 0;
+  border-radius: 0;
+  color: #E6EDF3;
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: background-color 100ms var(--ease-snap), color 80ms linear;
+}
+
+.party-toggle-btn:hover {
+  background: #DCE2E8;
+  color: #161A1E;
+}
+
+.party-toggle-btn.is-active {
+  background: #DCE2E8;
+  color: #161A1E;
+  font-weight: 600;
+}
+
+.party-action-static {
+  font-size: 12px;
+  color: #5C6570;
+}
+
+.party-effects {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 14px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.party-sub-head {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: #8B949E;
+}
+
+.party-effect-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 9px 12px;
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.party-effect-name {
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+.party-effect-item.is-good .party-effect-name {
+  color: #7EB0AE;
+}
+
+.party-effect-item.is-bad .party-effect-name {
+  color: #C96A64;
+}
+
+.party-effect-desc {
+  font-size: 12px;
+  line-height: 1.55;
+  color: #9AA3AD;
+  font-variant-numeric: tabular-nums;
+}
+
+.party-empty-effects {
+  margin: 0;
+  font-size: 12px;
+  color: #5C6570;
+}
+
+@media (max-width: 640px) {
+  .modal-sheet.party-modal-sheet {
+    padding: 22px 20px;
+  }
+  .party-row {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .party-row-action {
+    align-self: flex-end;
+  }
+}

@@ -6,6 +6,7 @@ import type {
   ScavengePoolDef,
   StatDef,
   TagDef,
+  TimedObjectiveDef,
   TriggerDef,
 } from './types';
 import type { NpcDefinition } from './npc/types';
@@ -61,6 +62,7 @@ export class ContentRegistry {
   readonly glossary = new Registry<GlossaryEntry>('glossary');
   readonly achievements = new Registry<AchievementDefinition>('achievement');
   readonly quests = new Registry<QuestDefinition>('quest');
+  readonly timedObjectives = new Registry<TimedObjectiveDef>('timedObjective');
   readonly enemies = new Registry<CombatEnemyDef>('enemy');
   readonly buffs = new Registry<BuffDef>('buff');
   readonly scavengePools = new Registry<ScavengePoolDef>('scavengePool');
@@ -85,10 +87,10 @@ export class ContentRegistry {
   }
 
   coreStats(): StatDef[] {
-    return this.orderedStats().filter((s) => s.group !== 'survival');
+    return this.orderedStats().filter((s) => !s.hidden && s.group !== 'survival');
   }
 
   survivalStats(): StatDef[] {
-    return this.orderedStats().filter((s) => s.group === 'survival');
+    return this.orderedStats().filter((s) => !s.hidden && s.group === 'survival');
   }
 }

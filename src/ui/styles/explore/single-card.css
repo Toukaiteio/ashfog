@@ -231,324 +231,722 @@
   background: #2e353d;
 }
 
-.sc-enemy-zone {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+/* 遭遇战：敌我数值留在原位，只有意图、战报和受击目标做反馈。 */
+.sc-combat-shell {
+  container-type: inline-size;
+  padding-top: 14px;
+  color: #DCE2E8;
+  font-size: 13px;
+  line-height: 1.6;
+  font-variant-numeric: tabular-nums;
+  animation: sc-region-enter 230ms var(--ease-snap) backwards;
 }
 
-.sc-enemy-zone.is-hit {
-  animation: combat-shake 160ms linear;
+.sc-enemy-vitals,
+.sc-combat-stat {
+  position: relative;
+}
+
+.sc-enemy-head,
+.sc-enemy-sub,
+.sc-intent,
+.sc-combat-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 14px;
 }
 
 .sc-enemy-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  margin-bottom: 10px;
 }
 
-.sc-enemy-meta {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
+.sc-enemy-name {
+  margin: 0;
+  color: #E6EDF3;
+  font-size: 20px;
+  line-height: 1.4;
+  font-weight: 700;
+  overflow-wrap: anywhere;
 }
 
-.sc-trait {
-  padding: 1px 6px;
-  font-size: 11px;
-  color: #8B949E;
-  background: #161a1e;
+.sc-trait,
+.sc-enemy-sub,
+.sc-intent,
+.sc-combat-status,
+.sc-combat-stat {
+  font-size: 12.5px;
+  color: #98A3AD;
 }
 
 .sc-enemy-hpnum {
   margin-left: auto;
   font-family: var(--font-num);
-  font-size: 12.5px;
-  color: #D4A19E;
-  font-variant-numeric: tabular-nums;
-}
-
-.sc-enemy-name {
-  font-size: 20px;
-  font-weight: 700;
-  color: #E6EDF3;
-  line-height: 1.3;
+  color: #DFABA5;
+  font-size: 14px;
+  white-space: nowrap;
 }
 
 .sc-hp-track {
+  display: block;
   position: relative;
-  height: 8px;
-  background: #13171b;
+  height: 7px;
+  background: #13171B;
   overflow: hidden;
 }
 
-.sc-hp-ghost {
+.sc-hp-ghost,
+.sc-hp-fill {
   position: absolute;
-  inset: 0 auto 0 0;
-  background: #DCE2E8;
-  transition: width 300ms linear 150ms;
+  inset: 0;
+  transform-origin: left center;
+  transform: scaleX(var(--sc-fill, 1));
+}
+
+.sc-hp-ghost {
+  background: #C0CAD1;
+  transition: transform 330ms ease-out 150ms;
 }
 
 .sc-hp-fill {
-  position: absolute;
-  inset: 0 auto 0 0;
   background: #C85A53;
-  transition: width 120ms linear;
+  transition: transform 125ms ease-out;
+}
+
+.sc-hp-track.is-restoring .sc-hp-ghost {
+  opacity: 0;
+  transition: none;
 }
 
 .sc-enemy-sub {
-  display: flex;
+  margin-top: 8px;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
 }
 
-.sc-poise {
+.sc-poise,
+.sc-poise-cells {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 7px;
 }
 
 .sc-poise-cell {
-  width: 14px;
-  height: 6px;
-  background: #13171b;
+  width: 7px;
+  height: 7px;
+  background: #414A52;
+  transform: rotate(45deg) scale(0.8);
+  transition: background-color 180ms ease-out, transform 180ms var(--ease-snap);
 }
 
 .sc-poise-cell.is-full {
-  background: #AEB6BF;
+  background: #CDD6DE;
+  transform: rotate(45deg);
 }
 
-.sc-staggered {
-  font-size: 12px;
-  font-weight: 600;
-  color: #7eb0ae;
-  background: #182426;
-  padding: 2px 8px;
+.sc-distance {
+  margin-left: auto;
 }
 
-.sc-tension {
-  font-size: 11.5px;
-  color: #8B949E;
-  font-variant-numeric: tabular-nums;
-}
-
-.sc-tension.is-close {
-  color: #d47c74;
-  font-weight: 600;
+.sc-distance[data-distance='close'] {
+  color: #D0AB73;
 }
 
 .sc-intent {
-  padding: 8px 12px;
-  font-size: 12.5px;
+  min-height: 24px;
+  margin-top: 12px;
+}
+
+.sc-intent strong {
+  font-size: 15px;
+  color: #DCE2E8;
   font-weight: 600;
-  line-height: 1.5;
 }
 
-.sc-intent.is-danger { background: #271a1a; color: #d47c74; }
-.sc-intent.is-warm { background: #242018; color: #c8ad7c; }
-.sc-intent.is-cool { background: #182426; color: #7eb0ae; }
+.sc-intent-hint { margin-left: auto; }
+.sc-intent[data-kind='charge'] :is(strong, .sc-intent-hint) { color: #E38980; }
+.sc-intent[data-kind='staggered'] :is(strong, .sc-intent-hint) { color: #8EC6C0; }
 
-.sc-player-zone {
-  position: relative;
-  margin-top: 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.sc-player-zone.is-hit {
-  animation: combat-shake 160ms linear;
+.sc-distance > span,
+.sc-intent > * {
+  animation: sc-region-fade 200ms ease-out backwards;
 }
 
 .sc-log {
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  min-height: 40px;
-  justify-content: flex-end;
+  height: 5.1em;
+  margin: 18px 0 28px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #414A52 transparent;
+  font-size: 14px;
+  line-height: 1.7;
   text-align: center;
 }
 
 .sc-log-line {
-  font-size: 12.5px;
-  line-height: 1.5;
-  color: #CFD6DC;
-  opacity: 0.45;
+  flex: none;
+  color: #909BA5;
+  overflow-wrap: anywhere;
 }
 
-.sc-log-line.is-latest {
+.sc-log-line:first-child { margin-top: auto; }
+.sc-log-line:last-child {
   color: #E6EDF3;
-  opacity: 1;
+  animation: sc-region-enter 210ms var(--ease-snap) backwards;
 }
 
-.sc-bars {
-  display: flex;
+.sc-combat-bars {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: clamp(14px, 3vw, 32px);
+}
+
+.sc-combat-stat {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   gap: 8px;
-  flex-wrap: wrap;
 }
 
-.sc-bar {
-  flex: 1 1 110px;
-  height: 5px;
-  background: #13171b;
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.sc-bar i {
-  position: absolute;
-  left: 0;
-  top: -14px;
-  font-style: normal;
-  font-size: 11px;
-  color: #8B949E;
-  line-height: 1;
-}
-
-.sc-bar b {
-  display: block;
-  height: 100%;
-  background: #7BA3B5;
-  transition: width 200ms linear;
-}
-
-.sc-bar + .sc-bar-num {
-  flex-shrink: 0;
-}
-
-.sc-bar:nth-of-type(2) b {
-  background: #5E768A;
-}
-
+.sc-combat-stat .sc-hp-track { height: 5px; }
+.sc-combat-stat[data-sc-stat='aether'] .sc-hp-fill { background: #7BA3B5; }
 .sc-bar-num {
+  min-width: 3ch;
+  color: #DCE2E8;
   font-family: var(--font-num);
-  font-size: 11.5px;
-  color: #DCE2E8;
-  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+  text-align: right;
 }
 
-.sc-coat-broken {
-  padding: 1px 6px;
-  font-size: 11px;
-  font-weight: 600;
-  color: #d47c74;
-  background: #271a1a;
+.sc-combat-status {
+  min-height: 1.6em;
+  margin: 6px 0 12px;
 }
 
-.sc-noah-row {
-  font-size: 11.5px;
-  color: #c8ad7c;
-}
+.sc-combat-status > :empty { display: none; }
+.sc-coat-warning { color: #CE928C; }
+.sc-analysis { color: #8EC6C0; }
+.sc-companion { color: #D0AB73; }
 
-.sc-commands {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.sc-cmd {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  width: 100%;
+.sc-combat-shell .sc-cmd {
   min-height: 48px;
-  padding: 10px 14px;
-  background: #161a1e;
-  border: 0;
-  border-radius: 0;
-  color: #DCE2E8;
-  text-align: left;
   cursor: pointer;
-  transition: background-color 100ms linear;
 }
 
-.sc-cmd:hover:not(:disabled),
-.sc-cmd:active:not(:disabled) {
-  background: #262c34;
+.sc-cmd .choice-main {
+  flex: 1 0 auto;
+  max-width: 100%;
+  gap: 12px;
 }
 
-.sc-cmd:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
+.sc-cmd .choice-label {
+  font-size: 15px;
 }
 
-.sc-cmd.is-interrupt {
-  background: #182426;
+.sc-cmd .choice-tags {
+  max-width: 100%;
+  gap: 2px 12px;
 }
 
-.sc-cmd.is-interrupt:hover:not(:disabled) {
-  background: #1c2c2e;
+.sc-cmd .choice-meta {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: #A4AFBA;
 }
 
-.sc-cmd .sc-hint {
-  margin-left: 6px;
+.sc-cmd .sc-cmd-key {
+  width: 1em;
+  font-family: var(--font-num);
+  color: #8B949E;
 }
 
-.sc-cmd-num {
-  flex-shrink: 0;
-  font-size: 11.5px;
-  color: #9aa3ac;
-  font-variant-numeric: tabular-nums;
+.sc-cmd .sc-tag-gain { color: #8EC6C0; }
+.sc-cmd .sc-tag-mana { color: #93BACC; }
+.sc-cmd .sc-tag-loss { color: #E38980; }
+.sc-combat-shell .sc-cmd:disabled { cursor: not-allowed; }
+.sc-cmd:disabled .choice-meta:not(.sc-tag-loss) { color: #7C8892; }
+
+/* 窄中栏固定两行，贴身与拉开时的提示长短不改变指令位置。 */
+@container (max-width: 416px) {
+  .sc-commands .sc-cmd {
+    gap: 3px;
+    padding: 8px 12px;
+  }
+  .sc-commands .choice-main { flex-basis: 100%; }
+  .sc-commands .choice-tags {
+    justify-content: flex-start;
+    padding-inline-start: 24px;
+  }
+  .sc-combat-shell .sc-cmd .choice-meta {
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+  .sc-player-zone .sc-aux { gap: 0 6px; }
+}
+
+.sc-commands:has(.is-committed) .sc-cmd:not(.is-committed) {
+  opacity: 0.65;
+  transition: opacity 90ms linear;
 }
 
 .sc-aux {
   display: flex;
   align-items: center;
-  justify-content: center;
   flex-wrap: wrap;
-  gap: 6px 14px;
+  gap: 0 12px;
+  margin-top: 6px;
 }
 
 .sc-aux-btn {
-  padding: 3px 8px;
+  padding: 8px 4px;
+  min-height: 40px;
   background: transparent;
   border: 0;
-  border-radius: 0;
-  color: #9AA3AC;
-  font-size: 12px;
+  color: #A3AFBA;
+  font-size: 13px;
+  line-height: 1.5;
   cursor: pointer;
-  transition: color 100ms linear, background-color 100ms linear;
+  transition: color 100ms linear;
 }
 
-.sc-aux-btn:hover {
-  background: #161a1e;
+.sc-aux-btn[data-sc-cmd='retreat'] { margin-left: auto; }
+.sc-aux-btn.is-safe { color: #8EC6C0; }
+.sc-aux-btn.is-noah { color: #D0AB73; }
+.sc-aux-btn:disabled { color: #7C8892; cursor: not-allowed; }
+.sc-aux-btn.is-committed { animation: choice-press 90ms linear; }
+.sc-aux-btn:hover:not(:disabled),
+.sc-aux-btn:focus-visible,
+.sc-aux-btn[aria-expanded='true'] {
   color: #E6EDF3;
+  text-decoration: underline;
+  text-underline-offset: 5px;
 }
 
-.sc-aux-btn.is-safe { color: #7eb0ae; }
-.sc-aux-btn.is-noah { color: #c8ad7c; }
+.sc-combat-menu {
+  padding-top: 6px;
+  color: #98A3AD;
+  animation: sc-region-enter 180ms var(--ease-snap) backwards;
+}
 
-.sc-support-list,
-.sc-item-menu {
-  margin-top: 8px;
+.sc-aux-btn[hidden],
+.sc-combat-menu[hidden] { display: none; }
+
+.sc-enemy-vitals.is-hit,
+.sc-combat-stat.is-hit {
+  animation: combat-shake 160ms linear var(--hit-delay, 0ms);
+}
+
+.sc-floats {
   display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.sc-item-menu .sc-option {
-  min-height: 42px;
+  align-items: baseline;
+  flex-direction: row-reverse;
+  gap: 10px;
+  position: absolute;
+  bottom: 100%;
+  right: 4px;
+  z-index: 3;
+  pointer-events: none;
 }
 
 .sc-float {
-  position: absolute;
-  top: -6px;
-  right: 4px;
-  font-size: 15px;
+  font-family: var(--font-num);
+  font-size: 16px;
   font-weight: 700;
-  color: #E6EDF3;
-  pointer-events: none;
+  line-height: 1.2;
+  white-space: nowrap;
   animation: combat-float 550ms ease-out both;
-  z-index: 3;
+}
+
+.sc-float.is-loss { color: #EE9188; }
+.sc-float.is-gain { color: #9DCEC5; }
+.sc-float.is-mana { color: #A3CDDF; }
+.sc-float.is-cue { color: #A6D5CF; font-family: inherit; font-size: 13px; }
+
+/* 探索和遭遇共用中栏宽度，不再套独立卡底。 */
+.sc-stage.is-combat,
+.sc-stage.is-region {
+  max-width: none;
+  min-width: 0;
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 0 0 40px;
+}
+
+.sc-region-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 20px;
+}
+
+.sc-region-run {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.sc-region-runlabel {
+  flex-shrink: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #8B949E;
+}
+
+.sc-region-count {
+  flex: 0 0 6ch;
+  font-family: var(--font-num);
+  font-size: 12px;
+  line-height: 1.5;
+  color: #D5DBE0;
+  text-align: center;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.sc-region-segments {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 72px;
+  height: 10px;
+}
+
+.sc-region-segment {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  height: 2px;
+  background: #30363C;
+}
+
+.sc-region-segment.is-current {
+  background: #495159;
+}
+
+.sc-region-segment::before {
+  content: '';
+  display: block;
+  height: 100%;
+  background: #A5B2BD;
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform 340ms cubic-bezier(0.25, 0.65, 0.35, 1);
+}
+
+.sc-region-segment.is-done::before {
+  transform: scaleX(1);
+}
+
+.sc-region-segment::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  transform: translate(-50%, -50%) rotate(45deg);
+  background: #1E2226;
+  border: 1px solid #DCE2E8;
+  opacity: 0;
+  transition: opacity 180ms ease-out;
+}
+
+.sc-region-segment.is-current::after,
+.sc-region-segment.is-done::after {
+  opacity: 1;
+}
+
+.sc-region-segment.is-done::after {
+  background: #A5B2BD;
+  border-color: #A5B2BD;
+  transition: background-color 170ms ease-out 80ms, border-color 170ms ease-out 80ms;
+}
+
+.sc-region-meta {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex: 0 0 auto;
+}
+
+.sc-region-exp-inline {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.sc-region-exp-label {
+  font-size: 12px;
+  line-height: 1.5;
+  color: #8B949E;
+}
+
+.sc-region-exp-val,
+.sc-region-exp-after {
+  font-family: var(--font-num);
+  color: #D5DBE0;
+  font-variant-numeric: tabular-nums;
+}
+
+.sc-region-exp-val {
+  min-width: 4.8ch;
+  font-size: 12px;
+}
+
+.sc-region-retreat {
+  white-space: nowrap;
+}
+
+/* 结算与收尾保留撤离位，进度条不随按钮显隐伸缩。 */
+.sc-region-retreat:disabled {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.sc-region-body {
+  padding-top: 24px;
+}
+
+.sc-region-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.4;
+  color: #E6EDF3;
+  overflow-wrap: anywhere;
+}
+
+.sc-region-desc {
+  margin: 8px 0 0;
+  font-size: 15px;
+  line-height: 1.8;
+  letter-spacing: 0.01em;
+  color: #CFD6DC;
+  overflow-wrap: anywhere;
+}
+
+.sc-region-result-text {
+  color: #DCE2E8;
+}
+
+.sc-region-action {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  margin: 8px 0 12px;
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: #ABB6BF;
+  overflow-wrap: anywhere;
+}
+
+.sc-stage.is-region .sc-region-options {
+  margin-top: 20px;
+}
+
+.sc-region-options:has(.is-committed) .sc-region-choice:not(.is-committed) {
+  opacity: 0.6;
+  transition: opacity 90ms linear;
+}
+
+.sc-stage.is-region .sc-meta-good {
+  color: #7BA3B5;
+}
+
+.sc-region-changes {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid #30363C;
+}
+
+.sc-region-change-row {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+}
+
+.sc-region-change-label {
+  flex: 0 0 5.4em;
+  font-size: 13px;
+  line-height: 1.8;
+  color: #98A3AD;
+  white-space: nowrap;
+}
+
+.sc-region-choice:hover .sc-excl-dot,
+.sc-region-choice:focus-visible .sc-excl-dot {
+  background: #161A1E;
+}
+
+.sc-region-change-values {
+  display: flex;
+  flex: 1 1 0;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  min-width: 0;
+  font-size: 13.5px;
+  line-height: 1.8;
+  color: #D5DBE0;
+}
+
+.sc-region-item {
+  display: inline-flex;
+  align-items: baseline;
+  flex: 0 0 auto;
+  max-width: 100%;
+  min-width: 0;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  color: #D5DBE0;
+  font-size: 13.5px;
+  line-height: 1.7;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sc-region-item-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-decoration: underline dashed #617785;
+  text-underline-offset: 4px;
+}
+
+.sc-region-item:hover .sc-region-item-name,
+.sc-region-item:focus-visible .sc-region-item-name {
+  color: #98BBCC;
+  text-decoration: underline solid currentColor;
+}
+
+.sc-region-item:focus-visible {
+  outline: 1px solid currentColor;
+  outline-offset: 2px;
+}
+
+.sc-region-item-count {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  color: #89B0C1;
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+}
+
+.sc-region-stat {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.sc-region-stat.is-gain {
+  color: #89B0C1;
+}
+
+.sc-region-item.is-loss .sc-region-item-count,
+.sc-region-stat.is-loss {
+  color: #D26F65;
+}
+
+.sc-region-time {
+  color: #98A3AD;
+  font-size: 13px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.sc-region-exp-before {
+  color: #8B949E;
+}
+
+.sc-region-exp-arrow {
+  color: #6E7781;
+}
+
+.sc-region-exp-after {
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.sc-region-note {
+  margin-top: 10px;
+  padding: 8px 12px;
+  background: #182426;
+  color: #7eb0ae;
+  font-size: 12.5px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.sc-stage.is-region .sc-region-continue {
+  margin-top: 20px;
+  animation: sc-region-fade 220ms ease-out 150ms backwards;
+  --sc-start-opacity: 0.6;
+}
+
+/* 结算时标题留在原地；正文先入场，后面的行按实际显示顺序跟进。 */
+.sc-region-body:not(.is-result) .sc-region-title,
+.sc-region-action,
+.sc-region-desc {
+  animation: sc-region-enter 230ms var(--ease-snap) backwards;
+}
+
+.sc-region-result-text {
+  animation-delay: 30ms;
+}
+
+.sc-region-change-row,
+.sc-region-note {
+  animation: sc-region-fade 200ms ease-out 75ms backwards;
+}
+
+.sc-region-change-row:nth-child(2) { animation-delay: 125ms; }
+.sc-region-change-row:nth-child(3) { animation-delay: 175ms; }
+.sc-region-change-row:nth-child(4),
+.sc-region-note { animation-delay: 225ms; }
+
+@keyframes sc-region-enter {
+  from { opacity: 0.15; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes sc-region-fade {
+  from { opacity: var(--sc-start-opacity, 0); }
+  to { opacity: 1; }
+}
+
+html[data-motion='off'] .sc-combat-shell,
+html[data-motion='off'] .sc-combat-shell *,
+html[data-motion='off'] .sc-region-shell *,
+html[data-motion='off'] .sc-region-segment::before,
+html[data-motion='off'] .sc-region-segment::after {
+  animation: none !important;
+  transition: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sc-combat-shell,
+  .sc-combat-shell *,
+  .sc-region-shell *,
+  .sc-region-segment::before,
+  .sc-region-segment::after {
+    animation: none !important;
+    transition: none !important;
+  }
 }
 
 body.sc-in-combat .side-col,
@@ -567,6 +965,52 @@ body.sc-in-combat aside[data-hud-col]:hover {
 @media (max-width: 767px) {
   .sc-stage {
     padding: 0 14px;
+  }
+  .sc-stage.is-combat,
+  .sc-stage.is-region {
+    padding: 0 0 32px;
+  }
+  .sc-enemy-head,
+  .sc-enemy-sub,
+  .sc-intent,
+  .sc-combat-status {
+    column-gap: 10px;
+  }
+  .sc-enemy-name { font-size: 18px; }
+  .sc-enemy-hpnum { font-size: 13px; }
+  .sc-combat-stat { gap: 5px; }
+  .sc-log {
+    height: 6.8em;
+    margin: 12px 0 24px;
+    font-size: 13.5px;
+  }
+  .sc-aux { column-gap: 8px; }
+  .sc-aux-btn { min-height: 44px; }
+  .sc-cmd .choice-tags { column-gap: 9px; }
+  .sc-cmd .choice-meta { font-size: 12px; }
+  .sc-stage.is-region .sc-region-run {
+    flex-basis: 100%;
+    gap: 8px;
+  }
+  .sc-stage.is-region .sc-region-meta {
+    width: 100%;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .sc-region-segments {
+    gap: 4px;
+  }
+  .sc-region-retreat {
+    padding-block: 6px;
+  }
+  .sc-stage.is-region .sc-region-change-row {
+    gap: 10px;
+  }
+  .sc-region-change-values {
+    gap: 4px 12px;
+  }
+  .sc-region-item {
+    padding-block: 3px;
   }
   .sc-option-key {
     display: none;

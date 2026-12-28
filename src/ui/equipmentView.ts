@@ -80,6 +80,15 @@ export function itemStatsText(engine: GameEngine, itemId: string): string {
   if (stats.antiCorruptionRate !== undefined && stats.antiCorruptionRate > 0) {
     parts.push(reg.t('equipment.ui.stats_anti_corruption', { value: Math.round(stats.antiCorruptionRate * 100) }));
   }
+  if (stats.corruptionGrowthModifier !== undefined && stats.corruptionGrowthModifier !== 0) {
+    parts.push(reg.t('equipment.ui.stats_corruption_growth', { value: Math.round(stats.corruptionGrowthModifier * 100) }));
+  }
+  if (stats.corruptionImpactModifier !== undefined && stats.corruptionImpactModifier !== 0) {
+    parts.push(reg.t('equipment.ui.stats_corruption_impact', { value: Math.round(stats.corruptionImpactModifier * 100) }));
+  }
+  if (stats.manaRegenPerMinute !== undefined && stats.manaRegenPerMinute > 0) {
+    parts.push(reg.t('equipment.ui.stats_mana_regen', { value: stats.manaRegenPerMinute }));
+  }
   if (stats.extraSlots !== undefined && stats.extraSlots > 0) parts.push(reg.t('equipment.ui.stats_extra_slots', { value: stats.extraSlots }));
   if (stats.innerWeightReduction !== undefined && stats.innerWeightReduction > 0) {
     parts.push(reg.t('equipment.ui.stats_weight_reduction', { value: Math.round(stats.innerWeightReduction * 100) }));

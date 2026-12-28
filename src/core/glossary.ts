@@ -151,7 +151,7 @@ export interface GlossaryNpcRuntimeInfo {
 export function resolveGlossaryNpcRuntime(
   entry: GlossaryEntry,
   state: GameState,
-  npcMeta?: { initialAffection: number; romanceable: boolean },
+  npcMeta?: { initialAffection?: number; romanceable: boolean; noAttitude?: boolean },
 ): GlossaryNpcRuntimeInfo | null {
   if (!entry.linkedNpcId) return null;
   const runtime = state.npcs[entry.linkedNpcId];
@@ -163,6 +163,7 @@ export function resolveGlossaryNpcRuntime(
         gender: 'other',
         romanceable: npcMeta?.romanceable ?? false,
         initialAffection: npcMeta?.initialAffection ?? 0,
+        noAttitude: npcMeta?.noAttitude,
         descriptionKey: '',
       });
   const attitude = typeof fallback.attitude === 'number' ? fallback.attitude : fallback.affection ?? 0;

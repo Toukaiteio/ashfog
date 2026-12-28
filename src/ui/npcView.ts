@@ -40,9 +40,13 @@ export function renderNpcRowsHtml(reg: ContentRegistry, state: GameState): strin
     .map(({ def, runtime }) => {
       const status = statusView(runtime);
       const statusText = reg.t(status.key);
-      const attitude = getAttitudeDisplayInfo(runtime);
-      const meterHtml = renderAttitudeMeterHtml(reg, def.name, attitude);
-      return `<div class="npc-row" data-npc-id="${escapeHtml(def.id)}" data-entity-id="npc:${escapeHtml(def.id)}" data-status="${escapeHtml(runtime.status)}" data-attitude-stage="${attitude.stageId}" data-relationship="${attitude.stageId}" tabindex="0">
+      const showAttitude = def.noAttitude !== true;
+      const attitude = showAttitude ? getAttitudeDisplayInfo(runtime) : null;
+      const meterHtml = attitude ? renderAttitudeMeterHtml(reg, def.name, attitude) : '';
+      const attitudeAttrs = attitude
+        ? ` data-attitude-stage="${attitude.stageId}" data-relationship="${attitude.stageId}"`
+        : '';
+      return `<div class="npc-row${showAttitude ? '' : ' is-status-only'}" data-npc-id="${escapeHtml(def.id)}" data-entity-id="npc:${escapeHtml(def.id)}" data-status="${escapeHtml(runtime.status)}"${attitudeAttrs} tabindex="0">
         <div class="npc-row-head">
           <span class="npc-name">${escapeHtml(def.name)}</span>
           <span class="npc-status tone-${status.tone}">${escapeHtml(statusText)}</span>

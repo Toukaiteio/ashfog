@@ -101,7 +101,7 @@ export const STORY_CARDS: ExploreCardDefV2[] = [
         id: 'help_lagging',
         label: '回头帮扶差点摔倒的落后同学',
         previewTags: [H, { label: '善意援手', tone: 'good' }],
-        effects: { resultText: '你回身一把拽住那个背包散开的女生，帮着她把背带提起来推回队伍里。她跑起来还是踉跄，但总算没掉队。你自己的小腿在碎石上磕了一下。', advanceEvacStage: 4, hp: -4, npcAttitude: { npcId: 'horl', delta: 2 }, timeMins: 5 },
+        effects: { resultText: '你回身一把拽住那个背包散开的女生，帮着她把背带提起来推回队伍里。她跑起来还是踉跄，但总算没掉队。你自己的小腿在碎石上磕了一下。', advanceEvacStage: 4, hp: -4, timeMins: 5 },
       },
       {
         id: 'steady_noah',

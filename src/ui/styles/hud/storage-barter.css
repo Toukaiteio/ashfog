@@ -142,11 +142,43 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 9px 11px;
-  background: rgba(255, 255, 255, 0.03);
-  border: 1px solid var(--rarity-color, #8a929a);
+  padding: 10px 12px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 0;
+  border-radius: 0;
 }
-.gift-row-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.gift-row-name { font-size: 13px; color: #E6EDF3; }
+.gift-row-text { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1; }
+.gift-row-head { display: flex; align-items: baseline; gap: 8px; }
+.gift-row-name { font-size: 13px; font-weight: 600; color: #E6EDF3; }
+.gift-row-desc { margin: 0; font-size: 12px; line-height: 1.55; color: #9AA3AD; }
 .gift-row-meta { display: inline-flex; gap: 8px; align-items: baseline; }
-.gift-give-btn { height: 30px; min-height: 30px; padding: 0 12px; }
+.gift-give-btn { height: 30px; min-height: 30px; padding: 0 12px; flex-shrink: 0; width: auto; }
+.gift-picked-item {
+  margin-top: 12px;
+  padding: 10px 12px;
+  background: rgba(255, 255, 255, 0.025);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.gift-target-list { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; }
+.gift-target-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 14px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 0;
+  border-radius: 0;
+  color: #E6EDF3;
+  font-size: 13.5px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 100ms var(--ease-snap), color 80ms linear;
+}
+.gift-target-btn:hover {
+  background: #DCE2E8;
+  color: #161A1E;
+}

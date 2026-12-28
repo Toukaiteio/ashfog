@@ -374,7 +374,7 @@ function renderDetailHtml(reg: ContentRegistry, engine: GameEngine, entry: Gloss
   const npcInfo = resolveGlossaryNpcRuntime(entry, state, npcMeta);
   const npcStatusHtml = npcInfo
     ? `<div class="codex-live-status"><span class="codex-live-label">${escapeHtml(reg.t('glossary.card.npc_status', { status: reg.t(npcInfo.statusKey) }))}</span></div>
-       <div class="codex-attitude" data-field="npc-attitude">${renderAttitudeMeterHtml(reg, title, npcInfo.attitudeInfo)}</div>`
+       ${npcMeta?.noAttitude === true ? '' : `<div class="codex-attitude" data-field="npc-attitude">${renderAttitudeMeterHtml(reg, title, npcInfo.attitudeInfo)}</div>`}`
     : '';
 
   const progress = state.codex?.entries[entry.id];

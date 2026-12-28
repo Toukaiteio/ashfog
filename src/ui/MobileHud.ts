@@ -3,6 +3,7 @@ import type { SettingsManager } from '../core/SettingsManager';
 import type { GameState } from '../core/types';
 import type { HudModule } from '../core/defaults';
 import { escapeHtml, openSavesModal, openSettingsModal } from './Modals';
+import { openPartyModal } from './PartyModal';
 import type { ModalHost } from './Modals';
 import { runTitleTransition } from './TitleAtmosphere';
 import { PACK_SLOTS } from './packConfig';
@@ -90,6 +91,10 @@ export class MobileHud {
     shell.querySelector('[data-m-act="codex"]')?.addEventListener('click', () => {
       this.closeMenu();
       this.modalHost.openCodex?.();
+    });
+    shell.querySelector('[data-m-act="party"]')?.addEventListener('click', () => {
+      this.closeMenu();
+      openPartyModal(this.modalHost, this.engine);
     });
     shell.querySelector('[data-m-act="save"]')?.addEventListener('click', () => {
       const reg = this.engine.reg;

@@ -2,6 +2,7 @@ import type { ContentRegistry } from './Registry';
 import type { EquipSlot, EquippedItemState, EquipmentStats, GameState, ItemDef, ItemRarity } from './types';
 import { getEffectiveBagStacks, getEffectiveInventoryStacks, inventoryUsedSlots } from './itemStacks';
 import { roundTo } from './numeric';
+import { getPartyCorruptionGrowthDelta, getPartyCorruptionImpactDelta } from './party';
 
 /** 7 个装备槽位（顺序固定，供 UI 网格与校验共用） */
 export const EQUIP_SLOTS: readonly EquipSlot[] = ['hand', 'backpack', 'outerwear', 'top', 'bottom', 'shoes', 'accessory'];
@@ -165,4 +166,48 @@ export function ownsItemAnywhere(state: GameState, itemId: string): boolean {
 
 export function getEquippedSlotItem(state: GameState, slot: EquipSlot): EquippedItemState | undefined {
   return state.equipment?.[slot];
+}
+
+/** 汇总全部已穿戴装备的某项数值加成（破损装备按有效属性结算） */
+export function getEquipmentStatTotal(
+  reg: ContentRegistry,
+  state: GameState,
+  key: keyof EquipmentStats,
+): number {
+  let total = 0;
+  for (const slot of EQUIP_SLOTS) {
+    const entry = state.equipment?.[slot];
+    if (!entry) continue;
+    const item = reg.items.tryGet(entry.itemId);
+    const stats = getEffectiveEquipStats(item, entry);
+    const value = stats[key];
+    if (typeof value === 'number' && Number.isFinite(value)) total += value;
+  }
+  return total;
+}
+
+/** 污染增长倍率（默认 1；装备修正为 -0.5 时返回 0.5；叠加昏迷队友「额外消耗」） */
+export function getCorruptionGrowthMultiplier(reg: ContentRegistry, state: GameState): number {
+  return Math.max(0, 1 + getEquipmentStatTotal(reg, state, 'corruptionGrowthModifier') + getPartyCorruptionGrowthDelta(state));
+}
+
+/** 污染负面影响倍率（默认 1；装备修正为 -0.8 时返回 0.2；叠加昏迷队友「额外消耗」） */
+export function getCorruptionImpactMultiplier(reg: ContentRegistry, state: GameState): number {
+  return Math.max(0, 1 + getEquipmentStatTotal(reg, state, 'corruptionImpactModifier') + getPartyCorruptionImpactDelta(state));
+}
+
+/** 用于负面污染判定的有效污染值（受污染影响修正缩放） */
+export function getEffectiveCorruptionForPenalty(reg: ContentRegistry, state: GameState): number {
+  return Math.max(0, (state.stats.corruption ?? 0) * getCorruptionImpactMultiplier(reg, state));
+}
+
+/** 装备提供的每分钟魔力自然恢复附加值 */
+export function getManaRegenPerMinute(reg: ContentRegistry, state: GameState): number {
+  return Math.max(0, getEquipmentStatTotal(reg, state, 'manaRegenPerMinute'));
+}
+
+/** 隐藏幸运值：基础 luck 属性 + 装备/饰品幸运加成 */
+export function getPlayerLuck(reg: ContentRegistry, state: GameState): number {
+  const base = state.stats.luck ?? 0;
+  return base + getEquipmentStatTotal(reg, state, 'luck');
 }

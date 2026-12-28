@@ -40,6 +40,11 @@ const messages = {
     short: "营养",
     desc: "营养代表吃得是否均衡。营养过低会影响身体恢复，需要搭配不同食物。",
   },
+  luck: {
+    name: "幸运",
+    short: "幸运",
+    desc: "隐藏属性：影响随机事件、掉落与检定判定。",
+  },
   tag: {
     cracked_lamp: {
       name: "破旧提灯",

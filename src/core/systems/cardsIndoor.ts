@@ -24,7 +24,7 @@ export const INDOOR_CARDS: ExploreCardDefV2[] = [
         id: 'help_rinse',
         label: '帮她把重衣服拧干抬上晾竿',
         previewTags: [G, { label: '友善往来', tone: 'good' }, T],
-        effects: { resultText: '你帮她把湿得死沉的厚外套拧成麻花晾上竹竿。她连声道谢，从自己的洗衣盆里捞起一块没用过的粗肥皂和一块干净麻布塞进你手里。', loot: [{ itemId: 'coarse_soap', count: 1 }, { itemId: 'clean_linen', count: 1 }], npcAttitude: { npcId: 'vera', delta: 1 }, timeMins: 15 },
+        effects: { resultText: '你帮她把湿得死沉的厚外套拧成麻花晾上竹竿。她连声道谢，从自己的洗衣盆里捞起一块没用过的粗肥皂和一块干净麻布塞进你手里。', loot: [{ itemId: 'coarse_soap', count: 1 }, { itemId: 'clean_linen', count: 1 }], timeMins: 15 },
       },
       {
         id: 'barter_water',
@@ -321,7 +321,7 @@ export const INDOOR_CARDS: ExploreCardDefV2[] = [
         label: '给他一块魔石碎屑应急',
         previewTags: [{ label: '消耗魔石碎屑', tone: 'neutral' }, G],
         condition: { itemId: 'stone_shard', consumeItems: [{ itemId: 'stone_shard', count: 1 }] },
-        effects: { resultText: '男生如获至宝地接过碎屑，从兜里掏出一串捡到的钥匙和一只还没拆过的寄件包裹感谢你——那是他刚在钥匙木板缝里摸出来的。', loot: [{ itemId: 'dorm_spare_key', count: 1 }, { itemId: 'parcel_old', count: 1 }], npcAttitude: { npcId: 'horl', delta: 1 }, timeMins: 10 },
+        effects: { resultText: '男生如获至宝地接过碎屑，从兜里掏出一串捡到的钥匙和一只还没拆过的寄件包裹感谢你——那是他刚在钥匙木板缝里摸出来的。', loot: [{ itemId: 'dorm_spare_key', count: 1 }, { itemId: 'parcel_old', count: 1 }], timeMins: 10 },
       },
       {
         id: 'help_sift',
@@ -580,7 +580,7 @@ export const INDOOR_CARDS: ExploreCardDefV2[] = [
         label: '把自己的外套轻轻搭在他肩上，悄悄看图',
         previewTags: [{ label: '温柔善意', tone: 'good' }, { label: '线索', tone: 'good' }],
         condition: { equipSlotItemId: { slot: 'outerwear', itemId: 'equip_uniform_coat' } },
-        effects: { resultText: '你把外套轻轻搭在他背上，伸手抚平了那张快被汗浸烂的草图。上面标出了校园北侧雾潮回流的规律，你把它抄进了自己的笔记，又顺手记下一页魔力塔异变的残页。', fragmentId: 'frag_tower_2', setFlags: ['saw_north_flow_sketch'], timeMins: 10, npcAttitude: { npcId: 'vera', delta: 1 } },
+        effects: { resultText: '你把外套轻轻搭在他背上，伸手抚平了那张快被汗浸烂的草图。上面标出了校园北侧雾潮回流的规律，你把它抄进了自己的笔记，又顺手记下一页魔力塔异变的残页。', fragmentId: 'frag_tower_2', setFlags: ['saw_north_flow_sketch'], timeMins: 10 },
       },
       {
         id: 'wake_gently',

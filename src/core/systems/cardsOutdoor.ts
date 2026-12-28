@@ -7,6 +7,9 @@ const B: CardChoicePreview = { label: '可能遇敌', tone: 'warn' };
 const H: CardChoicePreview = { label: '生命 ↓', tone: 'warn' };
 const S: CardChoicePreview = { label: '安全', tone: 'good' };
 const E: CardChoicePreview = { label: '专属解', tone: 'good' };
+const NEXT_DAY: CardChoicePreview = { label: '隔天可采', tone: 'good' };
+const PATROL_PAGE: CardChoicePreview = { label: '夜巡残页', tone: 'good' };
+const ROUTE: CardChoicePreview = { label: '探索度 ↑', tone: 'good' };
 
 export const OUTDOOR_CARDS: ExploreCardDefV2[] = [
   /* ================= 1. 宿舍楼外围 ================= */
@@ -17,27 +20,65 @@ export const OUTDOOR_CARDS: ExploreCardDefV2[] = [
     kind: 'event',
     tags: ['草药'],
     weight: 12,
+    harvestKey: 'os_herbs_ready_day',
     title: '花坛边的灰白草叶',
     body: '花坛里的花早被灰雾打蔫了，只有几株叶片泛灰绿的野草还在长。你认得出这是薇拉老师提过的新鲜净化草，叶子掐断后会渗出清凉的汁液。',
     choices: [
       {
         id: 'pick_clean',
-        label: '挑最完整的几株小心采下',
-        previewTags: [G, T],
-        effects: { resultText: '你用两根手指捏住根茎上方，把最饱满的两株连根轻轻提起，抖掉根上的湿泥收进布包。根还留着，过些天说不定还能再长。', loot: [{ itemId: 'herb', count: 2 }], timeMins: 12 },
+        label: '留着根，小心采下两株净化草',
+        previewTags: [G, T, NEXT_DAY],
+        effects: { resultText: '你用两根手指捏住根茎上方，把最饱满的两株连根轻轻提起，抖掉根上的湿泥收进布包。根还留着，过些天说不定还能再长。', loot: [{ itemId: 'herb', count: 2 }], timeMins: 12, regrowDays: 1 },
       },
       {
         id: 'pull_all',
-        label: '连根整片拔走省时间',
-        previewTags: [G],
-        effects: { resultText: '你顾不上挑拣，抓起来连根拔了一大把塞进包里，叶片折断处流出黏黏的绿汁。', loot: [{ itemId: 'herb', count: 2 }], timeMins: 5 },
+        label: '连根拔走整片，能收三株',
+        previewTags: [G, { label: '三天后可采', tone: 'warn' }],
+        effects: { resultText: '你顾不上挑拣，抓起来连根拔了一大把塞进包里，叶片折断处流出黏黏的绿汁。', loot: [{ itemId: 'herb', count: 3 }], timeMins: 5, regrowDays: 3 },
       },
       {
         id: 'salvage_bonus',
-        label: '连草根旁的松土杂物一起翻',
-        previewTags: [G, T],
+        label: '留根采两株，再翻翻松土里的杂物',
+        previewTags: [E, G, NEXT_DAY],
         condition: { equippedPassiveId: 'field_salvage' },
-        effects: { resultText: '你按快速拆拣的手法把花坛外沿翻了一遍，除了净化草，还从烂叶底下抠出一块魔石碎屑。', loot: [{ itemId: 'herb', count: 2 }, { itemId: 'stone_shard', count: 1 }], timeMins: 12 },
+        effects: { resultText: '你按快速拆拣的手法把花坛外沿翻了一遍，除了净化草，还从烂叶底下抠出一块魔石碎屑。', loot: [{ itemId: 'herb', count: 2 }, { itemId: 'stone_shard', count: 1 }], timeMins: 12, regrowDays: 1 },
+      },
+      {
+        id: 'share',
+        label: '只取一株，把剩下的留给别人',
+        previewTags: [G, NEXT_DAY, { label: '有人招手', tone: 'neutral' }],
+        effects: {
+          resultText: '你只掐了一株的嫩叶，顺手拨开压在另外几株上的枯枝。花坛那头，有人举着一只小纸袋朝你招手。',
+          loot: [{ itemId: 'herb', count: 1 }],
+          timeMins: 4,
+          progressGain: 8,
+          regrowDays: 1,
+          followUpCardId: 'os_herb_share',
+        },
+      },
+    ],
+  },
+  {
+    id: 'os_herb_share',
+    pool: 'hidden',
+    regionIds: ['dorm_outskirts'],
+    kind: 'event',
+    tags: ['学生', '线索'],
+    weight: 0,
+    title: '花坛那头的小纸袋',
+    body: '住在楼上的女生蹲到你让出的位置，撑开纸袋。「谢谢，正好够我们寝室分。你去门廊吗？我知道条近路。」见你还背着包，她又摸出一小包薄荷糖：「赶时间的话，带上这个吧。」',
+    choices: [
+      {
+        id: 'follow',
+        label: '跟她走近路，看看夜巡的路线',
+        previewTags: [PATROL_PAGE, ROUTE, T],
+        effects: { resultText: '「以前赶早课都走这儿。」她掀起晾衣绳上的床单，后面竟有条直通门廊的石板路。她的课表背面还抄着一页夜巡值班本，你也照着抄了一份。', fragmentId: 'frag_patrol_2', timeMins: 9, progressGain: 14 },
+      },
+      {
+        id: 'accept_mint',
+        label: '收下薄荷糖，和她道别',
+        previewTags: [G, { label: '小礼物', tone: 'good' }],
+        effects: { resultText: '她把糖纸的两个角又拧紧了一遍才递给你。走出几步，你才发现纸包背面画着一只戴尖顶帽的小猫。', loot: [{ itemId: 'souvenir_mint', count: 1 }], timeMins: 2, progressGain: 6 },
       },
     ],
   },
@@ -85,8 +126,14 @@ export const OUTDOOR_CARDS: ExploreCardDefV2[] = [
       {
         id: 'read',
         label: '收起纸条细看内容',
-        previewTags: [{ label: '残页线索', tone: 'good' }],
+        previewTags: [PATROL_PAGE],
         effects: { resultText: '纸条是夜巡的学生留的：「值班本记不全，我一页撕下来塞在灯柱底了，谁能看懂谁来拿。」纸条边角还粘着另一张薄羊皮纸，正是夜巡值班本的一页。', fragmentId: 'frag_patrol_2', timeMins: 6 },
+      },
+      {
+        id: 'mark_route',
+        label: '抄下夜巡残页，沿路补上指路箭头',
+        previewTags: [PATROL_PAGE, ROUTE, T],
+        effects: { resultText: '你抄下纸条背后粘着的那页夜巡记录，照着上面的路线走到岔口。墙上只剩半截炭笔印，你把指向侧门的箭头补全了。站回灯下，正好看得清。', fragmentId: 'frag_patrol_2', timeMins: 12, progressGain: 22 },
       },
     ],
   },
@@ -104,15 +151,52 @@ export const OUTDOOR_CARDS: ExploreCardDefV2[] = [
       {
         id: 'dig',
         label: '搬开碎砖把提灯拆出来',
-        previewTags: [G, H],
-        effects: { resultText: '碎砖上的铁锈扎了你手心一下，但废料堆底下掏出来的东西很实在：两只完整的废灯芯座、铁片和一把魔石碎屑。', loot: [{ itemId: 'scrap_lampcore', count: 2 }, { itemId: 'mat_metal', count: 2 }, { itemId: 'stone_shard', count: 2 }], hp: -3, timeMins: 15, progressGain: 22 },
+        previewTags: [G, H, { label: '响动引来野犬', tone: 'warn' }],
+        effects: { resultText: '碎砖上的铁锈扎了你手心一下，但废料堆底下掏出来的东西很实在：两只完整的废灯芯座、铁片和一把魔石碎屑。', loot: [{ itemId: 'scrap_lampcore', count: 2 }, { itemId: 'mat_metal', count: 2 }, { itemId: 'stone_shard', count: 2 }], hp: -3, timeMins: 15, progressGain: 22, followUpCardId: 'os_lamp_hounds' },
       },
       {
         id: 'lever',
-        label: '用包铁短杖把下面的铁盒挑出来',
+        label: '用短杖把下面的铁盒挑出来',
         previewTags: [E, G],
         condition: { itemId: 'wooden_stick' },
         effects: { resultText: '你用短杖慢慢撬开压在最上面的石板，没费多大力气就把底下的铁盒和灯座勾了出来。', loot: [{ itemId: 'scrap_lampcore', count: 2 }, { itemId: 'mat_copper', count: 2 }, { itemId: 'stone_shard', count: 2 }], timeMins: 8, progressGain: 22 },
+      },
+      {
+        id: 'skim',
+        label: '只捡一块露在砖缝外的魔石碎屑',
+        previewTags: [G, S, { label: '少量探索', tone: 'neutral' }],
+        effects: { resultText: '你捏起砖缝里那块还泛着微光的碎屑，收进衣兜。底下的铜座和铁盒都没动，废料堆里一点响声也没有。', loot: [{ itemId: 'stone_shard', count: 1 }], timeMins: 3, progressGain: 8 },
+      },
+    ],
+  },
+  {
+    id: 'os_lamp_hounds',
+    pool: 'hidden',
+    regionIds: ['dorm_outskirts'],
+    kind: 'encounter',
+    tags: ['遇敌'],
+    weight: 0,
+    title: '循着拆灯声来的野犬',
+    body: '拆灯时，铜座磕在空铁盒上，哐啷响了一声。墙角的灌木里立刻竖起一对耳朵。一只雾蚀流浪犬钻了出来，正绕着砖堆往你这边嗅。',
+    choices: [
+      {
+        id: 'fight',
+        label: '趁它还在砖堆另一头，拉开距离迎战',
+        previewTags: [{ label: '远距战斗', tone: 'warn' }],
+        effects: { resultText: '你退到空地上举起武器。野犬越过最后一排碎砖，朝你扑来。', startEncounter: { enemyId: 'feral_dog', startDistance: 'far' }, clueEnemyId: 'feral_dog' },
+      },
+      {
+        id: 'whistle',
+        label: '对着排水管吹铜哨，把它引到墙外',
+        previewTags: [E, S],
+        condition: { itemId: 'brass_whistle' },
+        effects: { resultText: '你把铜哨贴在管口吹了一声。墙外传来一声尖亮的回响，野犬扭头追了过去。你收好哨子，从墙角溜过去。', timeMins: 4, progressGain: 10 },
+      },
+      {
+        id: 'detour',
+        label: '等它低头翻找，沿围墙另一侧绕开',
+        previewTags: [S, T],
+        effects: { resultText: '你躲在矮墙后，等到铁盒被鼻尖拱得沙沙响，才轻手轻脚地绕过整段围墙。回头看时，那对耳朵还在砖堆里晃。', timeMins: 15, progressGain: 6 },
       },
     ],
   },
@@ -132,6 +216,12 @@ export const OUTDOOR_CARDS: ExploreCardDefV2[] = [
         previewTags: [G],
         effects: { resultText: '灰烬下面埋着半块没烧完的粗面饼，还有一个没来得及带走的布包，里面有两块干木板和一轴麻线。', loot: [{ itemId: 'scrap_wood', count: 1 }, { itemId: 'mat_tape', count: 1 }], timeMins: 10 },
       },
+      {
+        id: 'observe',
+        label: '不动火堆，看看灰烬边的爪印',
+        previewTags: [{ label: '魔物线索', tone: 'good' }],
+        effects: { resultText: '几行犬爪印贴着墙根走，一到火堆边就绕了个大弯。你记下它避火的习惯，顺着爪印望过去，还看见矮墙上压着一块显眼的红砖。', clueEnemyId: 'feral_dog', clueCount: 1, timeMins: 4 },
+      },
     ],
   },
   {
@@ -148,8 +238,14 @@ export const OUTDOOR_CARDS: ExploreCardDefV2[] = [
       {
         id: 'open',
         label: '解开麻绳带走包里的东西',
-        previewTags: [G],
+        previewTags: [G, PATROL_PAGE],
         effects: { resultText: '油布里包着两瓶用布塞封好的清洁饮水、一条干净麻布，还有一张不知是谁塞进去的夜巡记录残页。', loot: [{ itemId: 'clean_water', count: 2 }, { itemId: 'clean_linen', count: 1 }], fragmentId: 'frag_patrol_1', timeMins: 6 },
+      },
+      {
+        id: 'copy',
+        label: '只抄夜巡残页，把补给留在原处',
+        previewTags: [PATROL_PAGE],
+        effects: { resultText: '油布折缝里露出一角纸。你抽出来抄下那几行夜巡记录，末尾还留了句「另一页看门廊灯下」。你把纸塞回去，照原样压好红砖。', fragmentId: 'frag_patrol_1', timeMins: 3 },
       },
     ],
   },
@@ -652,8 +748,8 @@ export const OUTDOOR_CARDS: ExploreCardDefV2[] = [
       {
         id: 'leave_note',
         label: '取药并留下自取字条',
-        previewTags: [G, { label: '薇拉对你的态度 ↑', tone: 'good' }],
-        effects: { resultText: '你按薇拉老师说的只取了够用的药，认真在字条背面写下自己的名字。薇拉老师若看见你懂规矩，大概会放心些。', loot: [{ itemId: 'distilled_water', count: 2 }, { itemId: 'bandage', count: 1 }, { itemId: 'herb', count: 1 }], npcAttitude: { npcId: 'vera', delta: 2 }, timeMins: 8 },
+        previewTags: [G],
+        effects: { resultText: '你按薇拉老师说的只取了够用的药，认真在字条背面写下自己的名字。薇拉老师若看见你懂规矩，大概会放心些。', loot: [{ itemId: 'distilled_water', count: 2 }, { itemId: 'bandage', count: 1 }, { itemId: 'herb', count: 1 }], timeMins: 8 },
       },
       {
         id: 'take_all',
@@ -781,14 +877,17 @@ export const OUTDOOR_CARDS: ExploreCardDefV2[] = [
     tags: ['莉娜'],
     weight: 10,
     onceFlag: 'lina_event_outskirts_done',
+    condition: { requiresFlag: 'lina_known' },
+    harvestKey: 'os_herbs_ready_day',
     title: '花坛边采草的莉娜',
     body: '雾气贴着侧门外的花坛打转，一个熟悉的人影正猫着腰在砖缝边挑净化草。听见脚步声，莉娜吓得一缩脖子，看清是你后才长长松了口气。',
     choices: [
       {
         id: 'keep_watch',
         label: '帮她盯风，一起把这片采完',
-        previewTags: [T, G],
+        previewTags: [T, G, NEXT_DAY],
         effects: {
+          regrowDays: 1,
           resultText: '你站在风口处留神着雾里的动静，莉娜手脚麻利地把草药收好，分了一半塞进你手里。「下次出来记得喊我一声，两个人总归照应得上。」她冲你摆摆手，语气亲近了不少。',
           loot: [{ itemId: 'herb', count: 2 }],
           npcAttitude: { npcId: 'lina', delta: 5 },
@@ -798,8 +897,9 @@ export const OUTDOOR_CARDS: ExploreCardDefV2[] = [
       {
         id: 'send_back',
         label: '催她退回门边，剩下的交给你',
-        previewTags: [T, G],
+        previewTags: [T, G, NEXT_DAY],
         effects: {
+          regrowDays: 1,
           resultText: '莉娜原本还想逞强，听你把话说得干脆，最后乖乖退到了侧门灯影里等你。「行吧，算我听你的。」等她看着你平安回来，脸上绷着的神情彻底散开了。',
           loot: [{ itemId: 'herb', count: 1 }, { itemId: 'stone_shard', count: 1 }],
           npcAttitude: { npcId: 'lina', delta: 4 },

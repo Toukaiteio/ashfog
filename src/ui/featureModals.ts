@@ -1,5 +1,6 @@
 import type { GameEngine } from '../core/GameEngine';
-import { refreshNpcDynamic, openOldParcel, acceptBulletinNote } from '../core/systems/npcEco';
+import { refreshNpcDynamic, acceptBulletinNote } from '../core/systems/npcEco';
+import { isLinaBarterCostDoubled } from '../core/systems/linaBarter';
 import { GameEngine as EngineClass } from '../core/GameEngine';
 import type { Command } from '../core/types';
 import type { ModalHost } from './Modals';
@@ -8,10 +9,12 @@ import { renderInlineRichHtml } from './richInlineHtml';
 import {
   NOAH_BAG_ITEM_ID,
   bagContentsUsed,
+  getItemDisplayDesc,
   getItemDisplayName,
   isNoahBagEquipped,
   mainPackUsedSlots,
 } from '../core/equipment';
+import { getEnumerableGiftTargets, isGiftableItem } from '../core/gifts';
 import {
   getEffectiveBagStacks,
   getEffectiveInventoryStacks,
@@ -455,6 +458,8 @@ export function buildBarterView(engine: GameEngine): { summaryText: string; card
     noteKey?: string;
   }>;
 
+  const doubled = isLinaBarterCostDoubled(s);
+
   const summaryText =
     reg.t('equipment.ui.barter_holdings') +
     [...new Set(trades.map((t) => t.costItem))]
@@ -463,13 +468,14 @@ export function buildBarterView(engine: GameEngine): { summaryText: string; card
 
   const cardsHtml = trades
     .map((t) => {
+      const costCount = t.costCount * (doubled ? 2 : 1);
       const costName = reg.t(reg.items.get(t.costItem).nameKey);
       const gainDef = reg.items.get(t.gainItem);
       const gainName = reg.t(gainDef.nameKey);
       const gainDesc = reg.t(gainDef.descKey);
       const soldOut = !!t.limitFlag && s.player.flags[t.limitFlag] === true;
       const have = s.inventory[t.costItem] ?? 0;
-      const enough = have >= t.costCount;
+      const enough = have >= costCount;
       const gainRarity = itemRarityOf(engine, s, t.gainItem);
       const limitTag = t.limitFlag
         ? `<span class="barter-limit-tag">[${escapeHtml(soldOut ? reg.t('equipment.ui.barter_sold_out') : reg.t('equipment.ui.barter_limit_once'))}]</span>`
@@ -489,7 +495,7 @@ export function buildBarterView(engine: GameEngine): { summaryText: string; card
           ${t.noteKey ? `<div class="barter-card-note">${renderInlineRichHtml(reg, reg.t(t.noteKey), false)}</div>` : ''}
         </div>
         <div class="barter-card-foot">
-          <span class="barter-cost${enough ? ' is-enough' : ' is-short'}">${escapeHtml(costName)} <span class="barter-cost-have">${have}</span>/${t.costCount}</span>
+          <span class="barter-cost${enough ? ' is-enough' : ' is-short'}">${escapeHtml(costName)} <span class="barter-cost-have">${have}</span>/${costCount}</span>
           <button type="button" class="barter-swap-btn" data-trade-id="${escapeHtml(t.id)}" ${enough && !soldOut ? '' : 'disabled'}>${escapeHtml(btnLabel)}</button>
         </div>
       </article>`;
@@ -500,163 +506,80 @@ export function buildBarterView(engine: GameEngine): { summaryText: string; card
 }
 
 
-/** 莉娜动态急需与轮换货架补充视图（零边框暖沙急需标签） */
-export function buildLinaDynamicView(engine: GameEngine): { html: string; tradeIds: string[] } {
-  const reg = engine.reg;
-  const s = engine.store.getState();
-  refreshNpcDynamic(engine);
-  const dyn = engine.store.getState().npcDynamic;
-  const demands = dyn.linaDemandIds;
-  const offers = dyn.linaOfferIds.filter((id) => reg.items.tryGet(id));
-  if (offers.length === 0) return { html: '', tradeIds: [] };
 
-  const trades: Array<{ id: string; costItem: string; costCount: number; gainItem: string; gainCount: number }> = [];
-  offers.forEach((itemId, idx) => {
-    const itemDef = reg.items.get(itemId);
-    const weightCost = Math.max(1, Math.round((itemDef.weight || 0.2) * 2));
-    // 找一个玩家容易持有的兑换材料：魔石碎屑/碎布料/干粮
-    const costCandidates = ['stone_shard', 'mat_cloth', 'mat_tape', 'rations', 'mat_dust'];
-    const costItem = costCandidates[(idx + itemId.length) % costCandidates.length];
-    const demanded = demands.includes(costItem);
-    const baseCount = Math.max(1, Math.min(3, Math.ceil(weightCost + itemDef.rarity.length / 5)));
-    const costCount = demanded ? Math.max(1, Math.ceil(baseCount * 0.62)) : baseCount;
-    trades.push({ id: `lina_dyn_${idx}_${itemId}`, costItem, costCount, gainItem: itemId, gainCount: itemId === 'parcel_old' ? 1 : itemId === 'mat_cloth' || itemId === 'mat_tape' ? 2 : 1 });
-  });
-
-  const demandNames = demands.map((id) => escapeHtml(reg.t(reg.items.get(id).nameKey))).join(' · ');
-  const cardsHtml = trades
-    .map((t) => {
-      const have = s.inventory[t.costItem] ?? 0;
-      const enough = have >= t.costCount;
-      const costName = reg.t(reg.items.get(t.costItem).nameKey);
-      const gainItem = reg.items.get(t.gainItem);
-      const isDemandedGain = demands.includes(t.costItem);
-      const urgentTag = isDemandedGain ? '<span class="barter-urgent-tag">急需 · 1.6x</span>' : '';
-      return `<article class="barter-card barter-card-flat" data-rarity="${gainItem.rarity}">
-        <div class="barter-card-body">
-          <div class="barter-card-head">
-            <span class="barter-gain-name">${escapeHtml(reg.t(gainItem.nameKey))}</span>
-            <span class="barter-gain-count">×${t.gainCount}</span>
-          </div>
-          <div class="barter-card-desc">${escapeHtml(reg.t(gainItem.descKey))}</div>
-        </div>
-        <div class="barter-card-foot">
-          <span class="barter-cost${enough ? ' is-enough' : ' is-short'}">${urgentTag}${escapeHtml(costName)} <span class="barter-cost-have">${have}</span>/${t.costCount}</span>
-          <button type="button" class="barter-swap-btn" data-lina-trade="${escapeHtml(t.id)}" ${enough ? '' : 'disabled'}>${enough ? '交换' : '不足'}</button>
-        </div>
-      </article>`;
-    })
-    .join('');
-
-  const parcelCount = s.inventory.parcel_old ?? 0;
-  return {
-    html: `
-      <div class="barter-dyn-section">
-        <div class="barter-dyn-head">
-          <span>莉娜今日轮换货架</span>
-          <span class="barter-dyn-demand">今日急需：${demandNames || '暂无'}</span>
-        </div>
-        <div class="barter-grid">${cardsHtml}</div>
-        <div class="barter-parcel-row">
-          <span>旧快递包裹：${parcelCount} 个（可拆出物资、布料或灾变残页）</span>
-          <button type="button" class="hc-btn is-small" data-open-parcel="1" ${parcelCount > 0 ? '' : 'disabled'}>拆开一个</button>
-        </div>
-      </div>
-    `,
-    tradeIds: trades.map((t) => `${t.id}|${t.costItem}|${t.costCount}|${t.gainItem}|${t.gainCount}`),
-  };
-}
-
-
-function buildLinaDynamicViewWithItems(engine: GameEngine, gainItem: string, idx: number): { costItem: string; costCount: number; gainItem: string; gainCount: number } | null {
-  const s = engine.store.getState();
-  const reg = engine.reg;
-  const itemDef = reg.items.tryGet(gainItem);
-  if (!itemDef) return null;
-  const weightCost = Math.max(1, Math.round((itemDef.weight || 0.2) * 2));
-  const costCandidates = ['stone_shard', 'mat_cloth', 'mat_tape', 'rations', 'mat_dust'];
-  const costItem = costCandidates[(idx + gainItem.length) % costCandidates.length];
-  const demanded = s.npcDynamic.linaDemandIds.includes(costItem);
-  const baseCount = Math.max(1, Math.min(3, Math.ceil(weightCost + itemDef.rarity.length / 5)));
-  const costCount = demanded ? Math.max(1, Math.ceil(baseCount * 0.62)) : baseCount;
-  const gainCount = gainItem === 'parcel_old' ? 1 : gainItem === 'mat_cloth' || gainItem === 'mat_tape' ? 2 : 1;
-  return { costItem, costCount, gainItem, gainCount };
-}
-
-/** 莉娜以物易物弹窗：2 列扁平货架卡片 + 顶部持有材料汇总条 */
-export function openBarterModal(host: ModalHost, engine: GameEngine): void {
-  host.openModal((body, close) => {
-    const reg = engine.reg;
-    const render = () => {
-      const { summaryText, cardsHtml } = buildBarterView(engine);
-
-      body.innerHTML = `
-        <div class="modal-head">
-          <h2>${escapeHtml(reg.t('npc.hall.lina.barter'))}</h2>
-          <button type="button" class="link-btn" data-close="1">${escapeHtml(reg.t('ui.menu.close'))}</button>
-        </div>
-        <div class="barter-holdings">${escapeHtml(summaryText)}</div>
-        <div class="barter-grid">${cardsHtml}</div>
-        <div id="lina-dyn-slot">${buildLinaDynamicView(engine).html}</div>`;
-
-      body.querySelector('[data-close]')?.addEventListener('click', close);
-      body.querySelectorAll<HTMLButtonElement>('[data-lina-trade]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const id = btn.dataset.linaTrade!;
-          const idx = Number(id.split('_')[2]);
-          const itemId = id.split('_').slice(3).join('_');
-          const dynInfo = buildLinaDynamicViewWithItems(engine, itemId, idx);
-          if (dynInfo && (engine.store.getState().inventory[dynInfo.costItem] ?? 0) >= dynInfo.costCount) {
-            engine.effects.dispatch([
-              { type: 'removeItem', itemId: dynInfo.costItem, count: dynInfo.costCount },
-              { type: 'addItem', itemId: dynInfo.gainItem, count: dynInfo.gainCount },
-              { type: 'modifyNpcAttitude', npcId: 'lina', delta: 1, source: 'lina_barter' },
-            ]);
-            engine.bus.emit('BARTER_VIEW_REFRESH', {});
-            render();
-          }
-        });
-      });
-      body.querySelector('[data-open-parcel]')?.addEventListener('click', () => {
-        openOldParcel(engine);
-        render();
-      });
-      body.querySelectorAll<HTMLButtonElement>('.barter-swap-btn').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          if (btn.disabled) return;
-          engine.dispatch({ type: 'BARTER_ITEM', tradeId: btn.dataset.tradeId! });
-          render();
-        });
-      });
-    };
-    render();
-  });
-}
-
-/** 赠送礼物弹窗：列出背包中可赠送物品（草莓牛奶、系着丝带的服装礼盒等） */
+/** 赠送礼物弹窗：列出背包中可赠送物品，选择后按当前区域与状态枚举可选对象 */
 export function openGiftModal(host: ModalHost, engine: GameEngine): void {
   host.openModal((body, close) => {
     const reg = engine.reg;
+    let selectedItemId: string | null = null;
+
     const render = () => {
       const s = engine.store.getState();
+
+      if (selectedItemId) {
+        const item = reg.items.tryGet(selectedItemId);
+        if (!item || (s.inventory[selectedItemId] ?? 0) <= 0) {
+          selectedItemId = null;
+        } else {
+          const itemName = getItemDisplayName(reg, s, selectedItemId);
+          const itemDesc = getItemDisplayDesc(reg, s, selectedItemId);
+          const targets = getEnumerableGiftTargets(s, reg, item);
+          const targetRows =
+            targets
+              .map(
+                (t) => `<button type="button" class="gift-target-btn" data-gift-target="${escapeHtml(t.npcId)}">
+                  <span class="gift-target-name">${escapeHtml(t.name)}</span>
+                </button>`,
+              )
+              .join('') || `<div class="storage-empty">${escapeHtml(reg.t('equipment.gift.no_targets'))}</div>`;
+
+          body.innerHTML = `
+            <div class="modal-head">
+              <h2>${escapeHtml(reg.t('equipment.gift.select_target'))}</h2>
+              <button type="button" class="link-btn" data-back="1">${escapeHtml(reg.t('equipment.gift.back'))}</button>
+            </div>
+            <div class="gift-picked-item">
+              <div class="gift-row-name">${escapeHtml(itemName)}</div>
+              ${itemDesc ? `<p class="gift-row-desc">${escapeHtml(itemDesc)}</p>` : ''}
+            </div>
+            <div class="gift-target-list">${targetRows}</div>`;
+
+          body.querySelector('[data-back]')?.addEventListener('click', () => {
+            selectedItemId = null;
+            render();
+          });
+          body.querySelectorAll<HTMLButtonElement>('[data-gift-target]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              const targetNpcId = btn.dataset.giftTarget!;
+              engine.dispatch({ type: 'GIVE_GIFT', itemId: selectedItemId!, targetNpcId });
+              close();
+            });
+          });
+          return;
+        }
+      }
+
       const entries = Object.entries(s.inventory ?? {})
         .filter(([, n]) => n > 0)
-        .filter(([id]) => {
-          const item = reg.items.tryGet(id);
-          return item && ((item.tags ?? []).includes('giftable') || id === 'item_wrapped_dress_box');
-        })
+        .filter(([id]) => isGiftableItem(reg.items.tryGet(id)))
         .sort(([a], [b]) => a.localeCompare(b));
 
       const rows = entries
         .map(([id, n]) => {
+          const item = reg.items.get(id);
           const name = getItemDisplayName(reg, s, id);
+          const desc = getItemDisplayDesc(reg, s, id);
           const rarity = itemRarityOf(engine, s, id);
+          const targets = getEnumerableGiftTargets(s, reg, item);
           return `<div class="gift-row" ${rarityAttr(rarity)} data-item-id="${escapeHtml(id)}">
             <div class="gift-row-text">
-              <span class="gift-row-name">${escapeHtml(name)}</span>
-              <span class="gift-row-meta"><span class="storage-count">×${n}</span></span>
+              <div class="gift-row-head">
+                <span class="gift-row-name">${escapeHtml(name)}</span>
+                <span class="storage-count">×${n}</span>
+              </div>
+              ${desc ? `<p class="gift-row-desc">${escapeHtml(desc)}</p>` : ''}
             </div>
-            <button type="button" class="choice-row gift-give-btn" data-gift-item="${escapeHtml(id)}">
+            <button type="button" class="choice-row gift-give-btn" data-gift-item="${escapeHtml(id)}" ${targets.length > 0 ? '' : 'disabled'}>
               <span class="choice-label">${escapeHtml(reg.t('equipment.gift.give'))}</span>
             </button>
           </div>`;
@@ -673,10 +596,8 @@ export function openGiftModal(host: ModalHost, engine: GameEngine): void {
       body.querySelector('[data-close]')?.addEventListener('click', close);
       body.querySelectorAll<HTMLButtonElement>('.gift-give-btn').forEach((btn) => {
         btn.addEventListener('click', () => {
-          const itemId = btn.dataset.giftItem!;
-          engine.dispatch({ type: 'GIVE_GIFT', itemId });
-          if (itemId === 'item_wrapped_dress_box') close();
-          else render();
+          selectedItemId = btn.dataset.giftItem!;
+          render();
         });
       });
     };

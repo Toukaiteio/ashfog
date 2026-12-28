@@ -1,15 +1,66 @@
 import type { GameEngine } from '../core/GameEngine';
-import type { CombatState } from '../core/combat';
+import { COAT_BROKEN_THRESHOLD, STAGGER_DAMAGE_BONUS, type CombatState } from '../core/combat';
+import type { Command } from '../core/types';
 import { ARCHETYPE_SPELLS } from '../core/systems/config';
 import { regionMetaById, regionMetaByNodeId } from '../core/systems/config';
-import type { ExploreChoiceDef } from '../core/systems/config';
+import type { ExploreCardDefV2, ExploreChoiceDef } from '../core/systems/config';
+import type { ExploreDeckStateV2 } from '../core/systems/deckEngineV2';
 import { effectiveSpellMpCost } from '../core/systems/deckEngineV2';
 import { analysisLevel } from '../core/systems/npcEco';
+import { CHOICE_NEXT_SHARDS_SVG } from './icons';
 import { escapeHtml } from './Modals';
 import { renderInlineRichHtml } from './richInlineHtml';
 import { getItemDisplayName } from '../core/equipment';
+import { getPartyManaCostMultiplier } from '../core/party';
 
 const SWAP_OUT_MS = 140;
+const REGION_STAT_ORDER = ['hp', 'aether', 'corruption', 'hunger', 'thirst', 'nutrition', 'outerwear'] as const;
+const COMBAT_STATS = ['hp', 'aether'] as const;
+
+type CombatStat = typeof COMBAT_STATS[number];
+type CombatCommand = Extract<Command, { type: 'COMBAT_ACTION' | 'COMBAT_SUPPORT' | 'COMBAT_COVER' }>;
+type CombatMenu = 'item' | 'support';
+type CombatTag = { text: string; tone?: 'gain' | 'loss' | 'mana' };
+
+interface CombatRow {
+  command: CombatCommand;
+  label: string;
+  tags: CombatTag[];
+  disabled?: boolean;
+}
+
+interface CombatActionFeedback {
+  enemyHit: boolean;
+  cues: Set<string>;
+  stats: Array<{ stat: CombatStat; delta: number }>;
+}
+
+function afterChoicePress(btn: HTMLButtonElement, submit: () => void): void {
+  const press = btn.getAnimations?.().find((a) => 'animationName' in a && a.animationName === 'choice-press');
+  if (press) void press.finished.then(submit, submit);
+  else submit();
+}
+
+function setText(el: Element | null, text: string): void {
+  if (el && el.textContent !== text) el.textContent = text;
+}
+
+function regionHintClass(label: string, tone: string): string {
+  if (label === '污染 ↑' || label === '生命 ↓' || label === '耐久 ↓' || label === '鞋子耐久 ↓') return 'meta-danger';
+  if (label === '可能遇敌' || label === '贴身战斗' || label === '战斗' || label === '负重 ↑' || label === '风险') return 'meta-warn';
+  if (tone === 'good' || (label.includes('↓') && label.startsWith('污染')) || label.includes('专属') || label.includes('雾青') || label.includes('诺亚')) return 'sc-meta-good';
+  return 'meta-neutral';
+}
+
+function unsignedNumber(value: number): string {
+  const rounded = Math.round(value * 1000) / 1000;
+  if (Number.isInteger(rounded)) return String(Math.abs(rounded));
+  return String(Math.abs(rounded)).replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '');
+}
+
+function signedNumber(value: number): string {
+  return `${value > 0 ? '+' : '−'}${unsignedNumber(value)}`;
+}
 
 function hintClass(label: string, tone: string): string {
   if (label === '污染 ↑' || label === '生命 ↓' || label === '耐久 ↓' || label === '鞋子耐久 ↓') return 'is-loss';
@@ -20,8 +71,8 @@ function hintClass(label: string, tone: string): string {
 }
 
 /**
- * 统一单卡事件舞台（批次重构版）：
- * - 探索、卡内无缝战斗、结算共用同一张 L2 卡片（max-width: 500px，零边框）
+ * 统一单卡事件舞台：
+ * - 区域探索和遭遇战直接铺进中栏；驻地与撤离剧情卡沿用紧凑舞台
  * - 支持全部 12 个探索区（6 室内 + 6 室外）、驻地突发卡、结界征兆与撤离冲散 4 连卡
  * - 主战指令 ≤4 条：普通攻击 + 已装配主动术式（1~2）+ 防御蓄力
  * - 魔物解析 Lv0 隐藏精确血量/破绽与伤害预告，Lv1 开放血量/破绽，Lv2 开放精确伤害
@@ -29,26 +80,22 @@ function hintClass(label: string, tone: string): string {
 export class SingleCardStage {
   private root: HTMLElement | null = null;
   private lastSig = '';
+  private lastRegionTopSig = '';
+  private lastRegionBodySig = '';
   private swapTimer: number | null = null;
-  private floatTimers: number[] = [];
+  private combatMenu: CombatMenu | null = null;
+  private combatFeedback: CombatActionFeedback | null = null;
+  private pressedCombatButton: HTMLButtonElement | null = null;
   private keyHandler: ((ev: KeyboardEvent) => void) | null = null;
+  private outsideTipHandler: ((ev: PointerEvent) => void) | null = null;
   private marqueeRaf: number | null = null;
-  private onItemClick: ((itemId: string) => void) | null = null;
+  private onItemClick: ((itemId: string, anchor: HTMLElement) => void) | null = null;
 
-  constructor(private readonly engine: GameEngine) {
-    this.engine.bus.on('COMBAT_FEEDBACK', (p) => this.playFeedback(p));
-    this.engine.bus.on('COMBAT_ENDED', () => {
-      this.lastSig = '';
-    });
-    this.engine.bus.on('EXPLORE_CARD_ADVANCED', () => {
-      this.lastSig = '';
-    });
-    this.engine.bus.on('EXPLORE_CARD_RESOLVED', () => {
-      this.lastSig = '';
-    });
-  }
+  private readonly unsubBus: Array<() => void> = [];
 
-  setItemClickHandler(fn: (itemId: string) => void): void {
+  constructor(private readonly engine: GameEngine, private readonly openCraft?: () => void) {}
+
+  setItemClickHandler(fn: (itemId: string, anchor: HTMLElement) => void): void {
     this.onItemClick = fn;
   }
 
@@ -66,19 +113,49 @@ export class SingleCardStage {
     this.root = el;
     this.lastSig = '';
     this.bindKeys();
+    if (this.outsideTipHandler) document.removeEventListener('pointerdown', this.outsideTipHandler, true);
+    this.outsideTipHandler = (ev: PointerEvent) => {
+      const target = ev.target as HTMLElement | null;
+      if (!target?.closest('.sc-item-chip, .sc-region-item')) this.hideItemTooltip();
+    };
+    document.addEventListener('pointerdown', this.outsideTipHandler, true);
+    const invalidate = () => { this.lastSig = ''; };
+    this.unsubBus.push(
+      // 战斗事件负责命中和特殊提示；数值用实际变化，避免法术漏报、受击重复飘字。
+      this.engine.bus.on('COMBAT_FEEDBACK', ({ shake, float }) => {
+        if (!this.combatFeedback || shake !== 'enemy') return;
+        this.combatFeedback.enemyHit = true;
+        if (float && !/^[-−+]?\d/.test(float)) this.combatFeedback.cues.add(float);
+      }),
+      this.engine.bus.on('STAT_CHANGED', ({ stat, delta }) => {
+        if (delta && (stat === 'hp' || stat === 'aether')) this.combatFeedback?.stats.push({ stat, delta });
+      }),
+      this.engine.bus.on('COMBAT_ENDED', invalidate),
+      this.engine.bus.on('EXPLORE_CARD_ADVANCED', invalidate),
+      this.engine.bus.on('EXPLORE_CARD_RESOLVED', invalidate),
+    );
   }
 
   unmount(): void {
+    for (const unsub of this.unsubBus.splice(0)) unsub();
     this.root?.remove();
     this.root = null;
     this.lastSig = '';
+    this.lastRegionTopSig = '';
+    this.lastRegionBodySig = '';
+    this.hideItemTooltip();
     if (this.keyHandler) {
       document.removeEventListener('keydown', this.keyHandler);
       this.keyHandler = null;
     }
+    if (this.outsideTipHandler) {
+      document.removeEventListener('pointerdown', this.outsideTipHandler, true);
+      this.outsideTipHandler = null;
+    }
     if (this.swapTimer !== null) window.clearTimeout(this.swapTimer);
-    this.floatTimers.forEach((t) => window.clearTimeout(t));
-    this.floatTimers = [];
+    this.combatMenu = null;
+    this.combatFeedback = null;
+    this.pressedCombatButton = null;
     this.stopMarquee();
   }
 
@@ -123,23 +200,75 @@ export class SingleCardStage {
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
       const s = this.engine.store.getState();
       if (s.combat) {
-        const cmds = this.combatCommandOrder();
-        const idx = ['1', '2', '3', '4'].indexOf(ev.key);
-        if (idx >= 0 && cmds[idx]) {
-          const c = cmds[idx];
-          ev.preventDefault();
-          this.runCombatCommand(c.kind, c.spellId);
-          return;
+        if (this.root.closest('[hidden]') || target?.isContentEditable || target?.closest('select')) return;
+        const numberKey = /^[1-9]$/.test(ev.key);
+        const activate = ev.key === ' ' || ev.key === 'Enter';
+        const closeMenu = ev.key === 'Escape' && this.combatMenu;
+        if (!numberKey && !activate && !closeMenu) return;
+        if (activate && (!(target instanceof HTMLButtonElement) || !this.root.contains(target))) return;
+        ev.stopPropagation();
+        if (ev.isComposing || ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
+        ev.preventDefault();
+        if (ev.repeat || this.pressedCombatButton) return;
+        if (closeMenu) {
+          const toggle = this.root.querySelector<HTMLButtonElement>('[data-sc-aux][aria-expanded="true"]');
+          toggle?.click();
+          toggle?.focus();
+        } else if (numberKey) {
+          this.root.querySelectorAll<HTMLButtonElement>('.sc-commands .sc-cmd')[Number(ev.key) - 1]?.click();
+        } else if (target instanceof HTMLButtonElement) {
+          target.click();
         }
         return;
       }
       const st = s.exploreDeckV2;
       if (!st) return;
+      if (st.mode === 'region') {
+        if (ev.isComposing || ev.altKey || ev.ctrlKey || ev.metaKey) return;
+        const numberKey = /^[1-4]$/.test(ev.key);
+        const activate = ev.key === ' ' || ev.key === 'Enter';
+        if (!numberKey && !activate) return;
+        if (activate && target instanceof HTMLButtonElement && !this.root.contains(target)) return;
+        // 同一按键不再传给底层对话，长按也不跨过结算页。
+        ev.stopPropagation();
+        ev.preventDefault();
+        if (ev.repeat) return;
+        if (numberKey) {
+          this.root.querySelectorAll<HTMLButtonElement>('.sc-region-choice')[Number(ev.key) - 1]?.click();
+        } else if (target instanceof HTMLButtonElement) {
+          target.click();
+        } else {
+          this.root.querySelector<HTMLButtonElement>('[data-sc-advance]')?.click();
+        }
+        return;
+      }
       if (st.resultText || !st.currentCardId) {
         if (ev.key === ' ' || ev.key === 'Enter') {
+          const insideButton = target instanceof HTMLButtonElement && this.root.contains(target);
+          if (insideButton) {
+            const item = target.closest<HTMLElement>('[data-sc-item-chip]');
+            if (item) {
+              if (ev.key === ' ') {
+                ev.preventDefault();
+                item.click();
+              }
+              return;
+            }
+            ev.preventDefault();
+            this.advanceOrExit();
+            return;
+          }
+          if (target instanceof HTMLButtonElement) return;
           ev.preventDefault();
           this.advanceOrExit();
           return;
+        }
+        return;
+      }
+      if (ev.key === ' ' || ev.key === 'Enter') {
+        if (target instanceof HTMLButtonElement && this.root.contains(target)) {
+          ev.preventDefault();
+          target.click();
         }
         return;
       }
@@ -153,32 +282,42 @@ export class SingleCardStage {
     document.addEventListener('keydown', this.keyHandler);
   }
 
-  private playFeedback(p: { shake?: 'enemy' | 'player'; float?: string }): void {
-    if (!this.root) return;
-    if (p.shake) {
-      const zone = this.root.querySelector(p.shake === 'enemy' ? '.sc-enemy-zone' : '.sc-player-zone');
-      if (zone) {
-        zone.classList.remove('is-hit');
-        void (zone as HTMLElement).offsetWidth;
-        zone.classList.add('is-hit');
-        window.setTimeout(() => zone.classList.remove('is-hit'), 200);
-      }
-    }
-    if (p.float) {
-      const anchor = this.root.querySelector('.sc-enemy-zone');
-      if (anchor) {
-        const f = document.createElement('span');
-        f.className = 'sc-float';
-        f.textContent = p.float;
-        anchor.appendChild(f);
-        this.floatTimers.push(window.setTimeout(() => f.remove(), 580));
-      }
+  private playFeedback(feedback: CombatActionFeedback, enemyLoss: number): void {
+    const shell = this.root?.querySelector<HTMLElement>('.sc-combat-shell');
+    if (!shell || document.documentElement.dataset.motion === 'off' || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const hit = (zone: HTMLElement, delay: number) => {
+      zone.style.setProperty('--hit-delay', `${delay}ms`);
+      zone.classList.remove('is-hit');
+      void zone.offsetWidth;
+      zone.classList.add('is-hit');
+    };
+    const float = (zone: HTMLElement, text: string, tone: string, delay: number) => {
+      const el = document.createElement('span');
+      el.className = `sc-float is-${tone}`;
+      el.textContent = text;
+      el.style.animationDelay = `${delay}ms`;
+      zone.querySelector('.sc-floats')!.appendChild(el);
+      el.addEventListener('animationend', () => el.remove(), { once: true });
+      el.addEventListener('animationcancel', () => el.remove(), { once: true });
+    };
+    const enemy = shell.querySelector<HTMLElement>('.sc-enemy-vitals')!;
+    if (feedback.enemyHit || enemyLoss > 0) hit(enemy, 0);
+    if (enemyLoss > 0) float(enemy, signedNumber(-enemyLoss), 'loss', 0);
+    if (feedback.cues.size) float(enemy, [...feedback.cues].join(' · '), 'cue', enemyLoss > 0 ? 90 : 0);
+    let hpDelay = feedback.enemyHit ? 100 : 0;
+    for (const { stat, delta } of feedback.stats) {
+      const zone = shell.querySelector<HTMLElement>(`[data-sc-stat="${stat}"]`)!;
+      const delay = stat === 'hp' ? hpDelay : 0;
+      if (stat === 'hp' && delta < 0) hit(zone, delay);
+      float(zone, signedNumber(delta), stat === 'aether' ? 'mana' : delta > 0 ? 'gain' : 'loss', delay);
+      if (stat === 'hp') hpDelay += 110;
     }
   }
 
   private swapContent(html: string): void {
     const root = this.root;
     if (!root) return;
+    this.hideItemTooltip();
     const inner = root.querySelector('.sc-card') as HTMLElement | null;
     if (inner && this.lastSig !== '' && inner.innerHTML.length !== html.length + 80) {
       inner.classList.add('is-swap-out');
@@ -195,26 +334,50 @@ export class SingleCardStage {
   }
 
   render(): void {
-    if (!this.root) return;
+    // 一次指令可能先后触发生命、装备、意图等多次更新，只绘制结算后的完整回合。
+    if (!this.root || this.combatFeedback) return;
     const active = this.stageActive();
+    const s = this.engine.store.getState();
     this.root.hidden = !active;
+    if (!s.combat && this.root.classList.contains('is-combat')) {
+      this.root.classList.remove('is-combat');
+      this.root.replaceChildren();
+      this.combatMenu = null;
+      this.pressedCombatButton = null;
+      this.lastSig = '';
+    }
     if (!active) {
       if (this.root.innerHTML !== '') this.root.innerHTML = '';
+      this.root.classList.remove('is-region');
       this.lastSig = '';
+      this.lastRegionTopSig = '';
+      this.lastRegionBodySig = '';
+      this.hideItemTooltip();
       return;
     }
 
-    const s = this.engine.store.getState();
     const st = s.exploreDeckV2;
     const reg = this.engine.reg;
+    const regionMode = Boolean(!s.combat && st && st.mode === 'region');
+    const hadRegion = this.root.classList.contains('is-region');
+    this.root.classList.toggle('is-region', regionMode);
+    if (!regionMode) {
+      if (hadRegion || this.root.querySelector('.sc-region-shell')) {
+        if (this.root.querySelector('.sc-region-shell')) this.root.innerHTML = '';
+        this.lastSig = '';
+        this.hideItemTooltip();
+      }
+      this.lastRegionTopSig = '';
+      this.lastRegionBodySig = '';
+    }
 
     if (s.combat) {
-      const html = this.wrapFrame(this.combatCardHtml(s.combat), '遭遇', 100);
-      const sig = 'combat:' + s.combat.round + ':' + JSON.stringify([s.combat.hp, s.combat.poise, s.combat.distance, s.combat.intent?.kind, s.combat.intent?.damage, s.stats.hp, s.stats.aether, s.stats.corruption, s.combat.log.length, s.combat.staggered, s.combat.noahSupportCooldown, s.equipment.outerwear?.durability]);
-      if (sig !== this.lastSig) {
-        this.lastSig = sig;
-        this.swapContent(html);
-      }
+      this.renderCombat(this.root, s.combat);
+      return;
+    }
+
+    if (regionMode && st) {
+      this.renderRegion(st);
       return;
     }
 
@@ -223,7 +386,7 @@ export class SingleCardStage {
       ? (st.currentCardId ? (reg.nodes.tryGet(s.locationId)?.titleKey ? reg.t(reg.nodes.get(s.locationId).titleKey) : '撤离途中') : '撤离途中')
       : meta?.name ?? (st?.mode === 'foothold' ? (s.locationId === 'exile_drain_room' ? '旧排水石室 · 临时死角' : '宿舍落脚点') : s.locationId);
 
-    // 卡堆耗尽（region 模式）
+    // 卡堆耗尽（非区域模式）
     if (st && !st.currentCardId && !st.resultText) {
       const exp = st.regionId ? (s.regionIntel[st.regionId]?.exploration ?? 0) : 100;
       const text = exp >= 100 ? (st.regionId.length % 2 === 0 ? '这里已经没有什么东西了。' : '能翻的地方都已经翻完了。') : '这一趟翻找就到这里吧。能带走的都已经装进包里了。';
@@ -264,6 +427,213 @@ export class SingleCardStage {
       this.lastSig = sig;
       this.swapContent(html);
     }
+  }
+
+  private regionTotal(st: ExploreDeckStateV2): number {
+    const pending = !st.resultText && st.currentCardId ? 1 : 0;
+    return Math.max(st.total, st.done + st.queue.length + pending, st.done, 1);
+  }
+
+  private regionExp(st: ExploreDeckStateV2): number {
+    const raw = st.regionId ? (this.engine.store.getState().regionIntel[st.regionId]?.exploration ?? 0) : 0;
+    return Math.max(0, Math.min(100, Math.round(raw)));
+  }
+
+  private hideItemTooltip(): void {
+    const tip = document.getElementById('pack-tooltip');
+    if (tip) tip.hidden = true;
+  }
+
+  private renderRegion(st: ExploreDeckStateV2): void {
+    const root = this.root;
+    if (!root) return;
+    // 战斗退场时，旧舞台的延迟换卡不能再覆盖区域结算。
+    if (this.swapTimer !== null) {
+      window.clearTimeout(this.swapTimer);
+      this.swapTimer = null;
+    }
+    let top = root.querySelector<HTMLElement>('.sc-region-top');
+    if (!top) {
+      this.hideItemTooltip();
+      root.innerHTML = this.regionShellHtml();
+      top = root.querySelector<HTMLElement>('.sc-region-top')!;
+      this.bindActions(top);
+      this.lastRegionTopSig = '';
+      this.lastRegionBodySig = '';
+    } else if (st.actionStart && !st.resultText) {
+      // 一次行动会先后更新背包、探索度和结果，不用中间值重新展示选项。
+      return;
+    }
+
+    const isResult = Boolean(st.resultText);
+    const isFinish = !isResult && !st.currentCardId;
+    const exp = this.regionExp(st);
+    this.updateRegionTop(top, st, exp, !isFinish && !isResult);
+
+    const card = this.engine.deckEngineV2.currentCard();
+    const title = isFinish ? this.engine.reg.t('explore.deck.finished') : card?.title ?? '';
+    const bodyHtml = isFinish
+      ? this.regionFinishHtml(st, exp)
+      : isResult
+        ? this.regionResultHtml(st, card)
+        : card ? this.regionEventHtml(card) : '';
+    const sig = `${st.currentCardId}|${title}|${bodyHtml}`;
+    if (this.lastRegionBodySig === sig) return;
+    this.lastRegionBodySig = sig;
+    this.hideItemTooltip();
+    const body = root.querySelector<HTMLElement>('.sc-region-body')!;
+    body.classList.toggle('is-result', isResult);
+    body.classList.toggle('is-finish', isFinish);
+    const heading = body.querySelector<HTMLElement>('.sc-region-title')!;
+    if (heading.textContent !== title) heading.textContent = title;
+    const content = body.querySelector<HTMLElement>('.sc-region-content')!;
+    content.innerHTML = bodyHtml;
+    this.bindActions(content);
+  }
+
+  private regionShellHtml(): string {
+    const reg = this.engine.reg;
+    const run = escapeHtml(reg.t('explore.deck.run'));
+    return `<div class="sc-region-shell">
+      <div class="sc-region-top">
+        <div class="sc-region-run">
+          <span class="sc-region-runlabel">${run}</span>
+          <span class="sc-region-count"></span>
+          <span class="sc-region-segments" role="progressbar" aria-label="${run}" aria-valuemin="0"></span>
+        </div>
+        <div class="sc-region-meta">
+          <span class="sc-region-exp-inline"><span class="sc-region-exp-label">${escapeHtml(reg.t('explore.deck.region_progress'))}</span><span class="sc-region-exp-val"></span></span>
+          <button type="button" class="sc-retreat-btn sc-region-retreat" data-sc-retreat="1">${escapeHtml(reg.t('explore.deck.retreat'))}</button>
+        </div>
+      </div>
+      <div class="sc-region-body">
+        <h2 class="sc-region-title"></h2>
+        <div class="sc-region-content"></div>
+      </div>
+    </div>`;
+  }
+
+  private updateRegionTop(top: HTMLElement, st: ExploreDeckStateV2, exp: number, canRetreat: boolean): void {
+    const total = this.regionTotal(st);
+    const done = Math.min(st.done, total);
+    const sig = `${done}/${total}|${exp}|${canRetreat}`;
+    if (this.lastRegionTopSig === sig) return;
+    this.lastRegionTopSig = sig;
+    top.querySelector<HTMLElement>('.sc-region-count')!.textContent = `${done} / ${total}`;
+    top.querySelector<HTMLElement>('.sc-region-exp-val')!.textContent = `${exp}%`;
+    top.querySelector<HTMLButtonElement>('.sc-region-retreat')!.disabled = !canRetreat;
+
+    // 保留每一段，让当前段原位变为已完成；只有插入或移除事件才增减节点。
+    const bar = top.querySelector<HTMLElement>('.sc-region-segments')!;
+    bar.setAttribute('aria-valuemax', String(total));
+    bar.setAttribute('aria-valuenow', String(done));
+    while (bar.childElementCount > total) bar.lastElementChild!.remove();
+    if (bar.childElementCount < total) {
+      bar.insertAdjacentHTML('beforeend', '<span class="sc-region-segment" aria-hidden="true"></span>'.repeat(total - bar.childElementCount));
+    }
+    Array.from(bar.children).forEach((segment, idx) => {
+      segment.classList.toggle('is-done', idx < done);
+      segment.classList.toggle('is-current', idx === done && canRetreat);
+    });
+  }
+
+  private regionEventHtml(card: ExploreCardDefV2): string {
+    const rows = this.visibleChoices()
+      .map((c, idx) => {
+        const hints = c.previewTags
+          .map((p) => `<span class="choice-meta ${regionHintClass(p.label, p.tone)}">${escapeHtml(p.label)}</span>`)
+          .join('');
+        return `<button type="button" class="choice-row sc-region-choice" data-sc-choice="${escapeHtml(c.id)}" style="--opt-delay:${idx * 45}ms">
+          <span class="choice-sweep" aria-hidden="true"></span>
+          <span class="choice-main"><span class="choice-label">${c.condition ? '<span class="sc-excl-dot" aria-hidden="true"></span>' : ''}${escapeHtml(c.label)}</span></span>
+          ${hints ? `<span class="choice-tags">${hints}</span>` : ''}
+        </button>`;
+      })
+      .join('');
+    return `
+      <p class="sc-region-desc">${escapeHtml(card.body)}</p>
+      <div class="choice-stream sc-region-options is-revealed">${rows}</div>
+    `;
+  }
+
+  private regionContinueButton(label: string): string {
+    return `<button type="button" class="choice-row sc-region-continue" data-sc-advance="1" aria-keyshortcuts="Space Enter">
+      <span class="choice-sweep" aria-hidden="true"></span>
+      <span class="choice-main"><span class="choice-label">${escapeHtml(label)}</span></span>
+      <span class="choice-next" aria-hidden="true">${CHOICE_NEXT_SHARDS_SVG}</span>
+    </button>`;
+  }
+
+  private regionResultHtml(st: ExploreDeckStateV2, card: ExploreCardDefV2 | null): string {
+    const reg = this.engine.reg;
+    const result = st.actionResult;
+    const choiceLabel = result && card ? card.choices.find((c) => c.id === result.choiceId)?.label : undefined;
+    const minutes = Math.round(result?.minutes ?? 0);
+    const elapsed = minutes > 0
+      ? `<span class="sc-region-time">${choiceLabel ? '· ' : ''}${escapeHtml(reg.t('explore.deck.elapsed', { minutes }))}</span>`
+      : '';
+    const actionLine = choiceLabel || elapsed
+      ? `<div class="sc-region-action">${choiceLabel ? `<span>${escapeHtml(choiceLabel)}</span>` : ''}${elapsed}</div>`
+      : '';
+    const textHtml = st.resultText ? `<p class="sc-region-desc sc-region-result-text">${renderInlineRichHtml(reg, st.resultText, false)}</p>` : '';
+    const notesHtml = st.resultNotes.map((n) => `<div class="sc-region-note">${escapeHtml(n)}</div>`).join('');
+    return `${actionLine}${textHtml}${this.regionChangesHtml(st)}${notesHtml}${this.regionContinueButton(reg.t('explore.deck.next_event'))}`;
+  }
+
+  private regionChangeRow(label: string, values: string): string {
+    if (!values) return '';
+    return `<div class="sc-region-change-row"><span class="sc-region-change-label">${escapeHtml(label)}</span><div class="sc-region-change-values">${values}</div></div>`;
+  }
+
+  private regionChangesHtml(st: ExploreDeckStateV2): string {
+    const reg = this.engine.reg;
+    const state = this.engine.store.getState();
+    const result = st.actionResult;
+    const gains: string[] = [];
+    const costs: string[] = [];
+    const stats: string[] = [];
+    // 保留事件的物品顺序，补上被动和里程碑的实际变动。没有快照时只显示物品名。
+    const itemIds = new Set([...st.resultItems, ...Object.keys(result?.itemChanges ?? {})]);
+    for (const id of itemIds) {
+      const delta = result ? (result.itemChanges[id] ?? 0) : null;
+      if (delta === 0) continue;
+      const name = getItemDisplayName(reg, state, id);
+      const spent = delta !== null && delta < 0;
+      const count = delta === null ? '' : `<span class="sc-region-item-count">${spent ? '−' : '×'}${unsignedNumber(delta)}</span>`;
+      const item = `<button type="button" class="sc-region-item${spent ? ' is-loss' : ''}" data-sc-item-chip="${escapeHtml(id)}"><span class="sc-region-item-name">${escapeHtml(name)}</span>${count}</button>`;
+      (spent ? costs : gains).push(item);
+    }
+
+    for (const id of REGION_STAT_ORDER) {
+      const delta = result?.statChanges[id];
+      if (!delta) continue;
+      const beneficial = id === 'corruption' ? delta < 0 : delta > 0;
+      const def = reg.stats.tryGet(id);
+      const label = id === 'outerwear' ? reg.t('explore.deck.coat_durability') : def ? reg.t(def.shortKey) : id;
+      stats.push(`<span class="sc-region-stat ${beneficial ? 'is-gain' : 'is-loss'}"><span>${escapeHtml(label)}</span><span>${signedNumber(delta)}</span></span>`);
+    }
+    const progress = result && result.explorationAfter !== result.explorationBefore
+      ? `<span class="sc-region-exp-before">${Math.round(result.explorationBefore)}%</span><span class="sc-region-exp-arrow" aria-hidden="true">→</span><span class="sc-region-exp-after">${Math.round(result.explorationAfter)}%</span>`
+      : '';
+    const rows = [
+      this.regionChangeRow(reg.t('explore.deck.gained'), gains.join('')),
+      this.regionChangeRow(reg.t('explore.deck.spent'), costs.join('')),
+      this.regionChangeRow(reg.t('explore.deck.stat_changes'), stats.join('')),
+      this.regionChangeRow(reg.t('explore.deck.region_progress'), progress),
+    ].join('');
+    return rows ? `<div class="sc-region-changes">${rows}</div>` : '';
+  }
+
+  private regionFinishHtml(st: ExploreDeckStateV2, exp: number): string {
+    const reg = this.engine.reg;
+    const text = exp >= 100
+      ? reg.t(st.regionId.length % 2 === 0 ? 'explore.deck.end_even' : 'explore.deck.end_odd')
+      : reg.t('explore.deck.end_run');
+    return `<p class="sc-region-desc">${escapeHtml(text)}</p>
+      <div class="sc-region-changes">
+        ${this.regionChangeRow(reg.t('explore.deck.region_progress'), `<span class="sc-region-exp-after">${exp}%</span>`)}
+      </div>
+      ${this.regionContinueButton(reg.t('explore.deck.continue_btn'))}`;
   }
 
   private wrapFrame(innerHtml: string, leftLabel: string, progressPct: number, canRetreat = true): string {
@@ -337,163 +707,310 @@ export class SingleCardStage {
     `;
   }
 
-  private combatCardHtml(c: CombatState): string {
-    const s = this.engine.store.getState();
-    const entry = s.enemyAnalysis[c.enemyId];
-    const lv = analysisLevel(entry);
-    const hp = s.stats.hp ?? 100;
-    const aether = s.stats.aether ?? 0;
-    const pct = Math.max(0, Math.min(100, (c.hp / c.maxHp) * 100));
-    const noahCompanion = c.noahSupportCooldown >= 0;
-    const coatBroken = s.equipment?.outerwear && s.equipment.outerwear.durability <= 25;
-
-    const hpNumText = lv >= 1 ? `${c.hp} / ${c.maxHp}` : '??';
-    const poiseHtml = c.staggered
-      ? `<span class="sc-staggered">破防失衡 · 受伤 +30% · 撤退必成</span>`
-      : lv === 0
-        ? `<span class="sc-tension">破绽：${'◆'.repeat(Math.min(3, Math.ceil(c.maxPoise / 2)))}（未解析）</span>`
-        : Array.from({ length: c.maxPoise }).map((_, i) => `<span class="sc-poise-cell${i < c.poise ? ' is-full' : ''}"></span>`).join('');
-
-    const intent = c.intent;
-    let intentText = '';
-    const intentCls = intent?.kind === 'attack' || intent?.kind === 'charge' ? 'is-danger' : intent?.kind === 'approach' ? 'is-warm' : 'is-cool';
-    if (intent) {
-      const dmgPart = lv >= 2 || intent.kind === 'approach' || intent.kind === 'staggered' ? ` · 预计 ${intent.damage ?? 0} 伤` : ' · 伤害未明';
-      if (intent.kind === 'attack') intentText = `意图 · ${intent.label}${dmgPart}`;
-      else if (intent.kind === 'charge') intentText = `意图 · ${intent.label}${dmgPart} · 魔法可打断`;
-      else if (intent.kind === 'approach') intentText = `意图 · ${intent.label} · 切换为贴身`;
-      else intentText = '破防失衡 · 下回合无法行动';
-    }
-
-    const logHtml = c.log.slice(-2)
-      .map((line, idx, arr) => `<div class="sc-log-line${idx === arr.length - 1 ? ' is-latest' : ''}">${escapeHtml(line)}</div>`)
-      .join('');
-
-    const handId = s.equipment?.hand?.itemId ?? '';
-    const knockback = (handId === 'wooden_stick' || handId === 'reinforced_stick' || handId === 'glimmer_staff') && c.distance === 'close';
-
-    const cmdHtml = this.combatCommandOrder().map((cmd) => {
-      if (cmd.kind === 'attack') {
-        const dmgRange = handId === 'glimmer_staff' ? '17~22 伤' : handId === 'reinforced_stick' ? '14~18 伤' : handId === 'wooden_stick' ? '11~14 伤' : '8~11 伤';
-        return `<button type="button" class="sc-cmd" data-sc-cmd="attack">
-          <span class="sc-option-main"><span class="sc-option-label">普通攻击${knockback ? '<span class="sc-hint is-safe">击退</span>' : ''}${handId === 'glimmer_staff' ? '<span class="sc-hint is-safe">驱雾</span>' : ''}</span></span>
-          <span class="sc-cmd-num">${dmgRange} · 0 耗</span>
-        </button>`;
-      }
-      if (cmd.kind === 'spell' && cmd.spellId) {
-        const def = ARCHETYPE_SPELLS.find((d) => d.id === cmd.spellId)!;
-        const mpCost = effectiveSpellMpCost(s, def.mpCost);
-        const risky = c.distance === 'close' && !c.staggered && cmd.spellId !== 'radiant_ward';
-        const interrupt = c.intent?.kind === 'charge' && cmd.spellId === 'micro_bolt';
-        const extra = cmd.spellId === 'radiant_ward' ? '护幕减伤 · 清污染' : cmd.spellId === 'dispel_pulse' ? '破绽 -2 · 驱雾' : '破绽 -1 · 驱雾';
-        return `<button type="button" class="sc-cmd${interrupt ? ' is-interrupt' : ''}" data-sc-cmd="spell" data-sc-spell="${escapeHtml(cmd.spellId)}" ${aether < mpCost ? 'disabled' : ''}>
-          <span class="sc-option-main"><span class="sc-option-label">${escapeHtml(def.name)}${risky ? '<span class="sc-hint is-loss">贴身受反击</span>' : interrupt ? '<span class="sc-hint is-safe">可打断</span>' : ''}</span></span>
-          <span class="sc-cmd-num">${extra} · 耗魔 ${mpCost}</span>
-        </button>`;
-      }
-      return `<button type="button" class="sc-cmd" data-sc-cmd="defend">
-        <span class="sc-option-main"><span class="sc-option-label">防御蓄力${c.intent?.kind === 'attack' ? '<span class="sc-hint is-safe">架开破绽</span>' : ''}</span></span>
-        <span class="sc-cmd-num">减伤 50% · 魔力 +6</span>
-      </button>`;
-    }).join('');
-
-    const aux = [
-      `<button type="button" class="sc-aux-btn" data-sc-aux="item">使用道具</button>`,
-      c.staggered
-        ? `<button type="button" class="sc-aux-btn is-safe" data-sc-cmd="retreat">安全撤退 · 必成</button>`
-        : `<button type="button" class="sc-aux-btn" data-sc-cmd="retreat">尝试撤退</button>`,
-      noahCompanion && c.noahSupportCooldown === 0 ? `<button type="button" class="sc-aux-btn is-noah" data-sc-aux="support">诺亚援护</button>` : '',
-      noahCompanion && c.intent?.kind === 'charge' ? `<button type="button" class="sc-aux-btn is-noah" data-sc-cover="1">掩护诺亚</button>` : '',
-    ].filter(Boolean).join('');
-
-    const subList = noahCompanion && c.noahSupportCooldown === 0
-      ? `<div class="sc-support-list is-inline">
-          <button type="button" class="sc-option is-exclusive" data-sc-support="mana"><span class="sc-option-main"><span class="sc-option-label">诺亚 · 魔力分流</span></span><span class="sc-cmd-num">魔力 +10</span></button>
-          <button type="button" class="sc-option is-exclusive" data-sc-support="distract"><span class="sc-option-main"><span class="sc-option-label">诺亚 · 牵制干扰</span></span><span class="sc-cmd-num">破绽 -1</span></button>
-        </div>`
-      : '';
-
-    const coatChip = coatBroken ? '<span class="sc-coat-broken">外套破损</span>' : (lv >= 3 ? '<span class="sc-coat-ok">解析 Lv3 · 伤害 +12%</span>' : '');
-
-    return `
-      <div class="sc-enemy-zone">
-        <div class="sc-enemy-head">
-          <span class="sc-trait">${c.fogCreature ? '雾蚀生物' : '敌对生物'}</span>
-          <span class="sc-enemy-hpnum">${hpNumText}</span>
-        </div>
-        <div class="sc-enemy-name">${escapeHtml(this.engine.reg.t(c.nameKey))}</div>
-        <div class="sc-hp-track"><span class="sc-hp-ghost" style="width:${pct}%"></span><span class="sc-hp-fill" style="width:${pct}%"></span></div>
-        <div class="sc-enemy-sub">
-          <span class="sc-poise">${poiseHtml}</span>
-          <span class="sc-tension ${c.distance === 'close' ? 'is-close' : ''}">${c.distance === 'far' ? '距离：拉开' : '距离：贴身'} · 雾蚀 ${c.fogCounter}/${c.fogCounterMax}</span>
-        </div>
-        ${intent ? `<div class="sc-intent ${intentCls}">${escapeHtml(intentText)}</div>` : ''}
-      </div>
-      <div class="sc-player-zone">
-        <div class="sc-log">${logHtml}</div>
-        <div class="sc-player-bars-row">
-          <span class="sc-pbar-label">生命</span><span class="sc-pbar"><b style="width:${Math.max(0, Math.min(100, hp))}%"></b></span><span class="sc-bar-num">${hp}</span>
-          <span class="sc-pbar-label">魔力</span><span class="sc-pbar is-mp"><b style="width:${Math.max(0, Math.min(100, aether))}%"></b></span><span class="sc-bar-num">${aether}</span>
-        </div>
-        ${coatChip || noahCompanion ? `<div class="sc-status-chips">${coatChip}${noahCompanion ? `<span class="sc-noah-chip">${c.noahSupportCooldown === 0 ? '诺亚同行 · 援护就绪' : `诺亚援护冷却 ${c.noahSupportCooldown} 回合`}</span>` : ''}</div>` : ''}
-        <div class="sc-commands">${cmdHtml}</div>
-        <div class="sc-aux">${aux}</div>
-        ${subList}
-      </div>
-    `;
+  private combatText(key: string, params?: Record<string, string | number>): string {
+    return this.engine.reg.t(`explore.combat.${key}`, params);
   }
 
-  private bindActions(): void {
-    const root = this.root;
+  private combatShellHtml(c: CombatState): string {
+    const reg = this.engine.reg;
+    const track = '<span class="sc-hp-track" aria-hidden="true"><span class="sc-hp-ghost"></span><span class="sc-hp-fill"></span></span>';
+    const floats = '<span class="sc-floats" aria-hidden="true"></span>';
+    const bars = COMBAT_STATS.map((id) => `
+      <div class="sc-combat-stat" data-sc-stat="${id}">
+        <span>${escapeHtml(reg.t(reg.stats.get(id).shortKey))}</span>${track}<span class="sc-bar-num"></span>${floats}
+      </div>`).join('');
+    return `
+      <div class="sc-combat-shell">
+        <div class="sc-enemy-zone">
+          <div class="sc-enemy-vitals">
+            <div class="sc-enemy-head">
+              <h3 class="sc-enemy-name">${escapeHtml(reg.t(c.nameKey))}</h3>
+              <span class="sc-trait">${escapeHtml(this.combatText(c.fogCreature ? 'trait_fog' : 'enemy_trait'))}</span>
+              <span class="sc-enemy-hpnum"></span>
+            </div>
+            ${track}${floats}
+          </div>
+          <div class="sc-enemy-sub">
+            <span class="sc-poise">${escapeHtml(this.combatText('poise_label'))}<span class="sc-poise-cells"></span></span>
+            <span class="sc-distance"></span><span class="sc-fog-count"></span>
+          </div>
+          <div class="sc-intent" aria-live="polite"></div>
+        </div>
+        <div class="sc-log" role="log"></div>
+        <div class="sc-player-zone">
+          <div class="sc-combat-bars">${bars}</div>
+          <div class="sc-combat-status">
+            <span class="sc-coat-warning"></span><span class="sc-analysis"></span><span class="sc-companion"></span>
+          </div>
+          <div class="choice-stream sc-commands is-revealed"></div>
+          <div class="sc-aux">
+            <button type="button" class="sc-aux-btn" data-sc-aux="item" aria-controls="sc-combat-menu">${escapeHtml(this.combatText('aux_item'))}</button>
+            <button type="button" class="sc-aux-btn is-noah" data-sc-aux="support" aria-controls="sc-combat-menu">${escapeHtml(this.combatText('noah_support'))}</button>
+            <button type="button" class="sc-aux-btn is-noah" data-sc-cover>${escapeHtml(this.combatText('noah_cover'))}</button>
+            <button type="button" class="sc-aux-btn" data-sc-cmd="retreat"></button>
+          </div>
+          <div class="choice-stream sc-combat-menu" id="sc-combat-menu" hidden></div>
+        </div>
+      </div>`;
+  }
+
+  private renderCombat(root: HTMLElement, c: CombatState): void {
+    const s = this.engine.store.getState();
+    const lv = analysisLevel(s.enemyAnalysis[c.enemyId]);
+    const encounter = `${s.runId}:${c.enemyId}`;
+    let shell = root.querySelector<HTMLElement>('.sc-combat-shell');
+    if (!shell || shell.dataset.encounter !== encounter) {
+      if (this.swapTimer !== null) window.clearTimeout(this.swapTimer);
+      this.swapTimer = null;
+      this.hideItemTooltip();
+      this.combatMenu = null;
+      root.classList.add('is-combat');
+      root.innerHTML = this.combatShellHtml(c);
+      shell = root.querySelector<HTMLElement>('.sc-combat-shell')!;
+      shell.dataset.encounter = encounter;
+      this.bindCombatActions(shell);
+    }
+
+    // 血条和浮字的锚点贯穿整场战斗，不随回合替换。
+    const meter = (zone: HTMLElement, value: number, max: number) => {
+      const ratio = Math.max(0, Math.min(1, value / max));
+      const track = zone.querySelector<HTMLElement>('.sc-hp-track')!;
+      const previous = track.style.getPropertyValue('--sc-fill');
+      if (previous === String(ratio)) return;
+      track.classList.toggle('is-restoring', ratio > Number(previous));
+      track.style.setProperty('--sc-fill', String(ratio));
+    };
+    setText(shell.querySelector('.sc-enemy-hpnum'), lv >= 1 ? `${c.hp} / ${c.maxHp}` : '??');
+    meter(shell.querySelector<HTMLElement>('.sc-enemy-vitals')!, c.hp, c.maxHp);
+    for (const id of COMBAT_STATS) {
+      const zone = shell.querySelector<HTMLElement>(`[data-sc-stat="${id}"]`)!;
+      const value = s.stats[id] ?? 0;
+      setText(zone.querySelector('.sc-bar-num'), unsignedNumber(value));
+      meter(zone, value, this.engine.reg.stats.get(id).max);
+    }
+    this.updateCombatIntent(shell, c, lv);
+    const log = shell.querySelector<HTMLElement>('.sc-log')!;
+    const lines = c.log.slice(-3);
+    if (log.dataset.round !== String(c.round) || lines.length !== log.childElementCount || lines.some((line, i) => log.children[i]?.textContent !== line)) {
+      log.dataset.round = String(c.round);
+      log.innerHTML = lines.map((line) => `<div class="sc-log-line">${escapeHtml(line)}</div>`).join('');
+      log.scrollTop = log.scrollHeight;
+    }
+    const coat = s.equipment.outerwear;
+    setText(shell.querySelector('.sc-coat-warning'), coat && coat.durability <= COAT_BROKEN_THRESHOLD ? this.combatText('coat_inactive') : '');
+    setText(shell.querySelector('.sc-analysis'), lv >= 3 ? this.combatText('analysis_bonus') : '');
+    const cooldown = c.noahSupportCooldown;
+    setText(shell.querySelector('.sc-companion'), cooldown < 0 ? '' : cooldown === 0
+      ? this.combatText('noah_ready') : this.combatText('noah_cooldown', { rounds: cooldown }));
+    this.updateCombatRows(shell.querySelector<HTMLElement>('.sc-commands')!, this.combatRows(c, lv), true);
+    const retreat = shell.querySelector<HTMLButtonElement>('[data-sc-cmd="retreat"]')!;
+    setText(retreat, this.combatText(c.staggered ? 'retreat_safe' : 'retreat_normal'));
+    retreat.classList.toggle('is-safe', c.staggered);
+    shell.querySelector<HTMLButtonElement>('[data-sc-aux="support"]')!.hidden = cooldown !== 0;
+    const cover = shell.querySelector<HTMLButtonElement>('[data-sc-cover]')!;
+    cover.hidden = cooldown < 0 || c.intent?.kind !== 'charge';
+    cover.disabled = c.defending;
+    if (cooldown !== 0 && this.combatMenu === 'support') this.combatMenu = null;
+    this.updateCombatMenu(shell);
+  }
+
+  private updateCombatIntent(shell: HTMLElement, c: CombatState, lv: number): void {
+    const cells = shell.querySelector<HTMLElement>('.sc-poise-cells')!;
+    if (lv === 0) {
+      setText(cells, this.combatText('unknown_poise'));
+      cells.removeAttribute('aria-label');
+      cells.removeAttribute('role');
+    } else {
+      if (cells.childElementCount !== c.maxPoise) {
+        cells.innerHTML = '<span class="sc-poise-cell"></span>'.repeat(c.maxPoise);
+        cells.setAttribute('role', 'img');
+      }
+      cells.setAttribute('aria-label', this.combatText('poise_count', { count: c.poise, max: c.maxPoise }));
+      Array.from(cells.children).forEach((cell, i) => {
+        if (cell.classList.contains('is-full') === (i < c.poise)) return;
+        (cell as HTMLElement).style.transitionDelay = `${Math.max(0, i - c.poise) * 70}ms`;
+        cell.classList.toggle('is-full', i < c.poise);
+      });
+    }
+    const distance = shell.querySelector<HTMLElement>('.sc-distance')!;
+    if (distance.dataset.distance !== c.distance) {
+      distance.dataset.distance = c.distance;
+      distance.innerHTML = `<span>${escapeHtml(this.combatText(c.distance === 'far' ? 'distance_far' : 'distance_close'))}</span>`;
+    }
+    setText(shell.querySelector('.sc-fog-count'), this.combatText('fog_count', { count: c.fogCounter, max: c.fogCounterMax }));
+    const slot = shell.querySelector<HTMLElement>('.sc-intent')!;
+    const intent = c.intent;
+    const kind = intent?.kind ?? '';
+    const hint = !intent ? '' : kind === 'approach' ? this.combatText('closing')
+      : kind === 'staggered' ? this.combatText('stagger_opening', { bonus: Math.round(100 * STAGGER_DAMAGE_BONUS) })
+      : lv >= 2 && intent.damage !== undefined ? this.combatText('incoming', { damage: intent.damage })
+      : this.combatText('unknown_damage');
+    const sig = `${kind}:${intent?.label}:${hint}`;
+    if (slot.dataset.sig === sig) return;
+    slot.dataset.sig = sig;
+    slot.dataset.kind = kind;
+    slot.innerHTML = intent ? `<span>${escapeHtml(this.combatText('next_move'))}</span>
+      <strong>${escapeHtml(intent.label)}</strong><span class="sc-intent-hint">${escapeHtml(hint)}</span>` : '';
+  }
+
+  private combatRows(c: CombatState, lv: number): CombatRow[] {
+    const s = this.engine.store.getState();
+    const handId = s.equipment.hand?.itemId ?? '';
+    const hand = handId ? this.engine.reg.items.tryGet(handId) : undefined;
+    const close = c.distance === 'close' && !c.staggered;
+    const aether = s.stats.aether ?? 0;
+    const canParry = c.intent?.kind === 'attack';
+    const rows: CombatRow[] = [];
+    for (const { kind, spellId } of this.combatCommandOrder()) {
+      const tags: CombatTag[] = [];
+      if (kind === 'attack') {
+        const bonus = (hand?.stats?.attack ?? 0) > 3 ? Math.floor((hand?.stats?.attack ?? 0) / 2) : 0;
+        const [min, max] = handId === 'glimmer_staff' ? [17, 22] : handId === 'reinforced_stick' ? [14, 18]
+          : handId === 'wooden_stick' ? [11, 14] : [8 + bonus, 11 + bonus];
+        const damage = (base: number) => Math.round(Math.round(base * (lv >= 3 ? 1.12 : 1)) * (c.staggered ? 1 + STAGGER_DAMAGE_BONUS : 1));
+        if (close && (hand?.tags?.includes('knockback') || ['wooden_stick', 'reinforced_stick', 'glimmer_staff'].includes(handId))) {
+          tags.push({ text: this.combatText('repel'), tone: 'gain' });
+        }
+        if (hand?.tags?.includes('glimmer_weapon')) tags.push({ text: this.combatText('clear_fog'), tone: 'gain' });
+        tags.push({ text: this.combatText('attack_range', { min: damage(min), max: damage(max) }) });
+        rows.push({ command: { type: 'COMBAT_ACTION', action: kind }, label: this.combatText('attack'), tags });
+      } else if (kind === 'spell') {
+        const spell = ARCHETYPE_SPELLS.find((def) => def.id === spellId);
+        if (!spell) continue;
+        const cost = effectiveSpellMpCost(s, spell.mpCost);
+        const disabled = aether < cost;
+        const pulse = spell.id === 'dispel_pulse';
+        if (spell.id === 'radiant_ward') {
+          tags.push({ text: this.combatText('ward') });
+        } else if (close) {
+          tags.push({ text: this.combatText('counter_warning'), tone: 'loss' });
+        } else {
+          if (!disabled && c.intent?.kind === 'charge' && (pulse || (c.fogCreature && c.chargeProgress > 0))) {
+            tags.push({ text: this.combatText('spell_interrupt'), tone: 'gain' });
+          }
+          if (!c.staggered && (pulse || c.fogCreature)) tags.push({ text: this.combatText('poise_loss', { value: pulse ? 2 : 1 }) });
+          tags.push({ text: this.combatText('clear_fog') });
+        }
+        // 施法先检查门槛，同行减耗在实际扣魔时生效。
+        const paid = cost * getPartyManaCostMultiplier(s);
+        const costKey = disabled ? 'mp_short' : paid < cost ? 'mp_discount' : 'mp_use';
+        tags.push({ text: this.combatText(costKey, { cost, paid: unsignedNumber(paid) }), tone: disabled ? 'loss' : 'mana' });
+        rows.push({ command: { type: 'COMBAT_ACTION', action: kind, spellId: spell.id }, label: spell.name, tags, disabled });
+      } else {
+        if (canParry) tags.push({ text: this.combatText('defend_parry'), tone: 'gain' });
+        tags.push({ text: this.combatText('guard') }, this.manaRestoreTag(6));
+        rows.push({ command: { type: 'COMBAT_ACTION', action: kind }, label: this.combatText('defend'), tags });
+      }
+    }
+    return rows;
+  }
+
+  private manaRestoreTag(maxGain: number): CombatTag {
+    const mp = this.engine.store.getState().stats.aether ?? 0;
+    const gain = Math.min(maxGain, this.engine.reg.stats.get('aether').max - mp);
+    return { text: gain > 0 ? this.combatText('mp_restore', { value: unsignedNumber(gain) }) : this.combatText('mp_full'), tone: 'mana' };
+  }
+
+  private updateCombatRows(host: HTMLElement, rows: CombatRow[], numbered = false): void {
+    // 保留按钮本身，焦点和悬停反馈不会随数值变化丢失。
+    while (host.childElementCount > rows.length) host.lastElementChild!.remove();
+    rows.forEach((row, i) => {
+      let btn = host.children.item(i) as HTMLButtonElement | null;
+      if (!btn) {
+        btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'choice-row sc-cmd';
+        btn.style.setProperty('--opt-delay', `${i * 45}ms`);
+        if (numbered) btn.setAttribute('aria-keyshortcuts', String(i + 1));
+        btn.innerHTML = `<span class="choice-sweep" aria-hidden="true"></span>
+          <span class="choice-main">${numbered ? `<span class="choice-meta sc-cmd-key" aria-hidden="true">${i + 1}</span>` : ''}<span class="choice-label"></span></span>
+          <span class="choice-tags"></span>`;
+        host.appendChild(btn);
+      }
+      const { command } = row;
+      if (command.type === 'COMBAT_ACTION') {
+        btn.dataset.scCmd = command.action;
+        if (command.spellId) btn.dataset.scSpell = command.spellId;
+        else delete btn.dataset.scSpell;
+        if (command.itemId) btn.dataset.scUseItem = command.itemId;
+        delete btn.dataset.scSupport;
+      } else if (command.type === 'COMBAT_SUPPORT') {
+        btn.dataset.scSupport = command.kind;
+        delete btn.dataset.scCmd;
+        delete btn.dataset.scUseItem;
+      }
+      const button = btn;
+      button.onclick = () => this.pressCombatAction(button, command);
+      btn.disabled = Boolean(row.disabled);
+      setText(btn.querySelector('.choice-label'), row.label);
+      const tags = btn.querySelector<HTMLElement>('.choice-tags')!;
+      const markup = row.tags.map(({ text, tone }) => `<span class="choice-meta sc-tag-${tone ?? 'normal'}">${escapeHtml(text)}</span>`).join('');
+      if (tags.innerHTML !== markup) tags.innerHTML = markup;
+    });
+  }
+
+  private updateCombatMenu(shell: HTMLElement): void {
+    const menu = shell.querySelector<HTMLElement>('.sc-combat-menu')!;
+    shell.querySelectorAll<HTMLElement>('[data-sc-aux]').forEach((btn) => {
+      btn.setAttribute('aria-expanded', String(this.combatMenu === btn.dataset.scAux));
+    });
+    menu.hidden = !this.combatMenu;
+    if (!this.combatMenu) {
+      menu.replaceChildren();
+      return;
+    }
+    const s = this.engine.store.getState();
+    const rows: CombatRow[] = [];
+    if (this.combatMenu === 'support') {
+      rows.push(
+        { command: { type: 'COMBAT_SUPPORT', kind: 'mana' }, label: this.combatText('noah_mana'), tags: [this.manaRestoreTag(10)] },
+        { command: { type: 'COMBAT_SUPPORT', kind: 'distract' }, label: this.combatText('noah_distract'), tags: [{ text: this.combatText('noah_distract_hint') }] },
+      );
+    } else {
+      for (const [itemId, n] of Object.entries(s.inventory)) {
+        const item = this.engine.reg.items.tryGet(itemId);
+        if (n <= 0 || !item || (!item.useEffects?.length && itemId !== 'fog_powder')) continue;
+        rows.push({ command: { type: 'COMBAT_ACTION', action: 'item', itemId }, label: getItemDisplayName(this.engine.reg, s, itemId), tags: [{ text: `×${n}` }] });
+      }
+    }
+    if (menu.firstChild?.nodeType === Node.TEXT_NODE) menu.replaceChildren();
+    if (rows.length) this.updateCombatRows(menu, rows);
+    else setText(menu, this.combatText('no_items'));
+  }
+
+  private bindActions(root = this.root): void {
     if (!root) return;
     root.querySelectorAll<HTMLButtonElement>('[data-sc-choice]').forEach((btn) => {
-      btn.addEventListener('click', () => this.runChoice(btn.dataset.scChoice!));
+      btn.addEventListener('click', () => {
+        if (btn.classList.contains('sc-region-choice')) this.pressRegionChoice(btn);
+        else this.runChoice(btn.dataset.scChoice!);
+      });
     });
     root.querySelectorAll<HTMLButtonElement>('[data-sc-advance]').forEach((btn) => {
       btn.addEventListener('click', () => this.advanceOrExit());
     });
     root.querySelectorAll<HTMLButtonElement>('[data-sc-retreat]').forEach((btn) => {
       btn.addEventListener('click', () => {
+        if (this.root?.querySelector('.sc-region-choice.is-committed')) return;
         this.engine.dispatch({ type: 'EXPLORE_V2_RETREAT' });
         this.lastSig = '';
         this.render();
       });
     });
-    root.querySelectorAll<HTMLButtonElement>('[data-sc-cmd]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.runCombatCommand(btn.dataset.scCmd as 'attack' | 'spell' | 'defend' | 'retreat', btn.dataset.scSpell);
-      });
-    });
-    root.querySelectorAll<HTMLButtonElement>('[data-sc-support]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.engine.dispatch({ type: 'COMBAT_SUPPORT', kind: btn.dataset.scSupport as 'mana' | 'distract' });
-        this.lastSig = '';
-        this.render();
-      });
-    });
-    root.querySelector('[data-sc-cover]')?.addEventListener('click', () => {
-      this.engine.dispatch({ type: 'COMBAT_COVER' });
-      this.lastSig = '';
-      this.render();
-    });
-    root.querySelector('[data-sc-aux="item"]')?.addEventListener('click', () => this.showItemMenu());
-    root.querySelector('[data-sc-aux="support"]')?.addEventListener('click', () => {
-      // 援护两个选项列表已平铺在下方，如果折叠则展开
-      const box = root.querySelector('.sc-support-list');
-      if (box) box.classList.toggle('is-hidden');
-    });
 
-    // 物品名 hover 左右往返滚动展示
-    root.querySelectorAll<HTMLElement>('.sc-item-chip').forEach((chip) => {
+    // 物品芯片：旧舞台保留名称往返滚动；区域结算物品点击打开详情浮层
+    root.querySelectorAll<HTMLElement>('.sc-item-chip, .sc-region-item').forEach((chip) => {
       const nameEl = chip.querySelector<HTMLElement>('.sc-marquee-name');
-      if (!nameEl) return;
-      chip.addEventListener('mouseenter', () => this.startMarquee(nameEl));
-      chip.addEventListener('mouseleave', () => this.stopMarquee());
-      chip.addEventListener('focus', () => this.startMarquee(nameEl));
-      chip.addEventListener('blur', () => this.stopMarquee());
-      chip.addEventListener('click', () => {
+      if (nameEl) {
+        chip.addEventListener('mouseenter', () => this.startMarquee(nameEl));
+        chip.addEventListener('mouseleave', () => this.stopMarquee());
+        chip.addEventListener('focus', () => this.startMarquee(nameEl));
+        chip.addEventListener('blur', () => this.stopMarquee());
+      }
+      chip.addEventListener('click', (ev) => {
+        ev.stopPropagation();
         const id = chip.dataset.scItemChip;
-        if (id && this.onItemClick) this.onItemClick(id);
+        if (id && this.onItemClick) this.onItemClick(id, chip);
       });
     });
   }
@@ -529,6 +1046,23 @@ export class SingleCardStage {
     this.marqueeRaf = null;
   }
 
+  private pressRegionChoice(btn: HTMLButtonElement): void {
+    const deck = this.engine.deckEngineV2.state;
+    if (deck?.mode !== 'region' || !deck.currentCardId || deck.resultText) return;
+    if (this.root?.querySelector('.sc-region-choice.is-committed')) return;
+    const cardId = deck.currentCardId;
+    btn.closest('.sc-region-options')?.classList.remove('is-revealed');
+    btn.classList.add('is-committed');
+
+    const submit = () => {
+      btn.classList.remove('is-committed');
+      if (!btn.isConnected || this.engine.deckEngineV2.state !== deck || deck.currentCardId !== cardId) return;
+      this.runChoice(btn.dataset.scChoice!);
+    };
+    // 跟随对话选项的实际按下时长；关闭动效时立即提交，卸载或换卡后不补发。
+    afterChoicePress(btn, submit);
+  }
+
   private runChoice(choiceId: string): void {
     this.engine.dispatch({ type: 'EXPLORE_V2_CHOOSE', choiceId });
     this.lastSig = '';
@@ -553,41 +1087,56 @@ export class SingleCardStage {
     this.render();
   }
 
-  private runCombatCommand(kind: 'attack' | 'spell' | 'defend' | 'retreat', spellId?: string): void {
-    if (kind === 'spell' && spellId) {
-      this.engine.dispatch({ type: 'COMBAT_ACTION', action: 'spell', spellId });
-    } else {
-      this.engine.dispatch({ type: 'COMBAT_ACTION', action: kind });
-    }
-    this.lastSig = '';
-    this.render();
+  private bindCombatActions(shell: HTMLElement): void {
+    shell.addEventListener('animationend', (event) => {
+      if (event.animationName === 'combat-shake' && event.target instanceof HTMLElement) event.target.classList.remove('is-hit');
+    });
+    const retreat = shell.querySelector<HTMLButtonElement>('[data-sc-cmd="retreat"]')!;
+    retreat.onclick = () => this.pressCombatAction(retreat, { type: 'COMBAT_ACTION', action: 'retreat' });
+    const cover = shell.querySelector<HTMLButtonElement>('[data-sc-cover]')!;
+    cover.onclick = () => this.pressCombatAction(cover, { type: 'COMBAT_COVER' });
+    shell.querySelectorAll<HTMLButtonElement>('[data-sc-aux]').forEach((btn) => {
+      btn.onclick = () => {
+        if (this.pressedCombatButton) return;
+        const menu = btn.dataset.scAux as CombatMenu;
+        this.combatMenu = this.combatMenu === menu ? null : menu;
+        this.updateCombatMenu(shell);
+      };
+    });
   }
 
-  private showItemMenu(): void {
-    const s = this.engine.store.getState();
-    const reg = this.engine.reg;
-    const items = Object.entries(s.inventory)
-      .filter(([id, n]) => n > 0 && ((reg.items.tryGet(id)?.useEffects?.length ?? 0) > 0 || id === 'fog_powder'))
-      .map(([id, n]) => ({ id, name: reg.t(reg.items.get(id).nameKey), count: n }));
-    const root = this.root;
-    if (!root) return;
-    const existing = root.querySelector('.sc-item-menu');
-    if (existing) {
-      existing.remove();
-      return;
-    }
-    const menu = document.createElement('div');
-    menu.className = 'sc-item-menu';
-    menu.innerHTML = items
-      .map((it) => `<button type="button" class="sc-option" data-sc-use-item="${escapeHtml(it.id)}"><span class="sc-option-main"><span class="sc-option-label">${escapeHtml(it.name)}</span></span><span class="sc-cmd-num">×${it.count}</span></button>`)
-      .join('');
-    root.querySelector('.sc-player-zone')?.appendChild(menu);
-    menu.querySelectorAll<HTMLButtonElement>('[data-sc-use-item]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.engine.dispatch({ type: 'COMBAT_ACTION', action: 'item', itemId: btn.dataset.scUseItem! });
-        this.lastSig = '';
+  private pressCombatAction(btn: HTMLButtonElement, command: CombatCommand): void {
+    const combat = this.engine.store.getState().combat;
+    if (!combat || btn.disabled || this.pressedCombatButton || !this.root?.contains(btn)) return;
+    this.pressedCombatButton = btn;
+    btn.closest('.choice-stream')?.classList.remove('is-revealed');
+    btn.classList.add('is-committed');
+    afterChoicePress(btn, () => {
+      btn.classList.remove('is-committed');
+      if (this.pressedCombatButton !== btn) return;
+      this.pressedCombatButton = null;
+      if (!btn.isConnected || btn.disabled || this.engine.store.getState().combat !== combat) return;
+      const enemyHp = combat.hp;
+      const feedback: CombatActionFeedback = { enemyHit: false, cues: new Set(), stats: [] };
+      const menu = this.combatMenu;
+      const restoreFocus = menu && document.activeElement === btn && btn.closest('.sc-combat-menu');
+      this.combatFeedback = feedback;
+      let ok = false;
+      try {
+        ok = this.engine.dispatch(command) === true;
+        if (ok) this.combatMenu = null;
+      } finally {
+        this.combatFeedback = null;
         this.render();
-      });
+      }
+      const current = this.engine.store.getState().combat;
+      if (!ok || !current || !this.root) return;
+      this.playFeedback(feedback, enemyHp - current.hp);
+      if (restoreFocus) {
+        const toggle = this.root.querySelector<HTMLButtonElement>(`[data-sc-aux="${menu}"]`);
+        const target = toggle && !toggle.hidden ? toggle : this.root.querySelector<HTMLButtonElement>('.sc-commands .sc-cmd');
+        target?.focus({ preventScroll: true });
+      }
     });
   }
 }

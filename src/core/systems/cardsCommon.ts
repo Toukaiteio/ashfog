@@ -30,13 +30,13 @@ export const COMMON_AND_SPECIAL_CARDS: ExploreCardDefV2[] = [
       {
         id: 'run',
         label: '屏住呼吸从雾里冲过去',
-        previewTags: [H.time, H.poll],
+        previewTags: [H.hpLoss, H.poll],
         effects: { resultText: '你捂住口鼻钻进雾里，一路快步冲了出来。胸口呛得发疼，衣服上沾了一层白灰。', hp: -2, pollution: 6, timeMins: 8 },
       },
       {
         id: 'detour',
         label: '贴着墙根慢慢绕过去',
-        previewTags: [H.time, H.safe],
+        previewTags: [H.time, H.poll],
         effects: { resultText: '你沿着墙根一点点摸索着绕行，多花了些时间，但没有正面撞进浓雾里。', pollution: 2, timeMins: 20 },
       },
       {
@@ -65,13 +65,13 @@ export const COMMON_AND_SPECIAL_CARDS: ExploreCardDefV2[] = [
       },
       {
         id: 'step_over',
-        label: '用短杖拨开硬跨过去',
-        previewTags: [H.hpLoss, H.time],
+        label: '捡根木棍扫开碎碴，硬跨过去',
+        previewTags: [H.hpLoss],
         effects: { resultText: '你拿棍子把玻璃碴扫开一些硬跨过去，还是被边角划了一下脚踝。', hp: -4, timeMins: 5 },
       },
       {
         id: 'stick_poke',
-        label: '用包铁短杖先探路拨开',
+        label: '用短杖探稳落脚点，再拨开碎玻璃',
         previewTags: [H.excl, H.safe],
         condition: { itemId: 'wooden_stick' },
         effects: { resultText: '你用包铁短杖把挡路的玻璃碴扫到两边，稳稳地走了过去。', timeMins: 5 },
@@ -97,7 +97,7 @@ export const COMMON_AND_SPECIAL_CARDS: ExploreCardDefV2[] = [
       {
         id: 'stuff',
         label: '用碎布料把破口塞住',
-        previewTags: [{ label: '消耗碎布料', tone: 'neutral' }, H.clean],
+        previewTags: [{ label: '消耗碎布料', tone: 'neutral' }, H.poll],
         condition: { itemId: 'mat_cloth', consumeItems: [{ itemId: 'mat_cloth', count: 1 }] },
         effects: { resultText: '你撕了一块碎布揉成团塞进外套破口，又用细线草草缠了两道，冷风总算进不来了。', pollution: 2 },
       },
@@ -198,7 +198,7 @@ export const COMMON_AND_SPECIAL_CARDS: ExploreCardDefV2[] = [
       {
         id: 'pry',
         label: '用短杖撬开箱盖翻找',
-        previewTags: [H.gain],
+        previewTags: [H.excl, H.gain],
         condition: { itemId: 'wooden_stick' },
         effects: { resultText: '你把短杖插进箱盖缝里一撬，湿木板咔地裂开，里面用油布裹着的碎布和草纸都还是干的。', loot: [{ itemId: 'mat_cloth', count: 2 }, { itemId: 'mat_paper', count: 2 }], timeMins: 8 },
       },
@@ -239,6 +239,12 @@ export const COMMON_AND_SPECIAL_CARDS: ExploreCardDefV2[] = [
         condition: { equippedPassiveId: 'silent_step' },
         effects: { resultText: '你的脚步轻得像一片落叶，借着断墙的遮挡从它背后绕了过去，它始终没有回头。', timeMins: 10 },
       },
+      {
+        id: 'detour',
+        label: '原路退回，从远处绕开它',
+        previewTags: [H.safe, H.time],
+        effects: { resultText: '你趁它背过身时慢慢退到上一个拐角，换了条远路。再听到低吼时，声音已经落在了身后。', timeMins: 18 },
+      },
     ],
   },
   {
@@ -246,8 +252,8 @@ export const COMMON_AND_SPECIAL_CARDS: ExploreCardDefV2[] = [
     pool: 'common',
     kind: 'anomaly',
     tags: ['异常'],
-    weight: 0,
-    condition: { minPollution: 55 },
+    weight: 3,
+    condition: { minPollution: 70 },
     title: '耳边的重音',
     body: '耳朵里突然响起一阵低沉的重音，像有人贴着你的耳膜敲钟。周围明明是静的，那声音却越来越大。',
     choices: [
@@ -283,7 +289,7 @@ export const COMMON_AND_SPECIAL_CARDS: ExploreCardDefV2[] = [
       {
         id: 'sprint',
         label: '拼命狂奔甩开它',
-        previewTags: [{ label: '饱食 ↓', tone: 'warn' }, H.poll, { label: '不一定甩得掉', tone: 'warn' }],
+        previewTags: [{ label: '饱食 ↓', tone: 'warn' }, { label: '水分 ↓', tone: 'warn' }, H.poll],
         effects: { resultText: '你头也不回地狂奔，连拐了好几个弯。虽然甩开了追击，肺里却灌满了冰冷的灰雾。', hunger: -8, thirst: -8, pollution: 7, timeMins: 15 },
       },
       {
@@ -374,9 +380,15 @@ export const COMMON_AND_SPECIAL_CARDS: ExploreCardDefV2[] = [
     choices: [
       {
         id: 'open',
-        label: '撬开砖后铁盒',
-        previewTags: [{ label: '隐藏收获', tone: 'good' }, H.gain],
-        effects: { resultText: '铁盒里码着一套干净的针线包、一卷麻绳细线、一小瓶应急伤药和几块包在油纸里的魔石碎屑。那位值夜的人想得很周到。', loot: [{ itemId: 'sewing_kit', count: 1 }, { itemId: 'mat_tape', count: 2 }, { itemId: 'stone_shard', count: 3 }, { itemId: 'bandage', count: 2 }] },
+        label: '撬开铁盒，收好针线包和全部补给',
+        previewTags: [{ label: '隐藏收获', tone: 'good' }, H.gain, H.time],
+        effects: { resultText: '铁盒里码着一套干净的针线包、一卷麻绳细线、一小瓶应急伤药和几块包在油纸里的魔石碎屑。那位值夜的人想得很周到。', loot: [{ itemId: 'sewing_kit', count: 1 }, { itemId: 'mat_tape', count: 2 }, { itemId: 'stone_shard', count: 3 }, { itemId: 'bandage', count: 2 }], timeMins: 10 },
+      },
+      {
+        id: 'take_kit',
+        label: '只取针线包，把补给留给下一班夜巡',
+        previewTags: [H.gain],
+        effects: { resultText: '你把盒盖掀开一道缝，抽出最上面的针线包。盖子内侧刻着一行小字：「换班时记得把砖推到底。」你照做了，青砖正好和墙面齐平。', loot: [{ itemId: 'sewing_kit', count: 1 }], timeMins: 3 },
       },
     ],
   },
@@ -394,14 +406,14 @@ export const COMMON_AND_SPECIAL_CARDS: ExploreCardDefV2[] = [
       {
         id: 'stuff',
         label: '撕碎布把门缝塞严实',
-        previewTags: [{ label: '消耗碎布料', tone: 'neutral' }],
+        previewTags: [{ label: '消耗碎布料', tone: 'neutral' }, H.poll],
         condition: { itemId: 'mat_cloth', consumeItems: [{ itemId: 'mat_cloth', count: 1 }] },
         effects: { resultText: '你把碎布条塞进每一道门缝，又用湿麻布压住底下，屋里那股呛人的雾味慢慢淡了。', pollution: 1 },
       },
       {
         id: 'endure',
         label: '裹紧外套熬过去',
-        previewTags: [H.poll],
+        previewTags: [H.poll, H.hpLoss],
         effects: { resultText: '你缩在床角用外套捂住口鼻，硬熬了半夜。醒来时嗓子干得发疼。', pollution: 6, hp: -2 },
       },
     ],
@@ -424,7 +436,7 @@ export const COMMON_AND_SPECIAL_CARDS: ExploreCardDefV2[] = [
       {
         id: 'bar',
         label: '拖张椅子抵住门把手',
-        previewTags: [H.safe],
+        previewTags: [H.poll],
         effects: { resultText: '你把一把木椅抵在门后，吹熄了桌上的小灯。后半夜再没有别的声音。', pollution: 1 },
       },
     ],
@@ -448,7 +460,7 @@ export const COMMON_AND_SPECIAL_CARDS: ExploreCardDefV2[] = [
       {
         id: 'hide',
         label: '熄掉手边灯光屏住呼吸',
-        previewTags: [H.safe],
+        previewTags: [H.poll],
         effects: { resultText: '你干脆把灯吹灭，背靠墙坐着，直到脚步声彻底消失在雾里。', pollution: 2 },
       },
     ],
