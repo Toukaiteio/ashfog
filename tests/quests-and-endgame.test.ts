@@ -202,10 +202,12 @@ describe('序章收尾三条分支与宿舍自由探索循环', () => {
     expect(s.log.at(-1)?.text).toBe('我在床边躺下来闭目养神了一会儿，紧绷的神经稍微放松了些。');
     expect(engine.choiceViews().map((v) => v.choice.id)).toEqual(['hub_open_storage', 'hub_go_hall', 'hub_give_gift', 'hub_sleep_until_morning', 'hub_rest']);
 
-    // 未开放周边区域点击占位提示，不离开 dorm_hub
-    const placeExits = engine.placeholderExits();
-    expect(placeExits.map((e) => reg.t(e.labelKey))).toEqual(['校园小卖部', '教学楼走廊']);
-    engine.dispatch({ type: 'PLACEHOLDER_EXIT', placeholderKey: placeExits[0].placeholderKey! });
+    // 校园小卖部与教学楼走廊已开放为真实出口，不再是占位入口；直接触发占位提示仍不离开 dorm_hub
+    expect(engine.placeholderExits()).toEqual([]);
+    const hubExits = reg.nodes.get('dorm_hub').world?.exits ?? [];
+    expect(hubExits.find((e) => e.labelKey === 'explore.map.campus_shop')?.targetNodeId).toBe('campus_shop');
+    expect(hubExits.find((e) => e.labelKey === 'explore.map.teaching_corridor')?.targetNodeId).toBe('teaching_corridor');
+    engine.dispatch({ type: 'PLACEHOLDER_EXIT', placeholderKey: 'dorm.common.area_placeholder' });
     expect(engine.store.getState().locationId).toBe('dorm_hub');
     expect(engine.store.getState().log.at(-1)?.text).toBe('[区域探索即将开放]');
   });

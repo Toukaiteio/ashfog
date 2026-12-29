@@ -291,6 +291,64 @@ describe('宿舍储物箱、物品检视彩蛋与三位 NPC 交互', () => {
     expect(engine.store.getState().regionIntel.teaching_corridor.intelLevel).toBe('rumored');
     expect(engine.store.getState().log.some((l) => l.text.includes('想回家估计还得先等等。'))).toBe(true);
   });
+
+  it('莉娜三段大厅对话在未开始/进行中/已完成/拒绝艾琳支线时切换对应文案并保留奖励', () => {
+    const cases: Array<{
+      stage?: 'active' | 'completed' | 'refused';
+      askKey: string;
+      chatKey: string;
+      routeKey: string;
+    }> = [
+      {
+        askKey: 'npc.story.hall_lina_ask',
+        chatKey: 'npc.hall.lina.log_chat_snacks',
+        routeKey: 'npc.hall.lina.log_share_route',
+      },
+      {
+        stage: 'active',
+        askKey: 'npc.story.hall_lina_ask_active',
+        chatKey: 'npc.hall.lina.log_chat_snacks_active',
+        routeKey: 'npc.hall.lina.log_share_route_active',
+      },
+      {
+        stage: 'completed',
+        askKey: 'npc.story.hall_lina_ask_completed',
+        chatKey: 'npc.hall.lina.log_chat_snacks_completed',
+        routeKey: 'npc.hall.lina.log_share_route_completed',
+      },
+      {
+        stage: 'refused',
+        askKey: 'npc.story.hall_lina_ask_refused',
+        chatKey: 'npc.hall.lina.log_chat_snacks_refused',
+        routeKey: 'npc.hall.lina.log_share_route_refused',
+      },
+    ];
+
+    for (const c of cases) {
+      const { engine } = makeEngine();
+      advanceToDormHubNormal(engine);
+      engine.dispatch({ type: 'CHOOSE', choiceId: 'hub_go_hall' });
+      engine.store.mutate((s) => {
+        s.player.flags.lina_known = true;
+        if (c.stage) s.player.flags.lina_ailin_stage = c.stage;
+      });
+      const beforeRations = engine.store.getState().inventory.rations ?? 0;
+      const beforeTape = engine.store.getState().inventory.mat_tape ?? 0;
+
+      expect(engine.dispatch({ type: 'CHOOSE', choiceId: 'lina_ask_campus' }), c.askKey).toBe(true);
+      expect(engine.store.getState().regionIntel.campus_shop.intelLevel).toBe('rumored');
+      expect(engine.store.getState().log.some((l) => l.key === c.askKey), c.askKey).toBe(true);
+
+      expect(engine.dispatch({ type: 'CHOOSE', choiceId: 'lina_chat_snacks' }), c.chatKey).toBe(true);
+      expect(engine.store.getState().log.some((l) => l.key === c.chatKey), c.chatKey).toBe(true);
+
+      expect(engine.dispatch({ type: 'CHOOSE', choiceId: 'lina_share_route' }), c.routeKey).toBe(true);
+      const after = engine.store.getState();
+      expect(after.log.some((l) => l.key === c.routeKey), c.routeKey).toBe(true);
+      expect(after.inventory.rations).toBe(beforeRations + 1);
+      expect(after.inventory.mat_tape).toBe(beforeTape + 1);
+    }
+  });
 });
 
 describe('区域情报迷雾、宿舍楼外围 4 发现与一键采集', () => {

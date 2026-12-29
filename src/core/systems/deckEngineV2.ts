@@ -163,11 +163,19 @@ export function choiceAllowedV2(s: GameState, choice: ExploreChoiceDef): boolean
   return true;
 }
 
+const LINA_EVENT_CARD_IDS = new Set([
+  'os_lina_supply_run',
+  'sh_lina_parcel_check',
+  'tc_lina_retreat_signal',
+  'wr_lina_laundry',
+  'sr_lina_notes',
+]);
+
 /** 判断卡片自身门槛是否允许进入候选（权重条件与硬条件分开处理） */
 function cardHardConditionMet(s: GameState, card: ExploreCardDefV2): boolean {
   if (card.onceFlag && s.player.flags[card.onceFlag]) return false;
   if (card.harvestKey && Number(s.player.flags[card.harvestKey] ?? 0) > currentDay(s)) return false;
-  if (card.id === 'os_lina_supply_run' && s.npcs.lina?.permanentlyRemoved) return false;
+  if (LINA_EVENT_CARD_IDS.has(card.id) && s.npcs.lina?.permanentlyRemoved) return false;
   const cond = card.condition;
   if (!cond) return true;
   if (cond.requiresFlag && !s.player.flags[cond.requiresFlag]) return false;

@@ -934,6 +934,7 @@ export const INDOOR_CARDS: ExploreCardDefV2[] = [
     tags: ['莉娜'],
     weight: 10,
     onceFlag: 'lina_event_water_room_done',
+    condition: { requiresFlag: 'lina_known' },
     title: '水房边拧衣服的莉娜',
     body: '水龙头滴滴答答地响。莉娜挽着袖子蹲在水泥槽边，正费劲地拧着一件湿透的外套，抬头看见你时眼睛亮了一下。',
     choices: [
@@ -942,7 +943,7 @@ export const INDOOR_CARDS: ExploreCardDefV2[] = [
         label: '搭把手一起把衣服拧干挂上',
         previewTags: [T, G],
         effects: {
-          resultText: '你们一人拽一头把外套拧得差不多干。莉娜甩了甩酸疼的手腕，顺手把刚接满的一瓶清水塞进你包里，语气比在大厅里熟络了不少：「幸好碰见你，不然我这胳膊明天肯定抬不起来。」',
+          resultText: '你们一人拽一头把外套拧得差不多干。莉娜甩了甩酸疼的手腕，顺手把刚接满的一瓶清水塞进你包里，语气比在大厅里熟络了不少：「幸好碰见你嘞，不然我这胳膊明儿肯定抬不起来。」',
           loot: [{ itemId: 'clean_water', count: 1 }],
           npcAttitude: { npcId: 'lina', delta: 4 },
           timeMins: 10,
@@ -954,7 +955,7 @@ export const INDOOR_CARDS: ExploreCardDefV2[] = [
         previewTags: [{ label: '消耗麻布', tone: 'neutral' }, G],
         condition: { itemId: 'clean_linen', consumeItems: [{ itemId: 'clean_linen', count: 1 }] },
         effects: {
-          resultText: '莉娜接过干爽的麻布愣了一拍，才小声说了句谢谢，接着从口袋里摸出一小瓶草莓牛奶推给你。「别嫌弃，我自己留的最后一瓶。」她的耳尖有点泛红，明显更愿意跟你亲近了。',
+          resultText: '莉娜接过干爽的麻布愣了一拍，才小声说了句谢谢，接着从口袋里摸出一小瓶草莓牛奶推给你。「别嫌弃哈，咱自个儿留的最后一瓶。」她的耳尖有点泛红，明显更愿意跟你亲近了。',
           loot: [{ itemId: 'milk', count: 1 }],
           npcAttitude: { npcId: 'lina', delta: 6 },
           timeMins: 6,
@@ -970,8 +971,9 @@ export const INDOOR_CARDS: ExploreCardDefV2[] = [
     tags: ['莉娜'],
     weight: 10,
     onceFlag: 'lina_event_study_room_done',
+    condition: { requiresFlag: 'lina_known' },
     title: '旧书架下理清单的莉娜',
-    body: '长桌角落堆着一摞按楼层摊开的草纸，莉娜正借着昏黄的魔石灯光，把楼里留宿同学的名字和缺少的东西一条条往本子上抄。',
+    body: '长桌角落堆着一摞按楼层摊开的草纸，莉娜正借着昏黄的魔石灯光，把楼里各层缺啥、谁手里有多余物件一条条往本子上记。',
     choices: [
       {
         id: 'sort_lists',

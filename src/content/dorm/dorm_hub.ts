@@ -40,13 +40,13 @@ const node: EventNode = {
       },
       {
         labelKey: 'explore.map.campus_shop',
+        targetNodeId: 'campus_shop',
         statusKey: 'world.exitStatus.open',
-        placeholderKey: 'dorm.common.area_placeholder',
       },
       {
         labelKey: 'explore.map.teaching_corridor',
+        targetNodeId: 'teaching_corridor',
         statusKey: 'world.exitStatus.open',
-        placeholderKey: 'dorm.common.area_placeholder',
       },
       { labelKey: 'expansion.map.shed_yard', targetNodeId: 'region_shed_yard', statusKey: 'world.exitStatus.open' },
       { labelKey: 'expansion.map.clinic_wing', targetNodeId: 'region_clinic_wing', statusKey: 'world.exitStatus.open' },
@@ -210,7 +210,7 @@ const node: EventNode = {
           },
         ],
       },
-      badges: [{ text: '消耗 高能罐头/草莓牛奶 ×1', tone: 'neutral' }],
+      badges: [{ text: '消耗 油纸包干粮/草莓牛奶 ×1', tone: 'neutral' }],
       echoLog: false,
       hideEffectBadges: true,
       effects: [

@@ -304,10 +304,10 @@ export const OUTDOOR_CARDS: ExploreCardDefV2[] = [
     pool: 'region',
     regionIds: ['campus_shop'],
     kind: 'event',
-    tags: ['莉娜'],
+    tags: ['物资'],
     weight: 9,
     title: '待领的寄件包裹堆',
-    body: '柜台侧边堆着一排牛皮纸和粗布包好的包裹，上面钉着木牌，写着「驿站代领」。有几只包裹上的名字你在大厅里听莉娜念过。',
+    body: '柜台侧边堆着一排牛皮纸和粗布包好的包裹，上面钉着木牌，写着「驿站代领」。有几只包裹上的字迹被水汽晕开了，勉强还能看清几个名字。',
     choices: [
       {
         id: 'grab_old',
@@ -916,6 +916,7 @@ export const OUTDOOR_CARDS: ExploreCardDefV2[] = [
     tags: ['莉娜'],
     weight: 10,
     onceFlag: 'lina_event_shop_done',
+    condition: { requiresFlag: 'lina_known' },
     title: '翻找寄件柜台的莉娜',
     body: '小卖部侧门半掩着，莉娜正蹲在寄件柜台后面一张张翻看面单，手指都沾满了灰，见你推门进来立刻压低声音招呼你过去。',
     choices: [
@@ -924,7 +925,7 @@ export const OUTDOOR_CARDS: ExploreCardDefV2[] = [
         label: '陪她核对名牌，把还能用的包裹挑出来',
         previewTags: [T, G],
         effects: {
-          resultText: '你们很快翻出一只封口严实的旧包裹。莉娜顺手把柜台底下藏着的一瓶草莓牛奶塞给你，眼角弯了弯：「早知道你肯定会来这儿，给你留的。」',
+          resultText: '你们很快翻出一只封口严实的旧包裹。莉娜顺手把柜台底下藏着的一瓶草莓牛奶塞给你，眼角弯了弯：「早知道你也摸过来这儿嘞，给你留着呢。」',
           loot: [{ itemId: 'parcel_old', count: 1 }, { itemId: 'milk', count: 1 }],
           npcAttitude: { npcId: 'lina', delta: 6 },
           timeMins: 12,
@@ -936,7 +937,7 @@ export const OUTDOOR_CARDS: ExploreCardDefV2[] = [
         previewTags: [{ label: '消耗干粮', tone: 'neutral' }, G],
         condition: { itemId: 'rations', consumeItems: [{ itemId: 'rations', count: 1 }] },
         effects: {
-          resultText: '莉娜盯着手里那半块干粮看了两秒，低头轻轻咬了一口，声音比平时软了许多：「谢谢你……在大厅里大家都慌，我还以为得自己硬扛呢。」她把刚找到的蒸馏水塞进了你包里。',
+          resultText: '莉娜盯着手里那半块干粮看了两秒，低头轻轻咬了一口，声音比平时软了许多：「谢啦……楼里人挤人闹哄哄的，我还寻思这趟得自己硬扛嘞。」她把刚找到的蒸馏水塞进了你包里。',
           loot: [{ itemId: 'distilled_water', count: 1 }],
           npcAttitude: { npcId: 'lina', delta: 7 },
           timeMins: 8,
@@ -952,6 +953,7 @@ export const OUTDOOR_CARDS: ExploreCardDefV2[] = [
     tags: ['莉娜'],
     weight: 10,
     onceFlag: 'lina_event_corridor_done',
+    condition: { requiresFlag: 'lina_known' },
     title: '楼梯转角留记号的莉娜',
     body: '厚重的灰雾里，楼梯转角的墙上多出几道新鲜的粉笔箭头。再往前两步，莉娜正靠着柱子喘气，手里紧紧攥着半截粉笔和一块碎魔石。',
     choices: [
@@ -960,7 +962,7 @@ export const OUTDOOR_CARDS: ExploreCardDefV2[] = [
         label: '和她一起把回程的粉笔记号补清楚',
         previewTags: [T, G],
         effects: {
-          resultText: '并肩把这一层的箭头补完后，莉娜靠在墙边终于笑出了声，却又带点后怕：「刚刚雾压下来的时候，我还真怕走不出去了……好在遇到的是你。」她把手里的魔石碎屑塞给你，眼里满是依赖。',
+          resultText: '并肩把这一层的箭头补完后，莉娜靠在墙边终于笑出了声，却又带点后怕：「刚刚雾压下来的时候，我还真怕摸不出去嘞……好在碰见你。」她把手里的魔石碎屑塞给你，眼里满是依赖。',
           progressGain: 16,
           loot: [{ itemId: 'stone_shard', count: 1 }],
           npcAttitude: { npcId: 'lina', delta: 6 },
@@ -972,7 +974,7 @@ export const OUTDOOR_CARDS: ExploreCardDefV2[] = [
         label: '接过她的东西，护送她退回亮灯处',
         previewTags: [T, S],
         effects: {
-          resultText: '你走在靠近雾的那一侧，带着莉娜一步步退回走廊总灯下。直到看见灯光，她才松开一直揪着你袖口的手，低声说：「以后这种雾厚的地方，你别一个人硬闯，记得带上我。」',
+          resultText: '你走在靠近雾的那一侧，带着莉娜一步步退回走廊总灯下。直到看见灯光，她才松开一直揪着你袖口的手，低声说：「这种雾厚的地方下回别一个人硬闯，咋说也喊上我一声。」',
           pollution: -4,
           npcAttitude: { npcId: 'lina', delta: 8 },
           timeMins: 12,

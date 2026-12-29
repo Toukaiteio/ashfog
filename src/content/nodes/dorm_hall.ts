@@ -60,6 +60,14 @@ const veraNoahEffects: Effect[] = [
 ];
 
 const inAilinStage = (stage: string): Condition => ({ hasFlag: 'lina_ailin_stage', equals: stage });
+const linaAilinBefore: Condition = {
+  not: {
+    any: [inAilinStage('active'), inAilinStage('completed'), inAilinStage('refused')],
+  },
+};
+const linaAilinActive: Condition = inAilinStage('active');
+const linaAilinCompleted: Condition = inAilinStage('completed');
+const linaAilinRefused: Condition = inAilinStage('refused');
 
 const node: EventNode = {
   id: 'dorm_hall',
@@ -424,7 +432,16 @@ const node: EventNode = {
       echoLog: false,
       hideEffectBadges: true,
       effects: [
-        { type: 'emitLog', style: 'narrative', key: 'npc.story.hall_lina_ask' },
+        {
+          type: 'emitLog',
+          style: 'narrative',
+          conditionalKeys: [
+            { key: 'npc.story.hall_lina_ask', condition: linaAilinBefore },
+            { key: 'npc.story.hall_lina_ask_active', condition: linaAilinActive },
+            { key: 'npc.story.hall_lina_ask_completed', condition: linaAilinCompleted },
+            { key: 'npc.story.hall_lina_ask_refused', condition: linaAilinRefused },
+          ],
+        },
         { type: 'setFlag', key: 'lina_asked_campus', value: true },
         { type: 'setNpcMet', npcId: 'lina', met: true },
         { type: 'modifyNpcAffection', npcId: 'lina', delta: 2 },
@@ -466,7 +483,16 @@ const node: EventNode = {
         { type: 'advanceTime', minutes: 15 },
         { type: 'setFlag', key: 'lina_chatted_snacks', value: true },
         { type: 'modifyNpcAffection', npcId: 'lina', delta: 5 },
-        { type: 'emitLog', style: 'narrative', key: `${N}.lina.log_chat_snacks` },
+        {
+          type: 'emitLog',
+          style: 'narrative',
+          conditionalKeys: [
+            { key: `${N}.lina.log_chat_snacks`, condition: linaAilinBefore },
+            { key: `${N}.lina.log_chat_snacks_active`, condition: linaAilinActive },
+            { key: `${N}.lina.log_chat_snacks_completed`, condition: linaAilinCompleted },
+            { key: `${N}.lina.log_chat_snacks_refused`, condition: linaAilinRefused },
+          ],
+        },
       ],
     },
     {
@@ -486,7 +512,16 @@ const node: EventNode = {
         { type: 'addItem', itemId: 'rations', count: 1 },
         { type: 'addItem', itemId: 'mat_tape', count: 1 },
         { type: 'modifyNpcAffection', npcId: 'lina', delta: 7 },
-        { type: 'emitLog', style: 'narrative', key: `${N}.lina.log_share_route` },
+        {
+          type: 'emitLog',
+          style: 'narrative',
+          conditionalKeys: [
+            { key: `${N}.lina.log_share_route`, condition: linaAilinBefore },
+            { key: `${N}.lina.log_share_route_active`, condition: linaAilinActive },
+            { key: `${N}.lina.log_share_route_completed`, condition: linaAilinCompleted },
+            { key: `${N}.lina.log_share_route_refused`, condition: linaAilinRefused },
+          ],
+        },
       ],
     },
     {
