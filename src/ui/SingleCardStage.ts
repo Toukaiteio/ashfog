@@ -5,7 +5,7 @@ import { ARCHETYPE_SPELLS } from '../core/systems/config';
 import { regionMetaById, regionMetaByNodeId } from '../core/systems/config';
 import type { ExploreCardDefV2, ExploreChoiceDef } from '../core/systems/config';
 import type { ExploreDeckStateV2 } from '../core/systems/deckEngineV2';
-import { effectiveSpellMpCost } from '../core/systems/deckEngineV2';
+import { effectiveSpellMpCost, weightRatio } from '../core/systems/deckEngineV2';
 import { analysisLevel } from '../core/systems/npcEco';
 import { CHOICE_NEXT_SHARDS_SVG } from './icons';
 import { escapeHtml } from './Modals';
@@ -577,7 +577,10 @@ export class SingleCardStage {
       : '';
     const textHtml = st.resultText ? `<p class="sc-region-desc sc-region-result-text">${renderInlineRichHtml(reg, st.resultText, false)}</p>` : '';
     const notesHtml = st.resultNotes.map((n) => `<div class="sc-region-note">${escapeHtml(n)}</div>`).join('');
-    return `${actionLine}${textHtml}${this.regionChangesHtml(st)}${notesHtml}${this.regionContinueButton(reg.t('explore.deck.next_event'))}`;
+    const lightenHtml = weightRatio(this.engine.store.getState()) >= 0.85
+      ? `<button type="button" class="sc-aux-btn sc-region-lighten" data-sc-open-craft="1">${escapeHtml(reg.t('explore.deck.lighten'))}</button>`
+      : '';
+    return `${actionLine}${textHtml}${this.regionChangesHtml(st)}${notesHtml}${lightenHtml}${this.regionContinueButton(reg.t('explore.deck.next_event'))}`;
   }
 
   private regionChangeRow(label: string, values: string): string {
@@ -989,6 +992,7 @@ export class SingleCardStage {
     root.querySelectorAll<HTMLButtonElement>('[data-sc-advance]').forEach((btn) => {
       btn.addEventListener('click', () => this.advanceOrExit());
     });
+    root.querySelector<HTMLButtonElement>('[data-sc-open-craft]')?.addEventListener('click', () => this.openCraft?.());
     root.querySelectorAll<HTMLButtonElement>('[data-sc-retreat]').forEach((btn) => {
       btn.addEventListener('click', () => {
         if (this.root?.querySelector('.sc-region-choice.is-committed')) return;

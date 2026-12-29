@@ -30,7 +30,6 @@ import {
   renderEquipmentGridHtml,
 } from './equipmentView';
 import { PLAYER_NAME_MAX_LENGTH } from '../core/defaults';
-import { regionMetaById } from '../core/systems/config';
 import { canExchangeLinaOffer, getLinaBarterOffers } from '../core/systems/linaBarter';
 import { openOldParcel } from '../core/systems/npcEco';
 import { renderNpcRowsHtml } from './npcView';
@@ -1664,17 +1663,6 @@ export class App implements ModalHost {
       if (openPanel === 'storage') openStorageModal(this, this.engine, () => this.closeModal());
       else if (openPanel === 'gift') openGiftModal(this, this.engine);
       else if (openPanel === 'bulletin') openBulletinModal(this, this.engine);
-      return;
-    }
-    if (view?.choice.openRegion) {
-      const meta = regionMetaById(view.choice.openRegion);
-      if (meta) {
-        if (meta.requiredItemId && (this.engine.store.getState().inventory[meta.requiredItemId] ?? 0) <= 0) {
-          this.engine.appendLog('expansion.hall.need_rooftop_key', 'warn');
-          return;
-        }
-        this.engine.dispatch({ type: 'OPEN_EXPLORE_REGION', regionId: meta.id });
-      }
       return;
     }
     this.clearChoiceRevealTimer();

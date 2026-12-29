@@ -899,6 +899,11 @@
 }
 
 /* 结算时标题留在原地；正文先入场，后面的行按实际显示顺序跟进。 */
+.sc-region-lighten {
+  display: block;
+  margin-top: 8px;
+  color: #A3B5C1;
+}
 .sc-region-body:not(.is-result) .sc-region-title,
 .sc-region-action,
 .sc-region-desc {
