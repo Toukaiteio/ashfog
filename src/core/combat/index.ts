@@ -154,4 +154,10 @@ export const COAT_ABSORB_RATIO = 0.5;
 export const COAT_ABSORB_DURABILITY_COST = 3;
 /** 外套破损判定阈值（耐久 <= 25 视为破损） */
 export const COAT_BROKEN_THRESHOLD = 25;
+export type {
+  CombatPresentationAction,
+  CombatPresentationSnapshot,
+  CombatPresentationStep,
+  CombatPresentationSequence,
+} from './presentation';
 export * from './CombatController';

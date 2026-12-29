@@ -65,6 +65,8 @@ export class MobileHud {
     private readonly settings: SettingsManager,
     private readonly modalHost: ModalHost,
     private readonly onReturnTitle: () => void,
+    private readonly interactionLocked: () => boolean = () => false,
+    private readonly getState: () => GameState = () => engine.store.getState(),
   ) {}
 
   reset(): void {
@@ -161,7 +163,7 @@ export class MobileHud {
   setBlackoutFreeze(frozen: boolean): void {
     if (this.blackoutFrozen === frozen) return;
     this.blackoutFrozen = frozen;
-    if (!frozen) this.refresh(this.engine.store.getState());
+    if (!frozen) this.refresh(this.getState());
   }
 
   refresh(state: GameState, initial = false): void {
@@ -170,7 +172,7 @@ export class MobileHud {
     this.renderTabbar(state);
     this.syncMobileChrome(state, initial);
     this.renderMobileBuffBar(state);
-    if (this.activeView !== 'action') this.renderPanel(this.activeView, state, initial);
+    if (this.activeView !== 'action' && !this.interactionLocked()) this.renderPanel(this.activeView, state, initial);
   }
 
   private renderMobileBuffBar(state: GameState): void {
@@ -362,7 +364,7 @@ export class MobileHud {
         ghostFill.style.width = `${pct}%`;
         el.addEventListener('click', (ev) => {
           ev.stopPropagation();
-          const cur = this.engine.store.getState().stats[def.id] ?? def.initial;
+          const cur = this.getState().stats[def.id] ?? def.initial;
           this.toggleInfo(reg.t('ui.hud.stat_info', {
             name: reg.t(def.nameKey),
             value: formatStatValue(def, cur),
@@ -601,6 +603,7 @@ export class MobileHud {
 
   /* ---------- 中区原地视图切换 ---------- */
   private setView(view: MobileView, animate = true): void {
+    if (this.interactionLocked() && view !== 'action') return;
     if (this.activeView === view) return;
     this.activeView = view;
     if (view === 'area') {
@@ -632,7 +635,7 @@ export class MobileHud {
       if (show) this.playViewEnter(center, animate);
     }
 
-    const u = this.engine.store.getState().unlockedHud;
+    const u = this.getState().unlockedHud;
     (['pack', 'area'] as const).forEach((view) => {
       const panel = document.getElementById(`m-panel-${view}`);
       if (!panel) return;
@@ -641,7 +644,7 @@ export class MobileHud {
       if (!allowed) panel.hidden = true;
       panel.hidden = !show;
       if (show) {
-        this.renderPanel(view, this.engine.store.getState());
+        if (!this.interactionLocked()) this.renderPanel(view, this.getState());
         this.playViewEnter(panel, animate);
       }
     });
@@ -700,6 +703,7 @@ export class MobileHud {
     host.querySelectorAll<HTMLElement>('.pack-slot.is-usable').forEach((el) => {
       if (el.dataset.equipItem) return;
       el.addEventListener('click', () => {
+        if (this.interactionLocked()) return;
         const id = el.dataset.itemId!;
         if (this.engine.reg.items.get(id)?.useEffects?.length) this.engine.dispatch({ type: 'USE_ITEM', itemId: id });
         else this.engine.dispatch({ type: 'INSPECT_ITEM', itemId: id });

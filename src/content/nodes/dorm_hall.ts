@@ -68,6 +68,11 @@ const linaAilinBefore: Condition = {
 const linaAilinActive: Condition = inAilinStage('active');
 const linaAilinCompleted: Condition = inAilinStage('completed');
 const linaAilinRefused: Condition = inAilinStage('refused');
+const linaCaringAilin: Condition = {
+  all: [inAilinStage('completed'), { npcStatus: 'ailin', equals: 'coma' }],
+};
+const linaInHall: Condition = { npcAtLocation: 'lina', locationId: 'dorm_hall' };
+const linaStallOpen: Condition = { not: linaCaringAilin };
 
 const node: EventNode = {
   id: 'dorm_hall',
@@ -425,10 +430,38 @@ const node: EventNode = {
 
     // ================= 莉娜 =================
     {
+      id: 'lina_away_caring',
+      labelKey: `${N}.lina.away_caring`,
+      npcId: 'lina',
+      condition: withIdle({ hasFlag: 'lina_known' }, linaCaringAilin, { not: linaInHall }),
+      echoLog: false,
+      hideEffectBadges: true,
+      effects: [{ type: 'emitLog', style: 'narrative', key: `${N}.lina.log_away_caring` }],
+    },
+    {
+      id: 'lina_passing_care',
+      labelKey: `${N}.lina.passing_care`,
+      npcId: 'lina',
+      condition: withIdle(
+        { hasFlag: 'lina_known' },
+        linaCaringAilin,
+        linaInHall,
+        { dayLimitReady: 'lina_passing_hall_day' },
+      ),
+      echoLog: false,
+      hideEffectBadges: true,
+      effects: [
+        { type: 'advanceTime', minutes: 10 },
+        { type: 'setFlag', key: 'lina_passing_hall_day', value: '__day__' },
+        { type: 'modifyNpcAttitude', npcId: 'lina', delta: 2, source: 'lina_passing_hall' },
+        { type: 'emitLog', style: 'narrative', keys: [`${N}.lina.log_passing_care_1`, `${N}.lina.log_passing_care_2`] },
+      ],
+    },
+    {
       id: 'lina_ask_campus',
       labelKey: `${N}.lina.ask`,
       npcId: 'lina',
-      condition: withIdle({ hasFlag: 'lina_known' }, { not: { hasFlag: 'lina_asked_campus' } }),
+      condition: withIdle({ hasFlag: 'lina_known' }, linaStallOpen, { not: { hasFlag: 'lina_asked_campus' } }),
       echoLog: false,
       hideEffectBadges: true,
       effects: [
@@ -474,6 +507,7 @@ const node: EventNode = {
       npcId: 'lina',
       condition: withIdle(
         { hasFlag: 'lina_known' },
+        linaStallOpen,
         { hasFlag: 'lina_asked_campus' },
         { not: { hasFlag: 'lina_chatted_snacks' } },
       ),
@@ -501,6 +535,7 @@ const node: EventNode = {
       npcId: 'lina',
       condition: withIdle(
         { hasFlag: 'lina_known' },
+        linaStallOpen,
         { hasFlag: 'lina_chatted_snacks' },
         { not: { hasFlag: 'lina_shared_route' } },
       ),
@@ -528,7 +563,7 @@ const node: EventNode = {
       id: 'lina_open_barter',
       labelKey: `${N}.lina.barter`,
       npcId: 'lina',
-      condition: withIdle({ hasFlag: 'lina_known' }),
+      condition: withIdle({ hasFlag: 'lina_known' }, linaStallOpen),
       echoLog: false,
       hideEffectBadges: true,
       effects: [{ type: 'setFlag', key: 'lina_goods_open', value: true }],
@@ -768,6 +803,62 @@ const node: EventNode = {
     },
 
     // ================= 驻地事务（原生选项） =================
+    {
+      id: 'hall_meet_noah_cooking',
+      labelKey: 'npc.noah.meet_hall_cooking',
+      npcId: 'noah',
+      condition: withIdle(
+        { hasFlag: 'noah_awake' },
+        { npcStatus: 'noah', equals: 'normal' },
+        { not: { hasFlag: 'noah_permanently_removed' } },
+        { not: { npcRemoved: 'noah' } },
+        { isCompanion: 'noah', equals: false },
+        { npcAtLocation: 'noah', locationId: 'dorm_hall' },
+        { dayLimitReady: 'noah_hall_cook_day' },
+      ),
+      echoLog: false,
+      hideEffectBadges: true,
+      effects: [
+        { type: 'advanceTime', minutes: 15 },
+        { type: 'setFlag', key: 'noah_hall_cook_day', value: '__day__' },
+        { type: 'modifyStat', target: 'hunger', delta: 6 },
+        {
+          type: 'emitLog',
+          style: 'narrative',
+          conditionalKeys: [
+            { key: 'npc.noah.log_hall_cooking_low_1', condition: { npcAttitude: 'noah', op: 'lt', value: 40 } },
+            { key: 'npc.noah.log_hall_cooking_low_2', condition: { npcAttitude: 'noah', op: 'lt', value: 40 } },
+            {
+              key: 'npc.noah.log_hall_cooking_1',
+              condition: { all: [{ npcAttitude: 'noah', op: 'gte', value: 40 }, { npcAttitude: 'noah', op: 'lte', value: 60 }] },
+            },
+            {
+              key: 'npc.noah.log_hall_cooking_2',
+              condition: { all: [{ npcAttitude: 'noah', op: 'gte', value: 40 }, { npcAttitude: 'noah', op: 'lte', value: 60 }] },
+            },
+            {
+              key: 'npc.noah.log_hall_cooking_above_1',
+              condition: { all: [{ npcAttitude: 'noah', op: 'gt', value: 60 }, { npcAttitude: 'noah', op: 'lt', value: 70 }] },
+            },
+            {
+              key: 'npc.noah.log_hall_cooking_above_2',
+              condition: { all: [{ npcAttitude: 'noah', op: 'gt', value: 60 }, { npcAttitude: 'noah', op: 'lt', value: 70 }] },
+            },
+            {
+              key: 'npc.noah.log_hall_cooking_like_1',
+              condition: { all: [{ npcAttitude: 'noah', op: 'gte', value: 70 }, { npcAttitude: 'noah', op: 'lt', value: 95 }] },
+            },
+            {
+              key: 'npc.noah.log_hall_cooking_like_2',
+              condition: { all: [{ npcAttitude: 'noah', op: 'gte', value: 70 }, { npcAttitude: 'noah', op: 'lt', value: 95 }] },
+            },
+            { key: 'npc.noah.log_hall_cooking_adore_1', condition: { npcAttitude: 'noah', op: 'gte', value: 95 } },
+            { key: 'npc.noah.log_hall_cooking_adore_2', condition: { npcAttitude: 'noah', op: 'gte', value: 95 } },
+          ],
+        },
+        { type: 'modifyNpcAttitude', npcId: 'noah', delta: 2, source: 'noah_hall_cooking' },
+      ],
+    },
     {
       id: 'hall_give_gift',
       labelKey: 'dorm.dorm_hub.c_gift',

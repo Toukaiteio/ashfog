@@ -1001,4 +1001,40 @@ export const INDOOR_CARDS: ExploreCardDefV2[] = [
       },
     ],
   },
+  {
+    id: 'cd_lina_passing_care',
+    pool: 'region',
+    regionIds: ['corridor_dorm'],
+    kind: 'event',
+    tags: ['莉娜'],
+    weight: 12,
+    harvestKey: 'lina_corridor_care_day',
+    title: '端着热水赶路的莉娜',
+    body: '走廊尽头传来一阵急促的脚步声。莉娜端着冒热气的铜盆、臂弯里还夹着一叠干净布巾，正低头往 304 寝室的方向赶。她眼下泛着淡淡的青黑，差点和你迎面撞上。',
+    choices: [
+      {
+        id: 'help_carry',
+        label: '顺手帮她把布巾和热水送到 304 门口',
+        previewTags: [T, G],
+        effects: {
+          regrowDays: 1,
+          resultText: '你接过温热的铜盆陪她走到 304 门口。莉娜接过去时轻声道了句谢，声音明显比平时哑：「艾琳这两天烧还没退稳，我得紧着点看。谢啦，回头等她醒了再好好谢你。」',
+          npcAttitude: { npcId: 'lina', delta: 3 },
+          timeMins: 5,
+        },
+      },
+      {
+        id: 'share_ration_care',
+        label: '递她一份干粮，劝她顾好自己',
+        previewTags: [{ label: '消耗干粮', tone: 'neutral' }, G],
+        condition: { itemId: 'rations', consumeItems: [{ itemId: 'rations', count: 1 }] },
+        effects: {
+          regrowDays: 1,
+          resultText: '莉娜愣了一下才空出一只手接过去，难得没飙方言打趣：「……谢嘞。我顾着守她，确实忘了今天还没咋吃东西。艾琳那边稳住些，我再下楼跟你聊。」',
+          npcAttitude: { npcId: 'lina', delta: 5 },
+          timeMins: 5,
+        },
+      },
+    ],
+  },
 ];

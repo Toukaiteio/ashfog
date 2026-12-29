@@ -9,6 +9,10 @@
   margin-right: auto;
 }
 
+.combat-stage [hidden] {
+  display: none;
+}
+
 .combat-enemy-zone {
   position: relative;
   display: flex;
@@ -51,6 +55,10 @@
   flex-shrink: 0;
 }
 
+.combat-enemy-traits {
+  display: contents;
+}
+
 .combat-trait {
   padding: 2px 7px;
   font-size: 11px;
@@ -70,14 +78,14 @@
   position: absolute;
   inset: 0 auto 0 0;
   background: #DCE2E8;
-  transition: width 300ms linear 150ms;
+  transition: width 650ms linear 250ms;
 }
 
 .combat-hp-fill {
   position: absolute;
   inset: 0 auto 0 0;
   background-color: #C85A53;
-  transition: width 120ms linear;
+  transition: width 650ms linear;
 }
 
 .combat-poise {
@@ -188,12 +196,55 @@
   background: rgba(255, 255, 255, 0.14);
 }
 
+.combat-phase,
+.combat-playback-status {
+  min-height: 1.6em;
+  margin-top: 10px;
+  color: #CFD6DC;
+  font-size: 12px;
+  line-height: 1.6;
+  text-align: center;
+}
+
+.combat-stage [data-combat-summary] {
+  height: 5.1em;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  font-size: 12px;
+  scrollbar-width: thin;
+}
+
+.combat-round-summary {
+  margin-top: 6px;
+  color: #9AA3AC;
+  font-size: 12px;
+  line-height: 1.7;
+  text-align: center;
+}
+
+.combat-summary-values {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 12px;
+}
+
+.combat-summary-value {
+  font-variant-numeric: tabular-nums;
+}
+
+.combat-summary-value.is-loss { color: #D4A19E; }
+.combat-summary-value.is-gain { color: #7BA3B5; }
+.combat-summary-value.is-mana { color: #9EB9C9; }
+.combat-summary-value.is-neutral { color: #CFD6DC; }
+
 .combat-log {
   margin-top: 10px;
-  min-height: 66px;
+  height: 88px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
-  justify-content: flex-end;
   gap: 4px;
   text-align: center;
 }
@@ -222,6 +273,7 @@
 }
 
 .combat-player-bars {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 18px;
@@ -243,16 +295,29 @@
 }
 
 .combat-bar-track {
+  position: relative;
   flex: 1 1 auto;
   height: 5px;
   min-width: 0;
+  overflow: hidden;
   background: rgba(255, 255, 255, 0.07);
 }
 
+.combat-bar-ghost,
 .combat-bar-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
   display: block;
   height: 100%;
-  transition: width 200ms linear;
+}
+
+.combat-bar-ghost {
+  background: #DCE2E8;
+  transition: width 650ms linear 250ms;
+}
+
+.combat-bar-fill {
+  transition: width 650ms linear;
 }
 
 .combat-bar-fill.is-hp { background: #7BA3B5; }
@@ -296,7 +361,6 @@
   background-color: rgba(255, 255, 255, 0.04);
   border: 1px solid rgba(255, 255, 255, 0.1);
   border-left: 3px solid #8B949E;
-  border-radius: 0;
   color: #E6EDF3;
   cursor: pointer;
   text-align: left;
@@ -351,7 +415,6 @@
   padding: 4px 14px;
   background: transparent;
   border: 1px solid rgba(255, 255, 255, 0.16);
-  border-radius: 0;
   color: #9AA3AC;
   font-size: 12px;
   cursor: pointer;
@@ -428,8 +491,12 @@
   font-weight: 700;
   color: #E6EDF3;
   pointer-events: none;
-  animation: combat-float 550ms ease-out both;
+  animation: combat-float 1200ms ease-out both;
 }
+
+.combat-float-text.is-loss { color: #D4A19E; }
+.combat-float-text.is-gain { color: #7BA3B5; }
+.combat-float-text.is-mana { color: #9EB9C9; }
 
 @keyframes combat-float {
   0% { opacity: 0; transform: translateY(4px); }

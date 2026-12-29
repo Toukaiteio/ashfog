@@ -1,4 +1,5 @@
 import type { AttitudeCapId, AttitudeStageId } from '../relationship/AttitudeSystem';
+import type { Condition } from '../types';
 
 export type NpcGender = 'male' | 'female' | 'other';
 
@@ -27,12 +28,23 @@ export interface NpcScheduleSlot {
   activity?: string;
 }
 
+export interface NpcScheduleRule {
+  /** 规则标识（便于调试与测试） */
+  id?: string;
+  /** 生效条件（复用通用 Condition；不填则无条件命中） */
+  when?: Condition;
+  /** 该优先级生效时覆盖的时段表；命中首个匹配时段即生效 */
+  slots: NpcScheduleSlot[];
+}
+
 export interface NpcSchedule {
   /** 睡眠时间（24小时制 'HH:mm'） */
   sleepTime: string;
   /** 起床时间（24小时制 'HH:mm'） */
   wakeTime: string;
-  /** 活动时间表（各时段所在区域） */
+  /** 优先级条件日程（从上到下判定，首个命中的规则及其时段生效） */
+  priorities?: NpcScheduleRule[];
+  /** 常规活动时间表（各时段所在区域，兜底） */
   slots: NpcScheduleSlot[];
 }
 

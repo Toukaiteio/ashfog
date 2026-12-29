@@ -305,12 +305,12 @@
 
 .sc-hp-ghost {
   background: #C0CAD1;
-  transition: transform 330ms ease-out 150ms;
+  transition: transform 650ms ease-out 250ms;
 }
 
 .sc-hp-fill {
   background: #C85A53;
-  transition: transform 125ms ease-out;
+  transition: transform 650ms ease-out;
 }
 
 .sc-hp-track.is-restoring .sc-hp-ghost {
@@ -371,11 +371,21 @@
   animation: sc-region-fade 200ms ease-out backwards;
 }
 
+.sc-round-summary {
+  height: 5.1em;
+  margin-bottom: 12px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  font-size: 12px;
+  scrollbar-width: thin;
+  scrollbar-color: #414A52 transparent;
+}
+
 .sc-log {
   display: flex;
   flex-direction: column;
   height: 5.1em;
-  margin: 18px 0 28px;
+  margin: 6px 0 10px;
   overflow-y: auto;
   scrollbar-width: thin;
   scrollbar-color: #414A52 transparent;
@@ -555,7 +565,7 @@
   font-weight: 700;
   line-height: 1.2;
   white-space: nowrap;
-  animation: combat-float 550ms ease-out both;
+  animation: combat-float 1200ms ease-out both;
 }
 
 .sc-float.is-loss { color: #EE9188; }
@@ -781,11 +791,6 @@
   line-height: 1.8;
   color: #98A3AD;
   white-space: nowrap;
-}
-
-.sc-region-choice:hover .sc-excl-dot,
-.sc-region-choice:focus-visible .sc-excl-dot {
-  background: #161A1E;
 }
 
 .sc-region-change-values {

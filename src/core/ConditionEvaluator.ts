@@ -1,6 +1,7 @@
 import type { Condition, EventPayloadMap, EventType, GameState } from './types';
 import type { ContentRegistry } from './Registry';
 import { createNpcRuntimeState, isNpcPermanentlyRemoved } from './npc/state';
+import { getNpcLocation } from './npc/schedule';
 import { getTideInfo } from './exploration/tide';
 import { getEffectiveCorruptionForPenalty } from './equipment';
 
@@ -75,6 +76,10 @@ export function evaluateCondition(cond: Condition, ctx: ConditionContext): boole
     const def = ctx.reg?.npcs.tryGet(cond.npcStatus);
     const runtime = state.npcs[cond.npcStatus] ?? (def ? createNpcRuntimeState(def) : undefined);
     return runtime ? runtime.status === cond.equals : false;
+  }
+  if ('npcAtLocation' in cond) {
+    if (!ctx.reg) return false;
+    return getNpcLocation(state, ctx.reg, cond.npcAtLocation) === cond.locationId;
   }
   if ('npcRemoved' in cond) {
     return isNpcPermanentlyRemoved(state, cond.npcRemoved) === (cond.equals ?? true);
@@ -169,6 +174,9 @@ export function explainCondition(
     return evaluateCondition(cond, { state, reg }) ? null : reg.t('ui.reason.unmet');
   }
   if ('npcStatus' in cond) {
+    return evaluateCondition(cond, { state, reg }) ? null : reg.t('ui.reason.unmet');
+  }
+  if ('npcAtLocation' in cond) {
     return evaluateCondition(cond, { state, reg }) ? null : reg.t('ui.reason.unmet');
   }
   if ('npcRemoved' in cond) {

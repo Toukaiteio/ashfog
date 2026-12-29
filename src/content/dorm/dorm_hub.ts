@@ -56,7 +56,86 @@ const node: EventNode = {
   textKeys: [`${P}.env_alone`],
   textVariants: [
     { condition: { npcStatus: 'noah', equals: 'coma' }, textKeys: [`${P}.env_coma`] },
-    { condition: { hasFlag: 'noah_awake' }, textKeys: [`${P}.env_awake`] },
+    {
+      condition: {
+        all: [
+          { hasFlag: 'noah_awake' },
+          { npcStatus: 'noah', equals: 'normal' },
+          { not: { hasFlag: 'noah_permanently_removed' } },
+          { not: { npcRemoved: 'noah' } },
+          { npcAtLocation: 'noah', locationId: 'dorm_hub' },
+          { npcAttitude: 'noah', op: 'lt', value: 40 },
+        ],
+      },
+      textKeys: [`${P}.env_awake`, `${P}.greet_low`],
+    },
+    {
+      condition: {
+        all: [
+          { hasFlag: 'noah_awake' },
+          { npcStatus: 'noah', equals: 'normal' },
+          { not: { hasFlag: 'noah_permanently_removed' } },
+          { not: { npcRemoved: 'noah' } },
+          { npcAtLocation: 'noah', locationId: 'dorm_hub' },
+          { npcAttitude: 'noah', op: 'gte', value: 40 },
+          { npcAttitude: 'noah', op: 'lte', value: 60 },
+        ],
+      },
+      textKeys: [`${P}.env_awake`, `${P}.greet_friend`],
+    },
+    {
+      condition: {
+        all: [
+          { hasFlag: 'noah_awake' },
+          { npcStatus: 'noah', equals: 'normal' },
+          { not: { hasFlag: 'noah_permanently_removed' } },
+          { not: { npcRemoved: 'noah' } },
+          { npcAtLocation: 'noah', locationId: 'dorm_hub' },
+          { npcAttitude: 'noah', op: 'gt', value: 60 },
+          { npcAttitude: 'noah', op: 'lt', value: 70 },
+        ],
+      },
+      textKeys: [`${P}.env_awake`, `${P}.greet_above`],
+    },
+    {
+      condition: {
+        all: [
+          { hasFlag: 'noah_awake' },
+          { npcStatus: 'noah', equals: 'normal' },
+          { not: { hasFlag: 'noah_permanently_removed' } },
+          { not: { npcRemoved: 'noah' } },
+          { npcAtLocation: 'noah', locationId: 'dorm_hub' },
+          { npcAttitude: 'noah', op: 'gte', value: 70 },
+          { npcAttitude: 'noah', op: 'lt', value: 95 },
+        ],
+      },
+      textKeys: [`${P}.env_awake`, `${P}.greet_like`],
+    },
+    {
+      condition: {
+        all: [
+          { hasFlag: 'noah_awake' },
+          { npcStatus: 'noah', equals: 'normal' },
+          { not: { hasFlag: 'noah_permanently_removed' } },
+          { not: { npcRemoved: 'noah' } },
+          { npcAtLocation: 'noah', locationId: 'dorm_hub' },
+          { npcAttitude: 'noah', op: 'gte', value: 95 },
+        ],
+      },
+      textKeys: [`${P}.env_awake`, `${P}.greet_adore`],
+    },
+    {
+      condition: {
+        all: [
+          { hasFlag: 'noah_awake' },
+          { npcStatus: 'noah', equals: 'normal' },
+          { not: { hasFlag: 'noah_permanently_removed' } },
+          { not: { npcRemoved: 'noah' } },
+          { not: { npcAtLocation: 'noah', locationId: 'dorm_hub' } },
+        ],
+      },
+      textKeys: [`${P}.env_awake_out`],
+    },
     {
       condition: { any: [{ npcStatus: 'noah', equals: 'missing' }, { hasFlag: 'noah_permanently_removed' }, { npcRemoved: 'noah' }] },
       textKeys: [`${P}.env_alone`],
@@ -184,6 +263,7 @@ const node: EventNode = {
           { npcStatus: 'noah', equals: 'normal' },
           { not: { hasFlag: 'noah_permanently_removed' } },
           { not: { npcRemoved: 'noah' } },
+          { npcAtLocation: 'noah', locationId: 'dorm_hub' },
         ],
       },
       openPanel: 'gift',
@@ -200,6 +280,7 @@ const node: EventNode = {
           { npcStatus: 'noah', equals: 'normal' },
           { not: { hasFlag: 'noah_permanently_removed' } },
           { not: { npcRemoved: 'noah' } },
+          { npcAtLocation: 'noah', locationId: 'dorm_hub' },
           { tidePhase: 'night' },
           { dayLimitReady: 'noah_deep_talk_day' },
           {

@@ -33,6 +33,7 @@ export const ConditionSchema: z.ZodType<Condition> = z.lazy(() =>
     z.object({ npcAttitude: z.string().min(1), op: StatOpSchema, value: z.number() }),
     z.object({ npcRomanceable: z.string().min(1), equals: z.boolean().optional() }),
     z.object({ npcStatus: z.string().min(1), equals: z.enum(['normal', 'missing', 'injured', 'dead', 'estranged', 'coma']) }),
+    z.object({ npcAtLocation: z.string().min(1), locationId: z.string().min(1) }),
     z.object({ npcRemoved: z.string().min(1), equals: z.boolean().optional() }),
     z.object({ isCompanion: z.string().min(1), equals: z.boolean().optional() }),
     z.object({ knowsSpell: z.string().min(1) }),
@@ -369,6 +370,26 @@ export const TriggerDefSchema = z.object({
   priority: z.number().optional(),
 });
 
+const NpcScheduleSlotSchema = z.object({
+  start: z.string().min(1),
+  end: z.string().min(1),
+  locationId: z.string().min(1),
+  activity: z.string().min(1).optional(),
+});
+
+const NpcScheduleRuleSchema = z.object({
+  id: z.string().min(1).optional(),
+  when: ConditionSchema.optional(),
+  slots: z.array(NpcScheduleSlotSchema).min(1),
+});
+
+const NpcScheduleSchema = z.object({
+  sleepTime: z.string().min(1),
+  wakeTime: z.string().min(1),
+  priorities: z.array(NpcScheduleRuleSchema).optional(),
+  slots: z.array(NpcScheduleSlotSchema).min(1),
+});
+
 export const NpcDefinitionSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
@@ -376,6 +397,7 @@ export const NpcDefinitionSchema = z.object({
   romanceable: z.boolean(),
   initialAffection: z.number().int().min(-50).max(100).optional(),
   noAttitude: z.boolean().optional(),
+  schedule: NpcScheduleSchema.optional(),
   descriptionKey: z.string().min(1),
   tags: z.array(z.string().min(1)).optional(),
 });

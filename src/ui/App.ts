@@ -37,6 +37,7 @@ import { renderObjectivesHtml, reconcileObjectiveList, usesQuestPanel } from './
 import { renderBuffBarHtml, renderNoahCorruptionBarHtml } from './hudExtras';
 import { bindLocationDirectory, renderLocationDirectoryHtml } from './locationDirectory';
 import { CombatPanel } from './CombatPanel';
+import { CombatPlayback } from './CombatPlayback';
 import { openBulletinModal, openGiftModal, openStorageModal } from './featureModals';
 import { bindDragModeDelegation, renderDragModeSwitchHtml } from './dragControls';
 import { ensureAttitudeLockDelegation } from './attitudeView';
@@ -109,6 +110,7 @@ export class App implements ModalHost {
   private cardItemTipAnchor: HTMLElement | null = null;
   private saveFeedbackTimer: ReturnType<typeof setTimeout> | null = null;
   private mobileHud: MobileHud;
+  private readonly combatPlayback: CombatPlayback;
   private readonly cgDirector: CgDirector;
   private hudInitialized = false;
   private lastUnlockedHud: Partial<Record<HudModule, boolean>> = {};
@@ -130,7 +132,11 @@ export class App implements ModalHost {
     private readonly soundMgr?: SoundManager,
     storage: StorageAdapter = new MemoryStorageAdapter(),
   ) {
-    this.mobileHud = new MobileHud(engine, settings, this, () => this.renderTitle());
+    this.combatPlayback = new CombatPlayback(engine, () => this.screen === 'game');
+    this.combatPlayback.subscribe(() => {
+      if (this.screen === 'game') this.refreshGameView();
+    });
+    this.mobileHud = new MobileHud(engine, settings, this, () => this.renderTitle(), () => this.combatPlayback.busy, () => this.combatPlayback.getState());
     this.cgDirector = new CgDirector(engine.reg, new CgGalleryStore(storage), () => !!this.logRenderer?.isTyping());
   }
 
@@ -138,6 +144,21 @@ export class App implements ModalHost {
     this.applySettings();
     bindDragModeDelegation();
     this.settings.subscribe(() => this.applySettings());
+    const blockDuringCombat = (event: Event) => {
+      if (this.screen !== 'game' || !this.combatPlayback.busy) return;
+      const target = event.target instanceof Element ? event.target : null;
+      if (target?.closest('input, textarea, select, [contenteditable="true"], .modal-backdrop, .modal-sheet')) return;
+      if (event instanceof KeyboardEvent) {
+        if (!/^[1-9]$/.test(event.key) && event.key !== ' ' && event.key !== 'Enter') return;
+      } else if (!target?.closest('.game-columns, .m-panel, .split-qty-bar')) {
+        return;
+      }
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    };
+    document.addEventListener('click', blockDuringCombat, true);
+    document.addEventListener('pointerdown', blockDuringCombat, true);
+    document.addEventListener('keydown', blockDuringCombat, true);
 
     this.engine.store.subscribe(() => {
       if (this.screen === 'game') this.refreshGameView();
@@ -321,6 +342,11 @@ export class App implements ModalHost {
   private renderTitle(): void {
     this.titleTransitioning = false;
     this.screen = 'title';
+    this.combatPlayback.cancel();
+    this.cardStage?.unmount();
+    this.cardStage = null;
+    this.combatPanel?.unmount();
+    this.combatPanel = null;
     this.choiceWarningEvents?.abort();
     this.entityDetail?.close();
     this.cgDirector.close();
@@ -774,7 +800,7 @@ export class App implements ModalHost {
   private refreshGameView(initial = false): void {
     if (this.screen !== 'game' || !this.logHost) return;
     const reg = this.engine.reg;
-    const state = this.engine.store.getState();
+    const state = this.combatPlayback.getState();
     const node = this.engine.currentNode();
     const world = node.world;
     // 子区块渲染后再统一做模块显隐同步，避免空区块闪烁
@@ -805,15 +831,17 @@ export class App implements ModalHost {
 
     this.renderCompactStats(state.stats, initial || this.statRefs.size === 0);
     this.renderTraits(state.tags);
-    this.renderEquipment();
-    this.renderPack(state);
-    this.renderWorldSide(initial);
+    if (!this.combatPlayback.busy) {
+      this.renderEquipment();
+      this.renderPack(state);
+      this.renderWorldSide(initial);
+    }
     this.renderBuffAndNoahExtra(state);
     this.syncLocationCardsView(state);
     this.syncCombatPanel();
     document.body.classList.toggle('sc-in-combat', Boolean(state.combat));
     this.renderNpcSide(state);
-    this.syncCodexEntry();
+    if (!this.combatPlayback.busy) this.syncCodexEntry();
     this.mobileHud.refresh(state, initial);
     this.syncHudLock(state, initial);
 
@@ -1173,6 +1201,7 @@ export class App implements ModalHost {
       if (!isEquipment) {
         if (usable) {
           el.addEventListener('click', () => {
+            if (this.combatPlayback.busy) return;
             this.hidePackTooltip();
             this.engine.dispatch({ type: 'USE_ITEM', itemId });
           });
@@ -1380,7 +1409,7 @@ export class App implements ModalHost {
 
     if (cardStageActive) {
       if (!this.cardStage) {
-        this.cardStage = new SingleCardStage(this.engine, () => openPortableCraftModal(this, this.engine));
+        this.cardStage = new SingleCardStage(this.engine, this.combatPlayback, () => openPortableCraftModal(this, this.engine));
         this.cardStage.setItemClickHandler((itemId, anchor) => this.toggleCardItemTooltip(itemId, anchor));
       }
       this.cardStage.mount();
@@ -1412,12 +1441,12 @@ export class App implements ModalHost {
   private syncCombatPanel(): void {
     const dock = document.getElementById('decision-zone');
     if (!dock) return;
-    const st = this.engine.store.getState();
+    const st = this.combatPlayback.getState();
     const cardStageActive =
       Boolean(st.exploreDeckV2) ||
       Boolean(st.combat && this.engine.currentNode()?.world && this.engine.currentNode().id !== 'dorm_hall' && this.engine.currentNode().id !== 'dorm_hub');
-    if (this.engine.store.getState().combat && !cardStageActive) {
-      if (!this.combatPanel) this.combatPanel = new CombatPanel(this.engine);
+    if (st.combat && !cardStageActive) {
+      if (!this.combatPanel) this.combatPanel = new CombatPanel(this.engine, this.combatPlayback);
       this.combatPanel.mount(dock);
       this.combatPanel.render();
       dock.hidden = true;
@@ -1927,6 +1956,10 @@ export class App implements ModalHost {
       return;
     }
     if (this.modalOverlay || this.screen !== 'game') return;
+    if (this.combatPlayback.busy && (/^[1-9]$/.test(e.key) || e.key === ' ' || e.key === 'Enter')) {
+      e.preventDefault();
+      return;
+    }
 
     const gs = this.engine.store.getState();
     if (gs.locationId === 'dorm_hall' && gs.player.flags.lina_goods_open === true) {

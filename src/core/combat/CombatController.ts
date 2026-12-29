@@ -1,4 +1,6 @@
-import type { CombatIntent, CombatState } from './index';
+import type { CombatActionType, CombatIntent, CombatState } from './index';
+import type { CombatPresentationAction } from './presentation';
+import { CombatPresentationRecorder } from './presentation';
 import {
   COMBAT_SPELLS,
   COAT_ABSORB_DURABILITY_COST,
@@ -42,6 +44,9 @@ export interface CombatFeedback {
  * - 诺亚同行援护：冷却 3 回合的 魔力分流/牵制干扰；态度朋友之上以上被动减伤；掩护撤离计入 noahCoopSurviveCount
  */
 export class CombatController {
+  private nextPresentationId = 1;
+  private presentation: CombatPresentationRecorder | null = null;
+
   constructor(
     private readonly store: StateStore,
     private readonly bus: EventBus,
@@ -49,6 +54,49 @@ export class CombatController {
     private readonly effects: EffectDispatcher,
     private readonly rng: RNG,
   ) {}
+
+  /** 包裹同步命令，READY 必须在 COMBAT_ENDED 的同步奖励/卡堆回调全部返回后发布。 */
+  private withPresentation(action: CombatPresentationAction, run: (roundLog: string[]) => boolean): boolean {
+    const id = this.nextPresentationId++;
+    const c = this.store.getState().combat;
+    const roundLog: string[] = [];
+    const previous = this.presentation;
+    const presentation = c
+      ? new CombatPresentationRecorder(id, action, c, () => this.store.getState(), roundLog)
+      : null;
+    this.presentation = presentation;
+    let accepted = false;
+    try {
+      if (presentation) {
+        presentation.beginStep('player');
+        this.bus.emit('COMBAT_PRESENTATION_STARTED', {
+          id,
+          action: { ...presentation.sequence.action },
+          before: structuredClone(presentation.sequence.before),
+        });
+      }
+      accepted = run(roundLog);
+      return accepted;
+    } finally {
+      this.presentation = previous;
+      if (accepted && presentation) {
+        presentation.finishStep();
+        if (presentation.sequence.steps.length) {
+          this.bus.emit('COMBAT_PRESENTATION_READY', presentation.sequence);
+        } else {
+          this.bus.emit('COMBAT_PRESENTATION_CANCELLED', { id });
+        }
+      } else {
+        // 没有战斗时无法提供 START 快照，但无效命令仍以 CANCEL 收束，且不产生步骤。
+        this.bus.emit('COMBAT_PRESENTATION_CANCELLED', { id });
+      }
+    }
+  }
+
+  private emitFeedback(feedback: CombatFeedback): void {
+    this.presentation?.feedback(feedback);
+    this.bus.emit('COMBAT_FEEDBACK', feedback);
+  }
 
   /** 敌方是否近战（目前仅 雾蚀流浪犬 一类近战敌人；远程敌人无需逼近） */
   private isMeleeEnemy(c: CombatState): boolean {
@@ -160,7 +208,9 @@ export class CombatController {
 
   /** 光耀护幕回合：撑盾结算敌方行动并推进回合计数 */
   private applySpellGuardTurn(c: CombatState, roundLog: string[]): void {
+    this.presentation?.beginStep('enemy');
     this.enemyTurn(c, roundLog, { defending: false, guardParried: false, riskyCast: false });
+    this.presentation?.beginStep('roundEnd');
     c.wardActive = false;
     const after = this.store.getState();
     if ((after.stats.hp ?? 0) <= 0) {
@@ -168,6 +218,7 @@ export class CombatController {
       c.log = [...c.log, ...roundLog].slice(-30);
       this.store.mutate((st) => { st.combat = null; st.stats.hp = 1; });
       this.bus.emit('COMBAT_TURN', { round: c.round, log: roundLog });
+      this.presentation?.setResult('defeat');
       this.bus.emit('COMBAT_ENDED', { result: 'defeat' });
       return;
     }
@@ -211,6 +262,10 @@ export class CombatController {
 
   /** 诺亚援护：魔力分流（魔力 +10）/ 牵制干扰（破绽 -1）；不消耗主角行动 */
   noahSupport(kind: 'mana' | 'distract'): boolean {
+    return this.withPresentation({ kind: 'support', supportKind: kind }, () => this.applyNoahSupport(kind));
+  }
+
+  private applyNoahSupport(kind: 'mana' | 'distract'): boolean {
     const c = this.store.getState().combat;
     if (!c || c.hp <= 0) return false;
     if (!this.noahCompanion() || c.noahSupportCooldown > 0) return false;
@@ -224,12 +279,16 @@ export class CombatController {
     c.noahSupported = true;
     c.noahSupportCooldown = NOAH_SUPPORT_COOLDOWN;
     this.commit(c, []);
-    this.bus.emit('COMBAT_FEEDBACK', { sound: 'toast_unlock' } as import('./index').CombatFeedback);
+    this.emitFeedback({ sound: 'toast_unlock' });
     return true;
   }
 
   /** 掩护诺亚：挡在身前承受减伤后的本次攻击并避免诺亚受污染 */
   coverNoah(): boolean {
+    return this.withPresentation({ kind: 'cover' }, (roundLog) => this.applyCoverNoah(roundLog));
+  }
+
+  private applyCoverNoah(roundLog: string[]): boolean {
     const s = this.store.getState();
     const c = s.combat;
     if (!c || c.hp <= 0) return false;
@@ -239,16 +298,23 @@ export class CombatController {
     // 减伤 30% 的正面承受（由本回合敌人行动结算时生效）
     c.defending = true;
     c.noahCovered = true;
-    this.commit(c, [this.format('explore.combat.log_cover_noah')]);
+    roundLog.push(this.format('explore.combat.log_cover_noah'));
+    this.commit(c, roundLog);
     return true;
   }
 
-  performAction(action: 'attack' | 'spell' | 'defend' | 'item' | 'retreat', opts?: { spellId?: string; itemId?: string }): boolean {
+  performAction(action: CombatActionType, opts?: { spellId?: string; itemId?: string }): boolean {
+    const presentationAction: CombatPresentationAction = { kind: action };
+    if (opts?.spellId !== undefined) presentationAction.spellId = opts.spellId;
+    if (opts?.itemId !== undefined) presentationAction.itemId = opts.itemId;
+    return this.withPresentation(presentationAction, (roundLog) => this.applyAction(action, opts, roundLog));
+  }
+
+  private applyAction(action: CombatActionType, opts: { spellId?: string; itemId?: string } | undefined, roundLog: string[]): boolean {
     const s = this.store.getState();
     const c = s.combat;
     if (!c || c.hp <= 0) return false;
 
-    const roundLog: string[] = [];
     let defending = false;
     let retreatSucceeded = false;
     let riskyCast = false;
@@ -294,7 +360,7 @@ export class CombatController {
       if (knockback) {
         c.distance = 'far';
         roundLog.push(this.format('explore.combat.log_knockback'));
-        this.bus.emit('COMBAT_FEEDBACK', { shake: 'enemy', float: '击退', sound: 'combat_hit' } satisfies CombatFeedback);
+        this.emitFeedback({ shake: 'enemy', float: '击退', sound: 'combat_hit' });
         feedback = { shake: 'enemy', float: `-${dmg}`, sound: 'combat_hit' };
       }
     } else if (action === 'spell') {
@@ -314,7 +380,7 @@ export class CombatController {
           { type: 'modifyStat', target: 'aether', delta: -mpCost },
           { type: 'modifyStat', target: 'corruption', delta: -2 },
         ]);
-        this.bus.emit('COMBAT_FEEDBACK', { sound: 'magic_cast' } as CombatFeedback);
+        this.emitFeedback({ sound: 'magic_cast' });
         roundLog.push('一层薄薄的暖白光幕在你身边展开，把灰雾和敌意都挡在了外面。');
         c.wardActive = true;
         this.applySpellGuardTurn(c, roundLog);
@@ -324,7 +390,8 @@ export class CombatController {
       if (c.distance === 'close' && !c.staggered) {
         riskyCast = true;
         this.effects.dispatch([{ type: 'modifyStat', target: 'aether', delta: -mpCost }]);
-        this.bus.emit('COMBAT_FEEDBACK', { sound: 'magic_cast', shake: 'player' } satisfies CombatFeedback);
+        this.emitFeedback({ sound: 'magic_cast', shake: 'player' });
+        this.presentation?.beginStep('enemy');
         const counter = Math.max(1, Math.round(this.rng.int(c.minAtk, c.maxAtk) * 0.5));
         this.effects.dispatch([{ type: 'modifyStat', target: 'hp', delta: -counter }]);
         roundLog.push(this.format('explore.combat.log_cast_interrupted', { damage: counter }));
@@ -334,7 +401,7 @@ export class CombatController {
         return true;
       }
       this.effects.dispatch([{ type: 'modifyStat', target: 'aether', delta: -mpCost }]);
-      this.bus.emit('COMBAT_FEEDBACK', { sound: 'magic_cast' } as CombatFeedback);
+      this.emitFeedback({ sound: 'magic_cast' });
 
       if (spellId === 'dispel_pulse') {
         let dmg = Math.round(this.rng.int(10, 14) * this.analysisMul(c.enemyId));
@@ -398,30 +465,36 @@ export class CombatController {
 
     c.defending = false;
     c.wardActive = false;
-    if (feedback) this.bus.emit('COMBAT_FEEDBACK', feedback);
+    if (feedback) this.emitFeedback(feedback);
 
     // 敌人死亡 -> 胜利结算
     if (c.hp <= 0) {
+      this.presentation?.beginStep('roundEnd');
       roundLog.push(this.format('explore.combat.log_victory', { name: this.reg.t(c.nameKey) }));
       c.log = [...c.log, ...roundLog].slice(-30);
       this.finishBattle(c, 'victory', roundLog);
       this.dispatchVictoryLoot(c);
       this.store.mutate((st) => { st.combat = null; });
       this.bus.emit('COMBAT_TURN', { round: c.round, log: roundLog });
+      this.presentation?.setResult('victory');
       this.bus.emit('COMBAT_ENDED', { result: 'victory' });
       return true;
     }
 
     if (retreatSucceeded) {
+      this.presentation?.beginStep('roundEnd');
       this.finishBattle(c, 'retreat', roundLog);
       this.store.mutate((st) => { st.combat = null; });
       this.bus.emit('COMBAT_TURN', { round: c.round, log: roundLog });
+      this.presentation?.setResult('retreat');
       this.bus.emit('COMBAT_ENDED', { result: 'retreat' });
       return true;
     }
 
     // 敌人回合结算
+    this.presentation?.beginStep('enemy');
     this.enemyTurn(c, roundLog, { defending, guardParried, riskyCast });
+    this.presentation?.beginStep('roundEnd');
 
     const after = this.store.getState();
     if ((after.stats.hp ?? 0) <= 0) {
@@ -433,6 +506,7 @@ export class CombatController {
         st.stats.hp = 1;
       });
       this.bus.emit('COMBAT_TURN', { round: c.round, log: roundLog });
+      this.presentation?.setResult('defeat');
       this.bus.emit('COMBAT_ENDED', { result: 'defeat' });
       return true;
     }
@@ -503,13 +577,13 @@ export class CombatController {
       dmg = Math.max(1, Math.floor(dmg / 2));
       c.noahPassiveUsed = true;
       roundLog.push(this.format('explore.combat.log_noah_protect'));
-      this.bus.emit('COMBAT_FEEDBACK', { sound: 'toast_unlock' } as import('./index').CombatFeedback);
+      this.emitFeedback({ sound: 'toast_unlock' });
     }
 
     const effects: Effect[] = [{ type: 'modifyStat', target: 'hp', delta: -dmg }];
     this.effects.dispatch(effects);
     roundLog.push(this.format(intent?.kind === 'charge' ? 'explore.combat.log_enemy_heavy' : 'explore.combat.log_enemy_hit', { name: this.reg.t(c.nameKey), damage: dmg }));
-    this.bus.emit('COMBAT_FEEDBACK', { shake: 'player', float: `-${dmg}`, sound: 'combat_hit' } satisfies CombatFeedback);
+    this.emitFeedback({ shake: 'player', float: `-${dmg}`, sound: 'combat_hit' });
 
     // 敌方附带雾蚀走外套联动
     const corruption = (intent?.corruption ?? c.corruptionOnHit) * (c.wardActive ? 0.25 : 1);
@@ -525,13 +599,13 @@ export class CombatController {
   private reducePoise(c: CombatState, delta: number, logText: string | null): void {
     if (c.staggered) return;
     c.poise = Math.max(0, c.poise - delta);
-    if (logText) c.log = [...c.log, logText].slice(-30);
+    if (logText) this.pushLog(c, logText);
     if (c.poise <= 0) {
       c.staggered = true;
       c.intent = { kind: 'staggered', label: this.format('explore.combat.intent_staggered') };
       c.chargeProgress = 0;
-      c.log = [...c.log, this.format('explore.combat.log_stagger')].slice(-30);
-      this.bus.emit('COMBAT_FEEDBACK', { shake: 'enemy', float: '破防失衡', sound: 'toast_unlock' } satisfies CombatFeedback);
+      this.pushLog(c, this.format('explore.combat.log_stagger'));
+      this.emitFeedback({ shake: 'enemy', float: '破防失衡', sound: 'toast_unlock' });
     }
   }
 
@@ -567,6 +641,7 @@ export class CombatController {
   }
 
   private pushLog(c: CombatState, text: string): void {
+    this.presentation?.directLog(text);
     c.log = [...c.log, text].slice(-30);
   }
 

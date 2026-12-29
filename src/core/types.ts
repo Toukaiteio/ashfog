@@ -9,7 +9,7 @@ import type { CodexState } from './glossary';
 import type { QuestProgress, QuestStatus, QuestUpdateAction } from './quests';
 import type { ActiveBuff } from './buffs';
 import type { RegionIntelState } from './exploration';
-import type { CombatState } from './combat';
+import type { CombatPresentationAction, CombatPresentationSequence, CombatPresentationSnapshot, CombatState } from './combat';
 import type { LocationCardProgress } from './exploration/cards';
 import type { AttitudeCapId } from './relationship/AttitudeSystem';
 
@@ -48,6 +48,7 @@ export type Condition =
   | { npcAttitude: string; op: StatOp; value: number }
   | { npcRomanceable: string; equals?: boolean }
   | { npcStatus: string; equals: NpcStatus }
+  | { npcAtLocation: string; locationId: string }
   | { npcRemoved: string; equals?: boolean }
   | { isCompanion: string; equals?: boolean }
   | { knowsSpell: string }
@@ -404,6 +405,11 @@ export type EventPayloadMap = {
   MAGIC_CAST: Record<string, never>;
   COMBAT_TURN: { round: number; log: string[] };
   COMBAT_FEEDBACK: { shake?: 'enemy' | 'player'; float?: string; sound?: 'combat_hit' | 'magic_cast' | 'toast_unlock' };
+  COMBAT_PRESENTATION_STARTED: { id: number; action: CombatPresentationAction; before: CombatPresentationSnapshot };
+  COMBAT_PRESENTATION_READY: CombatPresentationSequence;
+  COMBAT_PRESENTATION_CANCELLED: { id: number };
+  COMBAT_PLAYBACK_CHANGED: { active: boolean; cancelled?: boolean };
+  COMBAT_PLAYBACK_CUE: { sounds: Array<'combat_hit' | 'magic_cast' | 'toast_unlock'> };
   EXPLORE_CARD_RESOLVED: { cardId: string; choiceId: string };
   EXPLORE_CARD_ADVANCED: Record<string, never>;
   EXPLORE_RETREAT: { regionId: string };
@@ -463,6 +469,11 @@ export const EVENT_TYPES: EventType[] = [
   'MAGIC_CAST',
   'COMBAT_TURN',
   'COMBAT_FEEDBACK',
+  'COMBAT_PRESENTATION_STARTED',
+  'COMBAT_PRESENTATION_READY',
+  'COMBAT_PRESENTATION_CANCELLED',
+  'COMBAT_PLAYBACK_CHANGED',
+  'COMBAT_PLAYBACK_CUE',
   'EXPLORE_CARD_RESOLVED',
   'EXPLORE_CARD_ADVANCED',
   'EXPLORE_RETREAT',

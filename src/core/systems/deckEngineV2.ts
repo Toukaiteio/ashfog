@@ -171,11 +171,19 @@ const LINA_EVENT_CARD_IDS = new Set([
   'sr_lina_notes',
 ]);
 
+function isLinaCaringAilin(s: GameState): boolean {
+  return s.player.flags.lina_ailin_stage === 'completed' && s.npcs.ailin?.status === 'coma';
+}
+
 /** 判断卡片自身门槛是否允许进入候选（权重条件与硬条件分开处理） */
 function cardHardConditionMet(s: GameState, card: ExploreCardDefV2): boolean {
   if (card.onceFlag && s.player.flags[card.onceFlag]) return false;
   if (card.harvestKey && Number(s.player.flags[card.harvestKey] ?? 0) > currentDay(s)) return false;
-  if (LINA_EVENT_CARD_IDS.has(card.id) && s.npcs.lina?.permanentlyRemoved) return false;
+  if (card.id === 'cd_lina_passing_care') {
+    if (s.npcs.lina?.permanentlyRemoved || !isLinaCaringAilin(s)) return false;
+  } else if (LINA_EVENT_CARD_IDS.has(card.id)) {
+    if (s.npcs.lina?.permanentlyRemoved || isLinaCaringAilin(s)) return false;
+  }
   const cond = card.condition;
   if (!cond) return true;
   if (cond.requiresFlag && !s.player.flags[cond.requiresFlag]) return false;

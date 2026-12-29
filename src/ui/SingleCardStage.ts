@@ -1,5 +1,7 @@
 import type { GameEngine } from '../core/GameEngine';
-import { COAT_BROKEN_THRESHOLD, STAGGER_DAMAGE_BONUS, type CombatState } from '../core/combat';
+import { COAT_BROKEN_THRESHOLD, STAGGER_DAMAGE_BONUS, type CombatState, type CombatPresentationStep } from '../core/combat';
+import { combatPlaybackStatus, combatSummaryHtml } from './CombatPlayback';
+import type { CombatPlayback } from './CombatPlayback';
 import type { Command } from '../core/types';
 import { ARCHETYPE_SPELLS } from '../core/systems/config';
 import { regionMetaById, regionMetaByNodeId } from '../core/systems/config';
@@ -84,7 +86,6 @@ export class SingleCardStage {
   private lastRegionBodySig = '';
   private swapTimer: number | null = null;
   private combatMenu: CombatMenu | null = null;
-  private combatFeedback: CombatActionFeedback | null = null;
   private pressedCombatButton: HTMLButtonElement | null = null;
   private keyHandler: ((ev: KeyboardEvent) => void) | null = null;
   private outsideTipHandler: ((ev: PointerEvent) => void) | null = null;
@@ -93,7 +94,11 @@ export class SingleCardStage {
 
   private readonly unsubBus: Array<() => void> = [];
 
-  constructor(private readonly engine: GameEngine, private readonly openCraft?: () => void) {}
+  constructor(
+    private readonly engine: GameEngine,
+    private readonly playback: CombatPlayback,
+    private readonly openCraft?: () => void,
+  ) {}
 
   setItemClickHandler(fn: (itemId: string, anchor: HTMLElement) => void): void {
     this.onItemClick = fn;
@@ -101,6 +106,8 @@ export class SingleCardStage {
 
   mount(): void {
     if (this.root?.isConnected) return;
+    // 返回标题后旧节点会脱离 DOM；重新挂载前清掉旧事件订阅，避免重复播放。
+    this.unmount();
     const el = document.createElement('div');
     el.id = 'single-card-stage';
     el.className = 'sc-stage';
@@ -121,14 +128,13 @@ export class SingleCardStage {
     document.addEventListener('pointerdown', this.outsideTipHandler, true);
     const invalidate = () => { this.lastSig = ''; };
     this.unsubBus.push(
-      // 战斗事件负责命中和特殊提示；数值用实际变化，避免法术漏报、受击重复飘字。
-      this.engine.bus.on('COMBAT_FEEDBACK', ({ shake, float }) => {
-        if (!this.combatFeedback || shake !== 'enemy') return;
-        this.combatFeedback.enemyHit = true;
-        if (float && !/^[-−+]?\d/.test(float)) this.combatFeedback.cues.add(float);
-      }),
-      this.engine.bus.on('STAT_CHANGED', ({ stat, delta }) => {
-        if (delta && (stat === 'hp' || stat === 'aether')) this.combatFeedback?.stats.push({ stat, delta });
+      this.playback.subscribe((step) => {
+        this.render();
+        if (step) this.playStepFeedback(step);
+        else if (!this.playback.sequence) {
+          this.root?.querySelectorAll('.sc-floats').forEach((el) => el.replaceChildren());
+          this.root?.querySelectorAll('.is-hit').forEach((el) => el.classList.remove('is-hit'));
+        }
       }),
       this.engine.bus.on('COMBAT_ENDED', invalidate),
       this.engine.bus.on('EXPLORE_CARD_ADVANCED', invalidate),
@@ -154,13 +160,13 @@ export class SingleCardStage {
     }
     if (this.swapTimer !== null) window.clearTimeout(this.swapTimer);
     this.combatMenu = null;
-    this.combatFeedback = null;
     this.pressedCombatButton = null;
+    this.playback.release();
     this.stopMarquee();
   }
 
   private stageActive(): boolean {
-    const s = this.engine.store.getState();
+    const s = this.playback.getState();
     const st = s.exploreDeckV2;
     if (st && st.currentCardId) return true;
     if (s.combat) {
@@ -180,7 +186,7 @@ export class SingleCardStage {
   }
 
   private combatCommandOrder(): Array<{ kind: 'attack' | 'defend' | 'spell'; spellId?: string }> {
-    const s = this.engine.store.getState();
+    const s = this.playback.getState();
     const actives = (s.archetypeSlots?.actives ?? ['micro_bolt', '']).filter(Boolean).slice(0, 2);
     const cmds: Array<{ kind: 'attack' | 'defend' | 'spell'; spellId?: string }> = [{ kind: 'attack' }];
     for (const id of actives) {
@@ -198,7 +204,7 @@ export class SingleCardStage {
       if (document.querySelector('.modal-backdrop')) return;
       const target = ev.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
-      const s = this.engine.store.getState();
+      const s = this.playback.getState();
       if (s.combat) {
         if (this.root.closest('[hidden]') || target?.isContentEditable || target?.closest('select')) return;
         const numberKey = /^[1-9]$/.test(ev.key);
@@ -209,7 +215,7 @@ export class SingleCardStage {
         ev.stopPropagation();
         if (ev.isComposing || ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
         ev.preventDefault();
-        if (ev.repeat || this.pressedCombatButton) return;
+        if (ev.repeat || this.pressedCombatButton || this.playback.busy) return;
         if (closeMenu) {
           const toggle = this.root.querySelector<HTMLButtonElement>('[data-sc-aux][aria-expanded="true"]');
           toggle?.click();
@@ -282,6 +288,20 @@ export class SingleCardStage {
     document.addEventListener('keydown', this.keyHandler);
   }
 
+  private playStepFeedback(step: CombatPresentationStep): void {
+    const feedback: CombatActionFeedback = { enemyHit: false, cues: new Set(), stats: [] };
+    const level = analysisLevel(this.playback.getState().enemyAnalysis[step.after.combat.enemyId]);
+    for (const cue of step.feedback) {
+      if (cue.shake === 'enemy') feedback.enemyHit = true;
+      if (cue.shake === 'enemy' && cue.float && !/^[-−+]?\d/.test(cue.float) && (level >= 1 || !/\d/.test(cue.float))) feedback.cues.add(cue.float);
+    }
+    for (const stat of COMBAT_STATS) {
+      const delta = (step.after.stats[stat] ?? 0) - (step.before.stats[stat] ?? 0);
+      if (delta) feedback.stats.push({ stat, delta });
+    }
+    this.playFeedback(feedback, step.before.combat.hp - step.after.combat.hp);
+  }
+
   private playFeedback(feedback: CombatActionFeedback, enemyLoss: number): void {
     const shell = this.root?.querySelector<HTMLElement>('.sc-combat-shell');
     if (!shell || document.documentElement.dataset.motion === 'off' || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
@@ -334,10 +354,10 @@ export class SingleCardStage {
   }
 
   render(): void {
-    // 一次指令可能先后触发生命、装备、意图等多次更新，只绘制结算后的完整回合。
-    if (!this.root || this.combatFeedback) return;
+    // 多次同步状态更新仍呈现同一快照，只由共享播放器推进阶段。
+    if (!this.root) return;
     const active = this.stageActive();
-    const s = this.engine.store.getState();
+    const s = this.playback.getState();
     this.root.hidden = !active;
     if (!s.combat && this.root.classList.contains('is-combat')) {
       this.root.classList.remove('is-combat');
@@ -435,7 +455,7 @@ export class SingleCardStage {
   }
 
   private regionExp(st: ExploreDeckStateV2): number {
-    const raw = st.regionId ? (this.engine.store.getState().regionIntel[st.regionId]?.exploration ?? 0) : 0;
+    const raw = st.regionId ? (this.playback.getState().regionIntel[st.regionId]?.exploration ?? 0) : 0;
     return Math.max(0, Math.min(100, Math.round(raw)));
   }
 
@@ -545,7 +565,7 @@ export class SingleCardStage {
           .join('');
         return `<button type="button" class="choice-row sc-region-choice" data-sc-choice="${escapeHtml(c.id)}" style="--opt-delay:${idx * 45}ms">
           <span class="choice-sweep" aria-hidden="true"></span>
-          <span class="choice-main"><span class="choice-label">${c.condition ? '<span class="sc-excl-dot" aria-hidden="true"></span>' : ''}${escapeHtml(c.label)}</span></span>
+          <span class="choice-main"><span class="choice-label">${escapeHtml(c.label)}</span></span>
           ${hints ? `<span class="choice-tags">${hints}</span>` : ''}
         </button>`;
       })
@@ -577,7 +597,7 @@ export class SingleCardStage {
       : '';
     const textHtml = st.resultText ? `<p class="sc-region-desc sc-region-result-text">${renderInlineRichHtml(reg, st.resultText, false)}</p>` : '';
     const notesHtml = st.resultNotes.map((n) => `<div class="sc-region-note">${escapeHtml(n)}</div>`).join('');
-    const lightenHtml = weightRatio(this.engine.store.getState()) >= 0.85
+    const lightenHtml = weightRatio(this.playback.getState()) >= 0.85
       ? `<button type="button" class="sc-aux-btn sc-region-lighten" data-sc-open-craft="1">${escapeHtml(reg.t('explore.deck.lighten'))}</button>`
       : '';
     return `${actionLine}${textHtml}${this.regionChangesHtml(st)}${notesHtml}${lightenHtml}${this.regionContinueButton(reg.t('explore.deck.next_event'))}`;
@@ -590,7 +610,7 @@ export class SingleCardStage {
 
   private regionChangesHtml(st: ExploreDeckStateV2): string {
     const reg = this.engine.reg;
-    const state = this.engine.store.getState();
+    const state = this.playback.getState();
     const result = st.actionResult;
     const gains: string[] = [];
     const costs: string[] = [];
@@ -641,7 +661,7 @@ export class SingleCardStage {
 
   private wrapFrame(innerHtml: string, leftLabel: string, progressPct: number, canRetreat = true): string {
     const retreatHtml = canRetreat
-      ? `<button type="button" class="sc-retreat-btn" data-sc-retreat="1">${this.engine.store.getState().exploreDeckV2?.mode === 'foothold' ? '先休息不理会' : '提前撤离'}</button>`
+      ? `<button type="button" class="sc-retreat-btn" data-sc-retreat="1">${this.playback.getState().exploreDeckV2?.mode === 'foothold' ? '先休息不理会' : '提前撤离'}</button>`
       : '<span></span>';
     return `
       <div class="sc-eyebrow">
@@ -654,12 +674,12 @@ export class SingleCardStage {
   }
 
   private eventCardHtml(_visible: ExploreChoiceDef[]): string {
-    const st = this.engine.store.getState().exploreDeckV2!;
+    const st = this.playback.getState().exploreDeckV2!;
     const card = this.engine.deckEngineV2.currentCard();
     if (!card) return '';
     const choices = this.visibleChoices();
     const exclusiveIds = new Set<string>();
-    const s = this.engine.store.getState();
+    const s = this.playback.getState();
     // 条件专属解标记：带 condition 且满足条件的选项标记为雾青专属
     for (const c of card.choices) {
       if (c.condition && choices.some((x) => x.id === c.id)) exclusiveIds.add(c.id);
@@ -672,7 +692,7 @@ export class SingleCardStage {
         const isExcl = exclusiveIds.has(c.id);
         return `<button type="button" class="sc-option${isExcl ? ' is-exclusive' : ''}" data-sc-choice="${escapeHtml(c.id)}">
           <span class="sc-option-main">
-            <span class="sc-option-label">${isExcl ? '<span class="sc-excl-dot"></span>' : ''}${escapeHtml(c.label)}</span>
+            <span class="sc-option-label">${escapeHtml(c.label)}</span>
             ${hints ? `<span class="sc-option-hints">${hints}</span>` : ''}
           </span>
           <span class="sc-option-key">${idx + 1}</span>
@@ -689,13 +709,13 @@ export class SingleCardStage {
   }
 
   private resultCardHtml(): string {
-    const st = this.engine.store.getState().exploreDeckV2!;
+    const st = this.playback.getState().exploreDeckV2!;
     const reg = this.engine.reg;
     const itemsHtml = st.resultItems
       .map((id) => {
         const item = reg.items.tryGet(id);
         if (!item) return '';
-        const name = escapeHtml(getItemDisplayName(reg, this.engine.store.getState(), id));
+        const name = escapeHtml(getItemDisplayName(reg, this.playback.getState(), id));
         return `<button type="button" class="sc-item-chip" data-sc-item-chip="${escapeHtml(id)}" title="${name}"><span class="sc-marquee-name">${name}</span></button>`;
       })
       .filter(Boolean)
@@ -739,7 +759,9 @@ export class SingleCardStage {
           </div>
           <div class="sc-intent" aria-live="polite"></div>
         </div>
-        <div class="sc-log" role="log"></div>
+        <div class="combat-playback-status" role="status" aria-live="polite"></div>
+        <div class="sc-log" role="log" tabindex="0"></div>
+        <div class="sc-round-summary" tabindex="0"></div>
         <div class="sc-player-zone">
           <div class="sc-combat-bars">${bars}</div>
           <div class="sc-combat-status">
@@ -758,7 +780,7 @@ export class SingleCardStage {
   }
 
   private renderCombat(root: HTMLElement, c: CombatState): void {
-    const s = this.engine.store.getState();
+    const s = this.playback.getState();
     const lv = analysisLevel(s.enemyAnalysis[c.enemyId]);
     const encounter = `${s.runId}:${c.enemyId}`;
     let shell = root.querySelector<HTMLElement>('.sc-combat-shell');
@@ -774,6 +796,7 @@ export class SingleCardStage {
       this.bindCombatActions(shell);
     }
 
+    shell.querySelectorAll<HTMLButtonElement>('button').forEach((btn) => { btn.disabled = false; });
     // 血条和浮字的锚点贯穿整场战斗，不随回合替换。
     const meter = (zone: HTMLElement, value: number, max: number) => {
       const ratio = Math.max(0, Math.min(1, value / max));
@@ -792,29 +815,40 @@ export class SingleCardStage {
       meter(zone, value, this.engine.reg.stats.get(id).max);
     }
     this.updateCombatIntent(shell, c, lv);
+    shell.setAttribute('aria-busy', String(this.playback.busy));
+    setText(shell.querySelector('.combat-playback-status'), combatPlaybackStatus(this.engine, this.playback));
     const log = shell.querySelector<HTMLElement>('.sc-log')!;
-    const lines = c.log.slice(-3);
+    const steps = this.playback.sequence?.before.combat.enemyId === c.enemyId ? this.playback.steps : [];
+    const lines = steps.length ? steps.flatMap((step) => step.logs) : c.log;
     if (log.dataset.round !== String(c.round) || lines.length !== log.childElementCount || lines.some((line, i) => log.children[i]?.textContent !== line)) {
+      const following = log.scrollHeight - log.clientHeight - log.scrollTop < 8;
       log.dataset.round = String(c.round);
       log.innerHTML = lines.map((line) => `<div class="sc-log-line">${escapeHtml(line)}</div>`).join('');
-      log.scrollTop = log.scrollHeight;
+      if (following) log.scrollTop = log.scrollHeight;
     }
+    const summary = shell.querySelector<HTMLElement>('.sc-round-summary')!;
+    const summaryHtml = combatSummaryHtml(this.engine, this.playback);
+    if (summary.innerHTML !== summaryHtml) summary.innerHTML = summaryHtml;
     const coat = s.equipment.outerwear;
     setText(shell.querySelector('.sc-coat-warning'), coat && coat.durability <= COAT_BROKEN_THRESHOLD ? this.combatText('coat_inactive') : '');
     setText(shell.querySelector('.sc-analysis'), lv >= 3 ? this.combatText('analysis_bonus') : '');
     const cooldown = c.noahSupportCooldown;
+    const controls = this.playback.busy ? (this.playback.sequence?.before.combat ?? c) : c;
     setText(shell.querySelector('.sc-companion'), cooldown < 0 ? '' : cooldown === 0
       ? this.combatText('noah_ready') : this.combatText('noah_cooldown', { rounds: cooldown }));
     this.updateCombatRows(shell.querySelector<HTMLElement>('.sc-commands')!, this.combatRows(c, lv), true);
     const retreat = shell.querySelector<HTMLButtonElement>('[data-sc-cmd="retreat"]')!;
     setText(retreat, this.combatText(c.staggered ? 'retreat_safe' : 'retreat_normal'));
     retreat.classList.toggle('is-safe', c.staggered);
-    shell.querySelector<HTMLButtonElement>('[data-sc-aux="support"]')!.hidden = cooldown !== 0;
+    shell.querySelector<HTMLButtonElement>('[data-sc-aux="support"]')!.hidden = controls.noahSupportCooldown !== 0;
     const cover = shell.querySelector<HTMLButtonElement>('[data-sc-cover]')!;
-    cover.hidden = cooldown < 0 || c.intent?.kind !== 'charge';
+    cover.hidden = controls.noahSupportCooldown < 0 || controls.intent?.kind !== 'charge';
     cover.disabled = c.defending;
     if (cooldown !== 0 && this.combatMenu === 'support') this.combatMenu = null;
     this.updateCombatMenu(shell);
+    if (this.playback.busy) {
+      shell.querySelectorAll<HTMLButtonElement>('button').forEach((btn) => { btn.disabled = true; });
+    }
   }
 
   private updateCombatIntent(shell: HTMLElement, c: CombatState, lv: number): void {
@@ -848,16 +882,17 @@ export class SingleCardStage {
       : kind === 'staggered' ? this.combatText('stagger_opening', { bonus: Math.round(100 * STAGGER_DAMAGE_BONUS) })
       : lv >= 2 && intent.damage !== undefined ? this.combatText('incoming', { damage: intent.damage })
       : this.combatText('unknown_damage');
-    const sig = `${kind}:${intent?.label}:${hint}`;
+    const sig = `${kind}:${intent?.label}:${hint}:${this.playback.busy}`;
     if (slot.dataset.sig === sig) return;
     slot.dataset.sig = sig;
     slot.dataset.kind = kind;
-    slot.innerHTML = intent ? `<span>${escapeHtml(this.combatText('next_move'))}</span>
+    const title = this.playback.busy ? this.combatText('playback.current_move') : this.combatText('next_move');
+    slot.innerHTML = intent ? `<span>${escapeHtml(title)}</span>
       <strong>${escapeHtml(intent.label)}</strong><span class="sc-intent-hint">${escapeHtml(hint)}</span>` : '';
   }
 
   private combatRows(c: CombatState, lv: number): CombatRow[] {
-    const s = this.engine.store.getState();
+    const s = this.playback.getState();
     const handId = s.equipment.hand?.itemId ?? '';
     const hand = handId ? this.engine.reg.items.tryGet(handId) : undefined;
     const close = c.distance === 'close' && !c.staggered;
@@ -909,7 +944,7 @@ export class SingleCardStage {
   }
 
   private manaRestoreTag(maxGain: number): CombatTag {
-    const mp = this.engine.store.getState().stats.aether ?? 0;
+    const mp = this.playback.getState().stats.aether ?? 0;
     const gain = Math.min(maxGain, this.engine.reg.stats.get('aether').max - mp);
     return { text: gain > 0 ? this.combatText('mp_restore', { value: unsignedNumber(gain) }) : this.combatText('mp_full'), tone: 'mana' };
   }
@@ -962,7 +997,7 @@ export class SingleCardStage {
       menu.replaceChildren();
       return;
     }
-    const s = this.engine.store.getState();
+    const s = this.playback.getState();
     const rows: CombatRow[] = [];
     if (this.combatMenu === 'support') {
       rows.push(
@@ -1074,7 +1109,7 @@ export class SingleCardStage {
   }
 
   private advanceOrExit(): void {
-    const st = this.engine.store.getState().exploreDeckV2;
+    const st = this.playback.getState().exploreDeckV2;
     if (!st) return;
     if (st.resultText) {
       this.engine.dispatch({ type: 'EXPLORE_V2_ADVANCE' });
@@ -1082,7 +1117,7 @@ export class SingleCardStage {
       // 卡堆翻完：点击 [ 继续 ] 离开区域返回大厅/落脚点
       const meta = regionMetaById(st.regionId);
       this.engine.dispatch({ type: 'EXPLORE_V2_RETREAT' });
-      const s = this.engine.store.getState();
+      const s = this.playback.getState();
       if (meta?.id !== 'drain_stone_room' && !s.combat) {
         this.engine.effects.dispatch([{ type: 'gotoNode', nodeId: 'dorm_hall' }]);
       }
@@ -1101,7 +1136,7 @@ export class SingleCardStage {
     cover.onclick = () => this.pressCombatAction(cover, { type: 'COMBAT_COVER' });
     shell.querySelectorAll<HTMLButtonElement>('[data-sc-aux]').forEach((btn) => {
       btn.onclick = () => {
-        if (this.pressedCombatButton) return;
+        if (this.pressedCombatButton || this.playback.busy) return;
         const menu = btn.dataset.scAux as CombatMenu;
         this.combatMenu = this.combatMenu === menu ? null : menu;
         this.updateCombatMenu(shell);
@@ -1110,8 +1145,8 @@ export class SingleCardStage {
   }
 
   private pressCombatAction(btn: HTMLButtonElement, command: CombatCommand): void {
-    const combat = this.engine.store.getState().combat;
-    if (!combat || btn.disabled || this.pressedCombatButton || !this.root?.contains(btn)) return;
+    const combat = this.playback.getState().combat;
+    if (!combat || btn.disabled || this.pressedCombatButton || !this.root?.contains(btn) || !this.playback.reserve()) return;
     this.pressedCombatButton = btn;
     btn.closest('.choice-stream')?.classList.remove('is-revealed');
     btn.classList.add('is-committed');
@@ -1119,26 +1154,19 @@ export class SingleCardStage {
       btn.classList.remove('is-committed');
       if (this.pressedCombatButton !== btn) return;
       this.pressedCombatButton = null;
-      if (!btn.isConnected || btn.disabled || this.engine.store.getState().combat !== combat) return;
-      const enemyHp = combat.hp;
-      const feedback: CombatActionFeedback = { enemyHit: false, cues: new Set(), stats: [] };
+      if (!btn.isConnected || this.playback.getState().combat !== combat) {
+        this.playback.release();
+        this.render();
+        return;
+      }
       const menu = this.combatMenu;
       const restoreFocus = menu && document.activeElement === btn && btn.closest('.sc-combat-menu');
-      this.combatFeedback = feedback;
-      let ok = false;
-      try {
-        ok = this.engine.dispatch(command) === true;
-        if (ok) this.combatMenu = null;
-      } finally {
-        this.combatFeedback = null;
-        this.render();
-      }
-      const current = this.engine.store.getState().combat;
-      if (!ok || !current || !this.root) return;
-      this.playFeedback(feedback, enemyHp - current.hp);
+      this.combatMenu = null;
+      this.playback.submit(command);
+      this.render();
       if (restoreFocus) {
-        const toggle = this.root.querySelector<HTMLButtonElement>(`[data-sc-aux="${menu}"]`);
-        const target = toggle && !toggle.hidden ? toggle : this.root.querySelector<HTMLButtonElement>('.sc-commands .sc-cmd');
+        const toggle = this.root?.querySelector<HTMLButtonElement>(`[data-sc-aux="${menu}"]`);
+        const target = toggle && !toggle.hidden ? toggle : this.root?.querySelector<HTMLButtonElement>('.sc-commands .sc-cmd');
         target?.focus({ preventScroll: true });
       }
     });

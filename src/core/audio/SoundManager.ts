@@ -52,6 +52,8 @@ export class SoundManager {
   private sfxVolume = 0.8;
   private lastPlayedAt: Record<string, number> = {};
   private readonly pool: Partial<Record<SoundSlot, AudioHandle>> = {};
+  private combatPlaybackActive = false;
+  private readonly pendingCombatRewards = new Set<'item_pickup' | 'toast_unlock'>();
 
   constructor(
     private readonly deps?: {
@@ -152,20 +154,54 @@ export class SoundManager {
     };
   }
 
+  private rewardSound(slot: 'item_pickup' | 'toast_unlock'): void {
+    if (this.combatPlaybackActive) this.pendingCombatRewards.add(slot);
+    else this.play(slot);
+  }
+
+  private setCombatPlaybackActive(active: boolean, cancelled = false): void {
+    if (cancelled) this.pendingCombatRewards.clear();
+    if (this.combatPlaybackActive === active) return;
+    this.combatPlaybackActive = active;
+    if (active) return;
+
+    // 取消/离开战斗时停止命中与施法尾音，不保留可在标题页重播的战斗音效。
+    for (const slot of ['combat_hit', 'magic_cast'] as const) {
+      try {
+        const audio = this.pool[slot];
+        audio?.pause();
+        if (audio) audio.currentTime = 0;
+      } catch {
+        // 与普通播放一致，音频环境异常不影响流程
+      }
+    }
+    const rewards = [...this.pendingCombatRewards];
+    this.pendingCombatRewards.clear();
+    for (const slot of rewards) this.play(slot);
+  }
+
   bindBus(bus: import('../EventBus').EventBus): void {
-    bus.on('ACHIEVEMENT_UNLOCKED', () => this.play('toast_unlock'));
-    bus.on('CODEX_UPDATED', () => this.play('toast_unlock'));
-    bus.on('RECIPE_UNLOCKED', () => this.play('toast_unlock'));
-    bus.on('ITEM_ADDED', () => this.play('item_pickup'));
+    bus.on('COMBAT_PLAYBACK_CHANGED', ({ active, cancelled }) => this.setCombatPlaybackActive(active, cancelled));
+    bus.on('COMBAT_PLAYBACK_CUE', ({ sounds }) => {
+      if (!this.combatPlaybackActive) return;
+      for (const slot of new Set(sounds)) this.play(slot);
+    });
+    bus.on('ACHIEVEMENT_UNLOCKED', () => this.rewardSound('toast_unlock'));
+    bus.on('CODEX_UPDATED', () => this.rewardSound('toast_unlock'));
+    bus.on('RECIPE_UNLOCKED', () => this.rewardSound('toast_unlock'));
+    bus.on('ITEM_ADDED', () => this.rewardSound('item_pickup'));
     bus.on('CARD_REVEALED', () => this.play('card_reveal'));
     bus.on('CARD_TOGGLED', () => this.play('card_reveal'));
-    bus.on('MAGIC_CAST', () => this.play('magic_cast'));
+    bus.on('MAGIC_CAST', () => {
+      if (!this.combatPlaybackActive) this.play('magic_cast');
+    });
     bus.on('COMBAT_TURN', (payload) => {
+      if (this.combatPlaybackActive) return;
       const lines = payload?.log ?? [];
       if (lines.some((l) => typeof l === 'string' && /伤害|砸|炸开/.test(l))) this.play('combat_hit');
     });
     bus.on('COMBAT_FEEDBACK', (payload) => {
-      if (payload?.sound) this.play(payload.sound);
+      if (!this.combatPlaybackActive && payload?.sound) this.play(payload.sound);
     });
   }
 }
