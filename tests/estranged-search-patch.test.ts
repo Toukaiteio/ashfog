@@ -152,6 +152,10 @@ describe('决裂线灾变穿帮修复与“寻找诺亚”支线闭环补丁', (
     engine.dispatch({ type: 'CHOOSE', choiceId: 'retreat_back_alone' });
     engine.dispatch({ type: 'CHOOSE', choiceId: 'arrive_alone_find' });
     engine.dispatch({ type: 'CHOOSE', choiceId: 'arrive_alone_luggage' });
+    engine.store.mutate((s) => {
+      s.player.flags.horl_known = true;
+      s.player.flags.lina_known = true;
+    });
     engine.dispatch({ type: 'CHOOSE', choiceId: 'hub_go_hall' });
     expect(engine.store.getState().locationId).toBe('dorm_hall');
 

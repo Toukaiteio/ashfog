@@ -52,10 +52,11 @@ import {
   isNoahBagEquipped,
   mainPackFreeSlots,
 } from './equipment';
-import type { Effect, EquipSlot, ItemContainerId } from './types';
+import type { Effect, EquipSlot, ItemContainerId, ItemStack } from './types';
 import { STORAGE_SLOTS, getStorageSlots } from './storageGrid';
 import {
   aggregateStacks,
+  getEffectiveStorageSlots,
   normalizeContainerLayouts,
   samePositions,
   sameStackList,
@@ -63,6 +64,15 @@ import {
   storagePositionsFromSlots,
 } from './itemStacks';
 import { planStackMove, type StackMoveParams, type StackMovePlan } from './stackMove';
+import {
+  getActivePartyPocketEntries,
+  getLegacyPartyPocketEntries,
+  getPartyPocketStacks,
+  isPartyPocketContainer,
+  normalizePartyPockets,
+  partyPocketContainerId,
+  partyPocketNpcId,
+} from './partyPockets';
 
 function createEmptyState(seed: number): GameState {
   return {
@@ -118,6 +128,7 @@ function createEmptyState(seed: number): GameState {
     inventoryStacks: [],
     bagStacks: [],
     storageSlots: new Array(STORAGE_SLOTS).fill(null),
+    partyPockets: {},
     stats: {},
     inventory: {},
     tags: [],
@@ -878,18 +889,29 @@ export class GameEngine {
 
   /**
    * 批量存取：container 指定操作的容器列（默认 inventory 保持原有行为）
-   * - 全部存入：inventory / bag 仅存入各自容器；storage 汇总主背包 + 诺亚的包
-   * - 全部取出：bag / storage 均优先放入主背包，装满后再放入已装备的诺亚的包；inventory 保留旧行为仅取回主背包
+   * - 全部存入：inventory / bag / 队友口袋仅存入各自容器；storage 汇总主背包、诺亚的包与队友口袋
+   * - 全部取出：bag / storage 均优先放入主背包，装满后再放入已装备的诺亚的包；队友口袋仅从储物箱取回该口袋
    */
   private transferAll(
     toStorage: boolean,
-    container: 'inventory' | 'bag' | 'storage' = 'inventory',
+    container: ItemContainerId = 'inventory',
   ): boolean {
     let any = false;
-    const transferFrom = (src: 'inventory' | 'bag' | 'storage', dst: 'inventory' | 'bag' | 'storage'): void => {
+    const transferFrom = (src: ItemContainerId, dst: ItemContainerId): void => {
       const s = this.store.getState();
-      const map = src === 'inventory' ? s.inventory : src === 'bag' ? (s.bagContents ?? {}) : (s.storage ?? {});
-      for (const [id, count] of Object.entries({ ...map })) {
+      let entries: Array<[string, number]>;
+      if (isPartyPocketContainer(src)) {
+        const npcId = partyPocketNpcId(src);
+        entries = (npcId ? getPartyPocketStacks(s, npcId) : []).map((st): [string, number] => [st.itemId, st.count]);
+      } else if (isPartyPocketContainer(dst) && src === 'storage') {
+        entries = getEffectiveStorageSlots(s)
+          .filter((st): st is ItemStack => !!st && st.count > 0)
+          .map((st): [string, number] => [st.itemId, st.count]);
+      } else {
+        const map = src === 'inventory' ? s.inventory : src === 'bag' ? (s.bagContents ?? {}) : (s.storage ?? {});
+        entries = Object.entries({ ...map });
+      }
+      for (const [id, count] of entries) {
         if (count <= 0) continue;
         if (this.moveItem(id, src, dst, count)) any = true;
         else break;
@@ -900,6 +922,16 @@ export class GameEngine {
       if ((container === 'bag' || container === 'storage') && isNoahBagEquipped(this.store.getState())) {
         transferFrom('bag', 'storage');
       }
+      if (isPartyPocketContainer(container)) {
+        transferFrom(container, 'storage');
+      } else if (container === 'storage') {
+        const s = this.store.getState();
+        for (const entry of [...getActivePartyPocketEntries(s), ...getLegacyPartyPocketEntries(s)]) {
+          transferFrom(partyPocketContainerId(entry.npcId), 'storage');
+        }
+      }
+    } else if (isPartyPocketContainer(container)) {
+      transferFrom('storage', container);
     } else {
       const targets: Array<'inventory' | 'bag'> =
         container === 'inventory' ? ['inventory'] : ['inventory', 'bag'];
@@ -945,17 +977,23 @@ export class GameEngine {
       const current = this.store.getState();
       setActiveAttitudeState(current);
       const normalized = normalizeContainerLayouts(current);
+      const normalizedPockets = normalizePartyPockets(current);
       const layoutChanged =
         !sameStackList(current.inventoryStacks, normalized.inventoryStacks) ||
         !sameStackList(current.bagStacks, normalized.bagStacks) ||
         !sameStorageSlots(current.storageSlots, normalized.storageSlots) ||
         !samePositions(current.storagePositions, normalized.storagePositions);
-      if (layoutChanged) {
+      const pocketsChanged =
+        JSON.stringify(current.partyPockets ?? {}) !== JSON.stringify(normalizedPockets);
+      if (layoutChanged || pocketsChanged) {
         this.store.mutate((s) => {
-          s.inventoryStacks = normalized.inventoryStacks;
-          s.bagStacks = normalized.bagStacks;
-          s.storageSlots = normalized.storageSlots;
-          s.storagePositions = normalized.storagePositions;
+          if (layoutChanged) {
+            s.inventoryStacks = normalized.inventoryStacks;
+            s.bagStacks = normalized.bagStacks;
+            s.storageSlots = normalized.storageSlots;
+            s.storagePositions = normalized.storagePositions;
+          }
+          if (pocketsChanged) s.partyPockets = normalizedPockets;
         });
       }
       const latest = this.store.getState();
@@ -1097,6 +1135,9 @@ export class GameEngine {
     targetItemId?: string,
     stackOpts?: { fromStack?: number; targetStack?: number; toEmptySlot?: boolean },
   ): boolean {
+    if (isPartyPocketContainer(from) || isPartyPocketContainer(to)) {
+      return this.moveItemInGrid(itemId, from, to, count, fromSlot, toSlot, targetItemId, stackOpts);
+    }
     const hasGridHint =
       fromSlot !== undefined ||
       toSlot !== undefined ||
@@ -1182,6 +1223,13 @@ export class GameEngine {
       st.storageSlots = plan.storage.map((s) => (s ? { ...s } : null));
       st.storage = aggregateStacks(plan.storage);
       st.storagePositions = storagePositionsFromSlots(plan.storage);
+    }
+    if (plan.partyPockets) {
+      const nextPockets: Record<string, ItemStack[]> = {};
+      for (const [npcId, stacks] of Object.entries(plan.partyPockets)) {
+        if (stacks.length > 0) nextPockets[npcId] = stacks.map((s) => ({ ...s }));
+      }
+      st.partyPockets = nextPockets;
     }
   }
 
@@ -1333,6 +1381,7 @@ export class GameEngine {
     next.bagStacks = normalized.bagStacks;
     next.storageSlots = normalized.storageSlots;
     next.storagePositions = normalized.storagePositions;
+    next.partyPockets = normalizePartyPockets(next);
     next.stats.load = computeTotalLoad(this.reg, next);
     next.player.luck = getPlayerLuck(this.reg, next);
     this.cardEngine.ensureInitialized();

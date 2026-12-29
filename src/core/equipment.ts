@@ -158,6 +158,9 @@ export function computeTotalLoad(reg: ContentRegistry, state: GameState): number
 export function ownsItemAnywhere(state: GameState, itemId: string): boolean {
   if ((state.inventory?.[itemId] ?? 0) > 0) return true;
   if ((state.storage?.[itemId] ?? 0) > 0) return true;
+  for (const stacks of Object.values(state.partyPockets ?? {})) {
+    if (stacks.some((st) => st.itemId === itemId && st.count > 0)) return true;
+  }
   for (const entry of Object.values(state.equipment ?? {})) {
     if (entry?.itemId === itemId) return true;
   }

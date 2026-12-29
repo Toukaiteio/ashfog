@@ -74,6 +74,8 @@ const messages = {
     bag_put_in: "放入",
     bag_to_storage: "存入",
     bag_from_storage: "取出",
+    party_pocket_title: "{name}的随身口袋",
+    party_pocket_legacy_title: "{name}的遗留物品",
     barter_sold_out: "已换完",
     barter_limit_once: "限 1 次",
     barter_holdings: "持有材料：",

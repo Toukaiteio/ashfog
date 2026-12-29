@@ -71,7 +71,8 @@ describe('JRPG 分阶段图鉴（Codex）核心与数据', () => {
     const dict = reg.i18n.getMessages('zh-CN');
     for (const [k, v] of Object.entries(dict)) {
       expect(v.includes('饮食'), k).toBe(false);
-      expect(v.includes('饮水'), k).toBe(false);
+      // 「清洁饮水」是既有物品名；除此之外界面与文案不残留旧称。
+      expect(v.replace(/清洁饮水/g, '').includes('饮水'), k).toBe(false);
     }
   });
 

@@ -69,7 +69,17 @@ describe('序章沉浸流程（数据驱动端到端）', () => {
     expect(start.locationId).toBe('prologue_departure');
     expect(Object.values(start.unlockedHud).every((v) => v === false)).toBe(true);
     expect(start.inventory).toEqual({});
-    expect(start.player).toEqual({ name: '旅人', gender: 'male', flags: {} });
+    expect(start.player).toEqual({
+      name: '旅人',
+      gender: 'male',
+      luck: 0,
+      flags: {
+        spell_radiant_ward: true,
+        spell_dispel_pulse: true,
+        passive_silent_step: true,
+        passive_field_salvage: true,
+      },
+    });
     expect(start.npcs.noah.met).toBe(false);
 
     // 阶段 2：车站 -> objective
@@ -333,7 +343,17 @@ describe('存档读写、迁移与导入导出', () => {
   it('player.name / player.gender / player.flags 随存档序列化并在读取后恢复', () => {
     const { engine } = makeEngine();
     advanceToDormMeet(engine, 321);
-    expect(engine.store.getState().player).toEqual({ name: '旅人', gender: 'male', flags: {} });
+    expect(engine.store.getState().player).toEqual({
+      name: '旅人',
+      gender: 'male',
+      luck: 0,
+      flags: {
+        spell_radiant_ward: true,
+        spell_dispel_pulse: true,
+        passive_silent_step: true,
+        passive_field_salvage: true,
+      },
+    });
     engine.dispatch({ type: 'SUBMIT_NAME', name: '阿岚' });
     engine.dispatch({ type: 'CHOOSE', choiceId: 'dorm_chat_town' });
     engine.dispatch({ type: 'CHOOSE', choiceId: 'dorm_chat_ask_lamp' });

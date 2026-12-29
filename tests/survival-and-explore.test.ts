@@ -83,7 +83,11 @@ describe('Buff 续航、诺亚污染条与单照看苏醒机制', () => {
 
     // 去大厅找霍尔老师补充魔力 +12h，回到宿舍重新享有庇护
     engine.dispatch({ type: 'CHOOSE', choiceId: 'hub_go_hall' });
-    engine.store.mutate((s) => { s.inventory.stone_shard = 2; });
+    engine.store.mutate((s) => {
+      s.inventory.stone_shard = 2;
+      s.player.flags.horl_known = true;
+      s.player.flags.horl_asked_fog_lamp = true;
+    });
     engine.dispatch({ type: 'CHOOSE', choiceId: 'horl_fuel_lamp' });
     expect(engine.store.getState().dormLampFuelHours).toBe(12);
     expect(engine.store.getState().inventory.stone_shard).toBe(1);
@@ -106,8 +110,8 @@ describe('Buff 续航、诺亚污染条与单照看苏醒机制', () => {
     expect(s.achievements.ach_heartbeat_skip).toBeDefined();
     const careKeys = s.log.filter((l) => l.key.startsWith('dorm.dorm_hub.care_')).map((l) => l.text);
     expect(careKeys).toHaveLength(10);
-    expect(careKeys[8]).toBe('又坐了一会儿，等他松开手睡稳了，我才轻轻抽回手腕站起身。');
-    expect(careKeys[9]).toBe('他的呼吸虽然比刚才平稳了一些，但脸色还是有些发白，额头和手背摸起来依然偏凉发僵，怎么也叫不醒。我心里还是不太踏实——刚才进宿舍楼时看到楼下有老师在，还是得下去找懂行的人来看看。');
+    expect(careKeys[8]).toBe('我就继续在这里坐了一会儿，慢慢地他的呼吸越来越平缓，看样子是睡着了，这时我才轻轻抽回手腕站起身。');
+    expect(careKeys[9]).toBe('看着他依然发白的脸色，我还是担心。要不先去走廊里找一找有没有能帮上忙的老师。');
     expect(engine.choiceViews().map((v) => v.choice.id)).not.toContain('hub_care_noah');
 
     // 剧情文本严禁包含上帝视角数值词（无“污染值降了 6 点”等）
@@ -151,7 +155,8 @@ describe('Buff 续航、诺亚污染条与单照看苏醒机制', () => {
     expect(w.npcs.noah.isCompanion).toBe(true);
     expect(w.quests.side_care_noah.status).toBe('completed');
     expect(w.quests.npc_noah_notes.status).toBe('active');
-    expect(w.log.slice(-3).map((l) => l.key)).toEqual(['dorm.dorm_hub.wake_1', 'dorm.dorm_hub.wake_2', 'dorm.dorm_hub.wake_3']);
+    expect(w.log.at(-1)?.key).toBe('dorm.dorm_hub.wake_after');
+    expect(w.log.some((l) => l.key === 'dorm.dorm_hub.wake_1')).toBe(true);
   });
 
   it('纯自然恢复轨道：魔石灯庇护下累计静养使污染降到 <20 后，回宿舍自动触发苏醒', () => {
@@ -235,7 +240,7 @@ describe('宿舍储物箱、物品检视彩蛋与三位 NPC 交互', () => {
     expect(choices()).not.toContain('horl_ask_fog_lamp');
   });
 
-  it('检视洗发水触发定稿日志、成就与 Toast 文案，且不消耗物品；霍尔法术学习限制各 1 次', () => {
+  it('检视洗发水触发定稿日志、成就与 Toast 文案，且不消耗物品；霍尔初遇后首次打听解锁词条', () => {
     const { engine, reg } = makeEngine();
     engine.dispatch({ type: 'NEW_GAME', seed: 6 });
     engine.store.mutate((s) => {
@@ -250,15 +255,11 @@ describe('宿舍储物箱、物品检视彩蛋与三位 NPC 交互', () => {
     expect(engine.store.getState().achievements.ach_shampoo_inspector).toBeDefined();
     expect(reg.t('achievement.toast.unlocked', { name: reg.t('achievement.entries.shampoo_inspector.title') })).toBe('成就解锁 · 只是确认保质期');
 
-    // 霍尔教学法术
+    // 霍尔初遇
     engine.dispatch({ type: 'CHOOSE', choiceId: 'hub_go_hall' });
-    const t0 = engine.store.getState().time;
-    engine.dispatch({ type: 'CHOOSE', choiceId: 'horl_learn_bolt' });
-    engine.dispatch({ type: 'CHOOSE', choiceId: 'horl_learn_scout' });
-    expect(engine.store.getState().learnedSpells).toEqual(expect.arrayContaining(['glimmer_bolt', 'glimmer_scout']));
-    expect(engine.store.getState().time).toBe(t0 + 120);
-    expect(engine.choiceViews().map((v) => v.choice.id)).not.toContain('horl_learn_bolt');
-    expect(engine.choiceViews().map((v) => v.choice.id)).not.toContain('horl_learn_scout');
+    engine.dispatch({ type: 'CHOOSE', choiceId: 'hall_talk_horl' });
+    engine.dispatch({ type: 'CHOOSE', choiceId: 'horl_intro_dismiss' });
+    expect(engine.store.getState().player.flags.horl_known).toBe(true);
 
     // 霍尔首次打听：解锁词条与成就
     engine.dispatch({ type: 'CHOOSE', choiceId: 'horl_ask_fog_lamp' });
@@ -281,6 +282,9 @@ describe('宿舍储物箱、物品检视彩蛋与三位 NPC 交互', () => {
     expect(engine.dispatch({ type: 'BARTER_ITEM', tradeId: 'junk_for_water' })).toBe(false);
 
     // 莉娜打听区域传闻与回家线索定稿原话
+    engine.dispatch({ type: 'CHOOSE', choiceId: 'hall_talk_lina' });
+    engine.dispatch({ type: 'CHOOSE', choiceId: 'lina_intro_view_goods' });
+    engine.dispatch({ type: 'CHOOSE', choiceId: 'lina_goods_close' });
     engine.dispatch({ type: 'CHOOSE', choiceId: 'lina_ask_campus' });
     expect(engine.store.getState().regionIntel.dorm_outskirts.intelLevel).toBe('rumored');
     expect(engine.store.getState().regionIntel.campus_shop.intelLevel).toBe('rumored');

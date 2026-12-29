@@ -80,7 +80,7 @@ describe('RichText 标记解析器', () => {
 });
 
 describe('词条注册表与动态联动', () => {
-  it('20 个词条全部注册，基础描述与阶段文案完整无缺失', () => {
+  it('24 个词条全部注册，基础描述与阶段文案完整无缺失', () => {
     const reg = createContentRegistry('zh-CN');
     const expectedIds = [
       'loc:poplar_town', 'loc:oran_city', 'term:mana_card', 'npc:noah',
@@ -89,6 +89,7 @@ describe('词条注册表与动态联动', () => {
       'item:noah_shampoo',
       'term:ash_erosion', 'term:lamp_shelter', 'term:locker_307',
       'npc:horl', 'npc:vera', 'npc:lina',
+      'npc:ailin', 'term:extra_consumption', 'term:magic_support', 'term:maid_noah',
     ];
     expect(reg.glossary.all().length).toBe(expectedIds.length);
     for (const id of expectedIds) {

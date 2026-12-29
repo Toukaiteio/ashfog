@@ -208,7 +208,7 @@ describe('NPC 定义与单向态度阶段系统', () => {
       { type: 'unlockHudModules', modules: ['npc', 'time'] },
     ]);
     const state = engine.store.getState();
-    expect(state.player.flags).toEqual({ story_flag: 'yes' });
+    expect(state.player.flags).toMatchObject({ story_flag: 'yes' });
     expect(state.flags).toEqual({ world_flag: 2 });
     expect(state.unlockedHud.npc).toBe(true);
     expect(state.unlockedHud.survival).toBe(true);

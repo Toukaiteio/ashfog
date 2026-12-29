@@ -1,5 +1,5 @@
 import type { GameEngine } from '../core/GameEngine';
-import type { Command, EquipSlot, GameState, ItemRarity } from '../core/types';
+import type { Command, EquipSlot, GameState, ItemContainerId, ItemRarity, PartyPocketContainerId } from '../core/types';
 import {
   EQUIP_SLOTS,
   NOAH_BAG_ITEM_ID,
@@ -13,6 +13,16 @@ import {
   mainPackUsedSlots,
 } from '../core/equipment';
 import { getEffectiveBagStacks, getEffectiveInventoryStacks } from '../core/itemStacks';
+import {
+  PARTY_POCKET_SLOTS,
+  canUsePartyPocketAsTarget,
+  getActivePartyPocketEntries,
+  getLegacyPartyPocketEntries,
+  getPartyPocketStacks,
+  isPartyPocketContainer,
+  partyPocketContainerId,
+  partyPocketNpcId,
+} from '../core/partyPockets';
 import { formatWeight } from '../core/numeric';
 import { escapeHtml } from './Modals';
 import {
@@ -136,15 +146,20 @@ export function renderEquipmentGridHtml(engine: GameEngine): string {
   return rows.join('') + emptyRow;
 }
 
-/** 背包拓展区（仅当诺亚的包/提包装备在 backpack 槽位时显示）：6 格独立子空间 */
-export function renderBagExtensionHtml(engine: GameEngine): string {
+function renderBagSectionHtml(
+  engine: GameEngine,
+  state: GameState,
+  title: string,
+  container: ItemContainerId,
+  stacks: ReadonlyArray<{ itemId: string; count: number }>,
+  capacity: number,
+  legacy = false,
+): string {
   const reg = engine.reg;
-  const state = engine.store.getState();
-  if (!isNoahBagEquipped(state)) return '';
-  const bagName = getItemDisplayName(reg, state, NOAH_BAG_ITEM_ID);
-  const bagStacks = getEffectiveBagStacks(state);
-  const used = bagStacks.length;
-  const cells: string[] = bagStacks.map((st, stackIndex) => {
+  const used = stacks.length;
+  const actionTo: ItemContainerId = legacy ? 'inventory' : 'storage';
+  const actionLabel = legacy ? reg.t('equipment.ui.bag_from_storage') : reg.t('equipment.ui.bag_to_storage');
+  const cells: string[] = stacks.map((st, stackIndex) => {
     const itemId = st.itemId;
     const count = st.count;
     const name = getItemDisplayName(reg, state, itemId);
@@ -155,16 +170,58 @@ export function renderBagExtensionHtml(engine: GameEngine): string {
       </div>
       <div class="bag-slot-foot">
         <span class="bag-slot-actions">
-          <button type="button" class="bag-mini-btn" data-bag-move="${escapeHtml(itemId)}" data-from="bag" data-to="storage" data-from-stack="${stackIndex}">${escapeHtml(reg.t('equipment.ui.bag_to_storage'))}</button>
+          <button type="button" class="bag-mini-btn" data-bag-move="${escapeHtml(itemId)}" data-from="${escapeHtml(container)}" data-to="${actionTo}" data-from-stack="${stackIndex}">${escapeHtml(actionLabel)}</button>
         </span>
         <span class="bag-slot-count">×${count}</span>
       </div>
     </div>`;
   });
-  for (let i = bagStacks.length; i < NOAH_BAG_SLOTS; i++) {
+  for (let i = stacks.length; i < capacity; i++) {
     cells.push('<div class="bag-slot is-empty" aria-hidden="true"></div>');
   }
-  return `<div class="bag-ext-head"><h2 class="col-caption">${escapeHtml(bagName)}</h2><span class="sec-rule"></span><span class="pack-capacity">${escapeHtml(reg.t('ui.hud.pack_slots', { used, total: NOAH_BAG_SLOTS }))}</span></div><div class="bag-ext-grid">${cells.join('')}</div>`;
+  return `<div class="bag-ext-section" data-container="${escapeHtml(container)}"><div class="bag-ext-head"><h2 class="col-caption">${escapeHtml(title)}</h2><span class="sec-rule"></span><span class="pack-capacity">${escapeHtml(reg.t('ui.hud.pack_slots', { used, total: capacity }))}</span></div><div class="bag-ext-grid" data-container="${escapeHtml(container)}">${cells.join('')}</div></div>`;
+}
+
+/** 背包拓展区：已装备的诺亚的包、当前同行角色的随身口袋，以及永久离场后箱满未能存入的余物 */
+export function renderBagExtensionHtml(engine: GameEngine): string {
+  const reg = engine.reg;
+  const state = engine.store.getState();
+  const sections: string[] = [];
+
+  if (isNoahBagEquipped(state)) {
+    const bagName = getItemDisplayName(reg, state, NOAH_BAG_ITEM_ID);
+    sections.push(
+      renderBagSectionHtml(engine, state, bagName, 'bag', getEffectiveBagStacks(state), NOAH_BAG_SLOTS),
+    );
+  }
+  for (const entry of getActivePartyPocketEntries(state)) {
+    const name = reg.npcs.tryGet(entry.npcId)?.name ?? entry.npcId;
+    sections.push(
+      renderBagSectionHtml(
+        engine,
+        state,
+        reg.t('equipment.ui.party_pocket_title', { name }),
+        partyPocketContainerId(entry.npcId),
+        entry.stacks,
+        PARTY_POCKET_SLOTS,
+      ),
+    );
+  }
+  for (const entry of getLegacyPartyPocketEntries(state)) {
+    const name = reg.npcs.tryGet(entry.npcId)?.name ?? entry.npcId;
+    sections.push(
+      renderBagSectionHtml(
+        engine,
+        state,
+        reg.t('equipment.ui.party_pocket_legacy_title', { name }),
+        partyPocketContainerId(entry.npcId),
+        entry.stacks,
+        PARTY_POCKET_SLOTS,
+        true,
+      ),
+    );
+  }
+  return sections.join('');
 }
 
 /** 移动端/通用主背包 8 格 HTML（含稀有度 1px 框、未装备包体与虚化占位） */
@@ -265,7 +322,14 @@ function startEquipmentNameMarquee(root: HTMLElement): void {
   requestAnimationFrame(tick);
 }
 
-type BagDragKind = 'bag' | 'main';
+type BagDragKind = 'bag' | 'main' | PartyPocketContainerId;
+
+function getHudContainerStacks(state: GameState, kind: BagDragKind) {
+  if (kind === 'main') return getEffectiveInventoryStacks(state);
+  if (kind === 'bag') return getEffectiveBagStacks(state);
+  const npcId = partyPocketNpcId(kind);
+  return npcId ? getPartyPocketStacks(state, npcId) : [];
+}
 
 interface PendingBagDrag {
   pointerId: number;
@@ -281,12 +345,12 @@ interface PendingBagDrag {
 }
 
 interface HudDropTarget {
-  container: 'inventory' | 'bag';
+  container: ItemContainerId;
   /** 目标容器用于高亮的网格/拓展区元素 */
   highlight: HTMLElement;
   /** 拖到已有堆叠格时为目标堆叠索引 */
   stackIndex?: number;
-  /** 拖到具体空格（主背包/包内空格子） */
+  /** 拖到具体空格（主背包/包内/口袋空格子） */
   specificEmpty: boolean;
 }
 
@@ -314,19 +378,30 @@ function resolveHudDropTarget(x: number, y: number): HudDropTarget | null {
   if (!under) return null;
   if (under.closest('.modal-sheet, .modal-backdrop, .split-qty-bar')) return null;
 
-  const bagWrap = under.closest<HTMLElement>('.bag-extension, .bag-ext-grid');
-  if (bagWrap && isVisibleElement(bagWrap)) {
-    const ext = under.closest<HTMLElement>('.bag-extension') ?? bagWrap;
-    const slot = under.closest<HTMLElement>('.bag-slot');
-    if (slot && ext.contains(slot)) {
-      if (slot.dataset.itemId && slot.dataset.stackIndex !== undefined) {
-        return { container: 'bag', highlight: ext, stackIndex: Number(slot.dataset.stackIndex), specificEmpty: false };
-      }
-      if (slot.classList.contains('is-empty')) {
-        return { container: 'bag', highlight: ext, specificEmpty: true };
+  const bagGrid =
+    under.closest<HTMLElement>('.bag-ext-grid[data-container]') ??
+    under
+      .closest<HTMLElement>('.bag-ext-section[data-container]')
+      ?.querySelector<HTMLElement>('.bag-ext-grid[data-container]') ??
+    null;
+  if (bagGrid && isVisibleElement(bagGrid)) {
+    const container = bagGrid.dataset.container as ItemContainerId;
+    if (isPartyPocketContainer(container)) {
+      const npcId = partyPocketNpcId(container);
+      if (!npcId || !dragEngine || !canUsePartyPocketAsTarget(dragEngine.store.getState(), npcId)) {
+        return null;
       }
     }
-    return { container: 'bag', highlight: ext, specificEmpty: false };
+    const slot = under.closest<HTMLElement>('.bag-slot');
+    if (slot && bagGrid.contains(slot)) {
+      if (slot.dataset.itemId && slot.dataset.stackIndex !== undefined) {
+        return { container, highlight: bagGrid, stackIndex: Number(slot.dataset.stackIndex), specificEmpty: false };
+      }
+      if (slot.classList.contains('is-empty')) {
+        return { container, highlight: bagGrid, specificEmpty: true };
+      }
+    }
+    return { container, highlight: bagGrid, specificEmpty: false };
   }
 
   const packGrid = under.closest<HTMLElement>('.pack-grid');
@@ -373,7 +448,7 @@ function cleanupActiveBagDrag(): void {
   pendingBagDrag = null;
 }
 
-/** 主背包 ↔ 诺亚的包（6 格拓展区）及同容器拆分拖拽：支持整组 / 单个 / 拆分与修饰键 */
+/** 主背包 ↔ 诺亚的包 / 同行角色随身口袋及同容器拆分拖拽：支持整组 / 单个 / 拆分与修饰键 */
 function ensureBagDragDelegation(engine: GameEngine): void {
   dragEngine = engine;
   bindDragModeDelegation();
@@ -396,10 +471,18 @@ function ensureBagDragDelegation(engine: GameEngine): void {
     if (!sourceEl || !isVisibleElement(sourceEl)) return;
     if (packSlot && (packSlot.classList.contains('is-bag') || packSlot.classList.contains('is-ghost'))) return;
 
-    const kind: BagDragKind = bagSlot ? 'bag' : 'main';
+    let kind: BagDragKind;
+    if (bagSlot) {
+      const grid = bagSlot.closest<HTMLElement>('.bag-ext-grid[data-container]');
+      const container = grid?.dataset.container as ItemContainerId | undefined;
+      if (!container) return;
+      kind = isPartyPocketContainer(container) ? container : 'bag';
+    } else {
+      kind = 'main';
+    }
     const stackIndex = Number(sourceEl.dataset.stackIndex);
     const state = dragEngine.store.getState();
-    const stacks = kind === 'bag' ? getEffectiveBagStacks(state) : getEffectiveInventoryStacks(state);
+    const stacks = getHudContainerStacks(state, kind);
     const st = stacks[stackIndex];
     if (!st || st.itemId !== sourceEl.dataset.itemId) return;
     pendingBagDrag = {
@@ -483,7 +566,7 @@ function ensureBagDragDelegation(engine: GameEngine): void {
     document.body.classList.remove('is-dragging-pack-item');
     if (!target || !dragEngine) return;
 
-    const fromContainer: 'inventory' | 'bag' = drag.kind === 'bag' ? 'bag' : 'inventory';
+    const fromContainer: ItemContainerId = drag.kind === 'main' ? 'inventory' : drag.kind;
     // 拖回原格自身取消；同容器空白区域改为移动到末尾空位。
     if (target.container === fromContainer && target.stackIndex === drag.stackIndex) return;
 
@@ -588,8 +671,8 @@ export function bindEquipmentDelegation(root: HTMLElement, engine: GameEngine): 
       const moveCmd: Extract<Command, { type: 'MOVE_ITEM' }> = {
         type: 'MOVE_ITEM',
         itemId: move.dataset.bagMove!,
-        from: move.dataset.from as 'inventory' | 'bag' | 'storage',
-        to: move.dataset.to as 'inventory' | 'bag' | 'storage',
+        from: move.dataset.from as ItemContainerId,
+        to: move.dataset.to as ItemContainerId,
       };
       if (move.dataset.fromStack !== undefined) moveCmd.fromStack = Number(move.dataset.fromStack);
       engine.dispatch(moveCmd);

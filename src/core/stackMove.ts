@@ -7,6 +7,15 @@ import {
   getEffectiveStorageSlots,
   inventoryUsedSlots,
 } from './itemStacks';
+import {
+  PARTY_POCKET_SLOTS,
+  canUsePartyPocketAsSource,
+  canUsePartyPocketAsTarget,
+  getPartyPocketStacks,
+  isPartyPocketContainer,
+  partyPocketContainerId,
+  partyPocketNpcId,
+} from './partyPockets';
 
 export interface StackMoveParams {
   itemId: string;
@@ -27,6 +36,7 @@ export interface StackMovePlan {
   inventory?: ItemStack[];
   bag?: ItemStack[];
   storage?: Array<ItemStack | null>;
+  partyPockets?: Record<string, ItemStack[]>;
 }
 
 export const TARGET_FULL_KEY = 'equipment.ui.err_target_full';
@@ -43,6 +53,21 @@ export function planStackMove(state: GameState, params: StackMoveParams): StackM
   const invRef = getEffectiveInventoryStacks(state);
   const bagRef = getEffectiveBagStacks(state);
   const storageRef = getEffectiveStorageSlots(state);
+  const pocketRefs: Record<string, ItemStack[]> = {};
+  for (const npcId of Object.keys(state.partyPockets ?? {})) {
+    pocketRefs[npcId] = getPartyPocketStacks(state, npcId);
+  }
+  const pocketRef = (npcId: string): ItemStack[] => {
+    if (!pocketRefs[npcId]) pocketRefs[npcId] = [];
+    return pocketRefs[npcId];
+  };
+  const sourcePocketId = partyPocketNpcId(from);
+  const targetPocketId = partyPocketNpcId(to);
+  if (isPartyPocketContainer(from) && !sourcePocketId) return { ok: false };
+  if (isPartyPocketContainer(to) && !targetPocketId) return { ok: false };
+  if (sourcePocketId && !canUsePartyPocketAsSource(state, sourcePocketId)) return { ok: false };
+  if (targetPocketId && !canUsePartyPocketAsTarget(state, targetPocketId)) return { ok: false };
+  if (targetPocketId && itemId === NOAH_BAG_STACK_ID) return { ok: false, errorKey: TARGET_FULL_KEY };
   const bagEquipped = state.equipment?.backpack?.itemId === NOAH_BAG_STACK_ID;
   if ((from === 'bag' || to === 'bag') && !bagEquipped) return { ok: false };
 
@@ -58,7 +83,8 @@ export function planStackMove(state: GameState, params: StackMoveParams): StackM
     if (!occ || occ.itemId !== itemId) return fail();
     srcStack = { ...occ };
   } else {
-    const list = from === 'inventory' ? invRef : bagRef;
+    const list =
+      from === 'inventory' ? invRef : from === 'bag' ? bagRef : pocketRef(sourcePocketId!);
     srcIndex = params.fromStack ?? (params.fromSlot !== undefined ? params.fromSlot : -1);
     if (srcIndex < 0) srcIndex = list.findIndex((st) => st.itemId === itemId);
     if (srcIndex < 0 || srcIndex >= list.length || list[srcIndex].itemId !== itemId) return fail();
@@ -80,7 +106,8 @@ export function planStackMove(state: GameState, params: StackMoveParams): StackM
       if (left <= 0) storageRef[srcIndex] = null;
       else storageRef[srcIndex] = { itemId: cur.itemId, count: left };
     } else {
-      const list = from === 'inventory' ? invRef : bagRef;
+      const list =
+        from === 'inventory' ? invRef : from === 'bag' ? bagRef : pocketRef(sourcePocketId!);
       const cur = list[srcIndex];
       if (!cur) return;
       const left = cur.count - amount;
@@ -94,7 +121,8 @@ export function planStackMove(state: GameState, params: StackMoveParams): StackM
     if (from === 'storage') {
       storageRef[srcIndex] = { ...stack };
     } else {
-      const list = from === 'inventory' ? invRef : bagRef;
+      const list =
+        from === 'inventory' ? invRef : from === 'bag' ? bagRef : pocketRef(sourcePocketId!);
       list[srcIndex] = { ...stack };
     }
     touched.add(from);
@@ -105,20 +133,28 @@ export function planStackMove(state: GameState, params: StackMoveParams): StackM
       return fail(TARGET_FULL_KEY);
     }
     if (bagRef.length > CONTAINER_CAPACITY.bag) return fail(TARGET_FULL_KEY);
+    for (const [npcId, list] of Object.entries(pocketRefs)) {
+      if (!touched.has(partyPocketContainerId(npcId))) continue;
+      if (list.length > PARTY_POCKET_SLOTS) return fail(TARGET_FULL_KEY);
+      if (list.some((st) => st.itemId === NOAH_BAG_STACK_ID)) return fail();
+    }
     const out: StackMovePlan = { ok: true };
     if (touched.has('inventory')) out.inventory = invRef;
     if (touched.has('bag')) out.bag = bagRef;
     if (touched.has('storage')) out.storage = storageRef;
+    if ([...touched].some((id) => isPartyPocketContainer(id))) out.partyPockets = pocketRefs;
     return out;
   };
   const targetContainerFull = (): boolean => {
     if (to === 'storage') return !storageRef.some((st) => !st);
     if (to === 'bag') return bagRef.length >= CONTAINER_CAPACITY.bag;
+    if (targetPocketId) return pocketRef(targetPocketId).length >= PARTY_POCKET_SLOTS;
     return inventoryUsedSlots(invRef, bagRef.length) >= CONTAINER_CAPACITY.inventory;
   };
   const targetHasSameNameStack = (): boolean => {
     if (to === 'storage') return storageRef.some((st) => st?.itemId === itemId);
     if (to === 'bag') return bagRef.some((st) => st.itemId === itemId);
+    if (targetPocketId) return pocketRef(targetPocketId).some((st) => st.itemId === itemId);
     return invRef.some((st) => st.itemId === itemId);
   };
 
@@ -160,8 +196,9 @@ export function planStackMove(state: GameState, params: StackMoveParams): StackM
       return finalize();
     }
 
-    // 主背包 / 诺亚的包：同容器空位剥离为独立新堆叠格；拖回原格取消
-    const list = from === 'inventory' ? invRef : bagRef;
+    // 主背包 / 诺亚的包 / 队友口袋：同容器空位剥离为独立新堆叠格；拖回原格取消
+    const list =
+      from === 'inventory' ? invRef : from === 'bag' ? bagRef : pocketRef(sourcePocketId!);
     let targetIdx: number | undefined;
     if (params.targetStack !== undefined) {
       targetIdx = params.targetStack;
@@ -248,8 +285,9 @@ export function planStackMove(state: GameState, params: StackMoveParams): StackM
     return finalize();
   }
 
-  // to === 'inventory' | 'bag'
-  const targetList = to === 'inventory' ? invRef : bagRef;
+  // to === 'inventory' | 'bag' | 队友口袋
+  const targetList =
+    to === 'inventory' ? invRef : to === 'bag' ? bagRef : pocketRef(targetPocketId!);
   let targetIdx: number | undefined = params.targetStack;
   if (targetIdx !== undefined) {
     if (!Number.isInteger(targetIdx) || targetIdx < 0 || targetIdx >= targetList.length) return fail();

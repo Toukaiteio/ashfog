@@ -5,7 +5,7 @@ import type { EventBus } from './EventBus';
 import type { EffectDispatcher } from './EffectDispatcher';
 import { LAMP_SHELTER_BUFF_ID, isInLampShelterLocation } from './buffs';
 import { applyDailyAttitudeDecay, getAttitudeConfig } from './relationship/AttitudeSystem';
-import { getManaRegenPerMinute } from './equipment';
+import { getManaRegenPerMinute, isNoahBagEquipped } from './equipment';
 import {
   EXTRA_CONSUMPTION_BUFF_ID,
   MAGIC_SUPPORT_BUFF_ID,
@@ -225,14 +225,25 @@ export class WorldSimulation {
     }
   }
 
-  /** 玩家在宿舍房间且诺亚污染 < 20 时自动触发苏醒剧情 */
+  /** 玩家在寝室且诺亚污染 < 20 时自动触发苏醒剧情 */
   tryAutoWake(): void {
     if (this.waking) return;
     const s = this.store.getState();
-    if (!['dorm_hub', 'exile_drain_room'].includes(s.locationId)) return;
+    if (s.locationId !== 'dorm_hub') return;
     if (s.npcs.noah?.status !== 'coma') return;
     if (s.npcs.noah?.permanentlyRemoved || s.player.flags.noah_permanently_removed) return;
     if ((s.noahCorruption ?? 0) >= NOAH_WAKE_THRESHOLD) return;
+
+    const wakeKeys = Array.from({ length: 31 }, (_, idx) => `dorm.dorm_hub.wake_${idx + 1}`);
+    if (isNoahBagEquipped(s)) {
+      wakeKeys.push(
+        'dorm.dorm_hub.wake_bag_1',
+        'dorm.dorm_hub.wake_bag_2',
+        'dorm.dorm_hub.wake_bag_3',
+        'dorm.dorm_hub.wake_bag_4',
+      );
+    }
+    wakeKeys.push('dorm.dorm_hub.wake_after');
 
     this.waking = true;
     try {
@@ -246,7 +257,7 @@ export class WorldSimulation {
         {
           type: 'emitLog',
           style: 'narrative',
-          keys: ['dorm.dorm_hub.wake_1', 'dorm.dorm_hub.wake_2', 'dorm.dorm_hub.wake_3'],
+          keys: wakeKeys,
         },
       ]);
       this.bus.emit('NOAH_WOKE_UP', {});

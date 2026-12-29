@@ -159,7 +159,7 @@ describe('序章收尾三条分支与宿舍自由探索循环', () => {
     expect(careLogs[0].text).toBe('我打了盆温水，拧了条湿毛巾，小心翼翼地帮他擦掉脸颊和手背上的灰尘，又把被角掖好。');
     expect(careLogs[2].text).toBe('等等……我在心动什么啊！他可是男人啊！男人！');
     expect(careLogs[7].text).toBe('算了……就让他再抱一会儿吧。');
-    expect(careLogs[9].text).toContain('还是得下去找懂行的人来看看');
+    expect(careLogs[9].text).toContain('要不先去走廊里找一找有没有能帮上忙的老师');
     expect(s.noahCorruption).toBe(53);
     expect(engine.choiceViews().map((v) => v.choice.id)).not.toContain('hub_care_noah');
 
@@ -181,7 +181,8 @@ describe('序章收尾三条分支与宿舍自由探索循环', () => {
     expect(s.quests.npc_noah_notes).toMatchObject({ status: 'active' });
     expect(questsEvents).toContainEqual({ questId: 'side_care_noah', action: 'completed' });
     expect(questsEvents).toContainEqual({ questId: 'npc_noah_notes', action: 'accepted' });
-    expect(s.log.slice(-3)[2].text).toBe('「糟了，我早上背出门的那个小布包好像掉在教学楼那边了……里面除了干粮和水，还装着我从家里带出来的几样东西。等我们准备好之后，能陪我一起去走廊那边找找看吗？」');
+    expect(s.log.at(-1)?.key).toBe('dorm.dorm_hub.wake_after');
+    expect(s.log.at(-1)?.text).toBe('吃完饭后，诺亚主动把水杯和餐具洗干净收拾好了。');
 
     // 行动 3：整理个人物品（未决裂 -> 额外获得洗发水 + 指定日志，一次性）
     expect(engine.choiceViews().map((v) => v.choice.id)).toEqual(['hub_open_storage', 'hub_go_hall', 'hub_give_gift', 'hub_search_luggage', 'hub_sleep_until_morning', 'hub_rest']);

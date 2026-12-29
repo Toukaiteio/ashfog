@@ -69,7 +69,11 @@ describe('世界观与视觉硬约束扫描', () => {
     for (const file of walk('src/ui').filter((f) => f.endsWith('.css'))) {
       const css = readFileSync(file, 'utf-8')
         .replace(/\/\*[\s\S]*?\*\//g, ''); // 去除注释，只检查实际规则
-      expect(css, file).not.toMatch(/linear-gradient|radial-gradient|conic-gradient/);
+      // CG 对话层使用画面底部字幕遮罩渐变，其余界面仍禁止渐变。
+      const gradientCss = file.replace(/\\/g, '/').endsWith('overlays/cg.css')
+        ? css.replace(/\.cg-dialogue\s*\{[^}]*\}/g, '')
+        : css;
+      expect(gradientCss, file).not.toMatch(/linear-gradient|radial-gradient|conic-gradient/);
       expect(css, file).not.toMatch(/box-shadow\s*:|text-shadow\s*:|drop-shadow\s*\(/);
       expect(css, file).not.toMatch(/backdrop-filter\s*:/);
       expect(css, file).not.toMatch(/(?<!backdrop-)filter\s*:/);

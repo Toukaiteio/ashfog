@@ -56,7 +56,7 @@ describe('全物品稀有度与定稿文案', () => {
     }
     expect(reg.items.get('equip_uniform_coat').rarity).toBe('common');
     expect(reg.items.get('equip_noah_bag').rarity).toBe('unique');
-    expect(reg.items.get('item_wrapped_dress_box').rarity).toBe('rare');
+    expect(reg.items.get('item_wrapped_dress_box').rarity).toBe('unique');
     expect(reg.items.get('wooden_stick')).toMatchObject({ category: 'equipment', slot: 'hand', rarity: 'practical', stats: { attack: 3 } });
 
     expect(reg.t('equipment.items.equip_uniform_coat.name')).toBe('奥兰大学校服外套');
@@ -66,15 +66,25 @@ describe('全物品稀有度与定稿文案', () => {
     expect(reg.t('equipment.items.noah_bag_transformed.name')).toBe('提包');
     expect(reg.t('equipment.items.noah_bag_transformed.desc')).toBe('曾经有另一个主人。');
     expect(reg.t('equipment.items.item_wrapped_dress_box.name')).toBe('系着丝带的服装礼盒');
-    expect(reg.t('equipment.items.item_wrapped_dress_box.desc')).toBe('一只保存完好的扁平纸盒，外面系着暗色丝带，盒面印着校外商业街一家女装店的商标，拆封条还没动过。');
-    expect(reg.t('equipment.gift.gift_box_1')).toBe('我把手里那个系着丝带的纸盒递了过去。');
-    expect(reg.t('equipment.gift.gift_box_2')).toBe('诺亚愣了一下，接过盒子轻轻晃了晃，抬起头笑了起来：「给我的吗？……这阵子外面乱成这样，居然还能收到包得这么整齐的礼物。」');
-    expect(reg.t('equipment.gift.gift_box_3')).toBe('他没有当场拆开，只是小心翼翼地把盒子放到了自己床头的包旁边，又冲我弯了弯眼睛：「谢谢，我会好好收着的。」');
-    expect(reg.t('equipment.gift.gift_morning_1')).toBe('第二天早上醒来，天光透过窗帘缝落进屋里。我揉着眼睛坐起身，一转头，整个人彻底清醒了。');
-    expect(reg.t('equipment.gift.gift_morning_2')).toBe('诺亚正站在窗边整理袖口。身上不是平时那件宽大的毛衣，而是昨天那个礼盒里装的裙装——浅色百褶裙配着素净的针织开衫，穿在他身上居然一点也不违和。');
-    expect(reg.t('equipment.gift.gift_morning_3')).toBe('「……你居然真的穿上了？」我盯着他看了两秒，一时没反应过来。');
-    expect(reg.t('equipment.gift.gift_morning_4')).toBe('诺亚闻言转过身，耳尖一下子红透了，手足无措地扯了扯裙摆，声音越说越小：「毕、毕竟是你专门找来送我的……昨天都已经收下了，不穿的话，总觉得不太合适……」');
-    expect(reg.t('equipment.gift.gift_morning_5')).toBe('他说完低着头不敢看我，手指紧紧攥着衣角，像是生怕我会笑出来。');
+    expect(reg.t('equipment.items.item_wrapped_dress_box.desc')).toBe('里边装着一套神秘的服装，也不知道莉娜是从哪找来的，或者说她单纯就是随便从自己的箱子里找了个东西包装好后拿出来卖。');
+    expect(reg.t('equipment.gift.gift_box_1')).toBe('「这是什么？衣服？既然是{PlayerName}送的那我就收下啦。」');
+    expect(reg.t('equipment.gift.gift_box_2')).toBe('诺亚看上去有些兴奋过头了，他把礼盒收下了，坐在床上准备打开。');
+    expect(reg.t('equipment.gift.gift_box_3')).toBe('「等等……」我突然有些后悔，想到里边是什么东西我的内心就陷入了挣扎。「等……第二天再打开吧。」我犹豫半天说出了这样的话。');
+    expect(reg.t('equipment.gift.gift_morning_1')).toBe('「嗯……」我有些迷迷糊糊地醒了。不知道为何昨晚有些异常的疲惫。几缕阳光洒在我的床上，一闪一闪的。谁在窗户那儿站着？');
+    expect(reg.t('equipment.gift.gift_morning_2')).toBe('我努力睁开眼，一个女性的身影。刚睡醒的大脑还完全处理不清逻辑，为什么会有一个女生在这里？');
+    expect(reg.t('equipment.gift.gift_morning_3')).toBe('我揉揉眼睛，坐起来，稍微还有点愣神，想着幸好昨天晚上是穿着睡衣睡的。');
+    expect(reg.t('equipment.gift.gift_morning_4')).toBe('「美女你……诶？！诺亚？！」我一下子惊醒了。');
+    expect(reg.t('equipment.gift.gift_morning_5')).toBe('诺亚穿了一身女仆装，尺寸和他正合适，正对着窗边的镜子穿戴头饰。');
+    expect(reg.t('equipment.gift.gift_morning_6')).toBe('「你醒啦？」诺亚没有回头而是继续对着镜子穿那件头饰。');
+    expect(reg.t('equipment.gift.gift_morning_7')).toBe('「你居然真的穿上了吗？」我有点明知故问道。');
+    expect(reg.t('equipment.gift.gift_morning_8')).toBe('「嗯……因为，毕、毕竟是你送我的礼物……而且昨天都已经收下了，不穿的话，总觉得不太合适……」');
+    expect(reg.t('equipment.gift.gift_morning_9')).toBe('窗外清晨的阳光微微照亮诺亚干净白皙的脸庞，脸上的红晕不知是光照出来的还是别的什么。');
+    expect(reg.t('equipment.gift.gift_morning_10')).toBe('诺亚戴好发饰，对着镜子松了一口气，耸了耸肩。转过身来看向我。');
+    expect(reg.t('equipment.gift.gift_morning_11')).toBe('「怎么样，合适吗？」诺亚声音微微有些发抖。');
+    expect(reg.t('equipment.gift.gift_morning_12')).toBe('「合适合适，很漂亮。」我回答道。');
+    expect(reg.t('equipment.gift.gift_morning_13')).toBe('诺亚走过来坐在我的床边上：「合适就好，我还担心穿上去会不好看。」');
+    expect(reg.t('equipment.gift.gift_morning_14')).toBe('「怎么可能。」我打趣道。');
+    expect(reg.t('equipment.gift.gift_morning_15')).toBe('「哼哼。」诺亚闭着嘴轻笑了两声。他看着自己的手，一会捏着一会放下，然后把一只手伸过来拉着我的手说：「谢谢你那天救了我。」');
   });
 });
 
@@ -269,30 +279,32 @@ describe('送礼系统与女装礼盒隔日发糖彩蛋', () => {
     expect(engine.store.getState().inventory.item_wrapped_dress_box).toBe(1);
   });
 
-  it('诺亚苏醒在场时宿舍出现「赠送礼物」；送礼盒当天触发 3 段定稿文案、好感 +5、记录日期；睡到次日自动触发 5 段晨间文案、好感 +12 并解锁隐藏成就「意外合身」', () => {
+  it('诺亚苏醒在场时宿舍出现「赠送礼物」；送礼盒当天触发 3 段定稿文案并记录日期；睡到次日自动触发 15 段晨间文案并解锁隐藏成就「意外合身」', () => {
     const { engine, reg } = makeEngine();
     advanceToRescueHubAwake(engine);
     expect(engine.choiceViews().some((v) => v.choice.id === 'hub_give_gift')).toBe(true);
     expect(reg.t('dorm.dorm_hub.c_gift')).toBe('赠送礼物');
-    expect(reg.t('dorm.dorm_hub.c_sleep_morning')).toBe('睡到第二天清晨');
+    expect(reg.t('dorm.dorm_hub.c_sleep_morning')).toBe('熄灯睡到第二天清晨');
 
     engine.store.mutate((s) => {
       s.inventory.item_wrapped_dress_box = 1;
       s.inventory.milk = 1;
+      s.npcs.noah.attitude = 40;
+      s.npcs.noah.affection = 40;
     });
     const dayBefore = Math.floor(engine.store.getState().time / 1440) + 1;
-    const affBefore = engine.store.getState().npcs.noah.affection;
-    const logLen = engine.store.getState().log.length;
+    const attitudeBefore = engine.store.getState().npcs.noah.attitude;
     expect(engine.dispatch({ type: 'GIVE_GIFT', itemId: 'item_wrapped_dress_box' })).toBe(true);
     let s = engine.store.getState();
     expect(s.inventory.item_wrapped_dress_box ?? 0).toBe(0);
     expect(s.player.flags.noah_gifted_dress_box).toBe(true);
     expect(s.noahDressGiftedDay).toBe(dayBefore);
-    expect(s.npcs.noah.affection).toBe(affBefore + 5);
-    expect(s.log.slice(logLen).map((l) => l.text)).toEqual([
-      '我把手里那个系着丝带的纸盒递了过去。',
-      '诺亚愣了一下，接过盒子轻轻晃了晃，抬起头笑了起来：「给我的吗？……这阵子外面乱成这样，居然还能收到包得这么整齐的礼物。」',
-      '他没有当场拆开，只是小心翼翼地把盒子放到了自己床头的包旁边，又冲我弯了弯眼睛：「谢谢，我会好好收着的。」',
+    expect(s.npcs.noah.attitude).toBe(Math.max(61, Math.ceil(attitudeBefore)));
+    expect(s.npcs.noah.unlockedCaps.cap_friend_60).toBe(true);
+    expect(s.log.filter((l) => l.key.startsWith('equipment.gift.gift_box_')).map((l) => l.text)).toEqual([
+      '「这是什么？衣服？既然是阿岚送的那我就收下啦。」',
+      '诺亚看上去有些兴奋过头了，他把礼盒收下了，坐在床上准备打开。',
+      '「等等……」我突然有些后悔，想到里边是什么东西我的内心就陷入了挣扎。「等……第二天再打开吧。」我犹豫半天说出了这样的话。',
     ]);
 
     // 当天不触发晨间剧情
@@ -304,24 +316,33 @@ describe('送礼系统与女装礼盒隔日发糖彩蛋', () => {
     const dayAfter = Math.floor(s.time / 1440) + 1;
     expect(dayAfter).toBeGreaterThan(dayBefore);
     expect(s.player.flags.noah_dress_morning_done).toBe(true);
-    expect(s.npcs.noah.affection).toBe(affBefore + 5 + 12);
+    expect(s.npcs.noah.attitude).toBe(60);
     expect(s.achievements.ach_unexpected_fit).toBeDefined();
     expect(reg.t('achievement.entries.unexpected_fit.title')).toBe('意外合身');
     expect(reg.t('achievement.toast.hidden_unlocked', { name: reg.t('achievement.entries.unexpected_fit.title') })).toBe('隐藏成就解锁 · 意外合身');
     const morningTexts = s.log.filter((l) => l.key.startsWith('equipment.gift.gift_morning_')).map((l) => l.text);
     expect(morningTexts).toEqual([
-      '第二天早上醒来，天光透过窗帘缝落进屋里。我揉着眼睛坐起身，一转头，整个人彻底清醒了。',
-      '诺亚正站在窗边整理袖口。身上不是平时那件宽大的毛衣，而是昨天那个礼盒里装的裙装——浅色百褶裙配着素净的针织开衫，穿在他身上居然一点也不违和。',
-      '「……你居然真的穿上了？」我盯着他看了两秒，一时没反应过来。',
-      '诺亚闻言转过身，耳尖一下子红透了，手足无措地扯了扯裙摆，声音越说越小：「毕、毕竟是你专门找来送我的……昨天都已经收下了，不穿的话，总觉得不太合适……」',
-      '他说完低着头不敢看我，手指紧紧攥着衣角，像是生怕我会笑出来。',
+      '「嗯……」我有些迷迷糊糊地醒了。不知道为何昨晚有些异常的疲惫。几缕阳光洒在我的床上，一闪一闪的。谁在窗户那儿站着？',
+      '我努力睁开眼，一个女性的身影。刚睡醒的大脑还完全处理不清逻辑，为什么会有一个女生在这里？',
+      '我揉揉眼睛，坐起来，稍微还有点愣神，想着幸好昨天晚上是穿着睡衣睡的。',
+      '「美女你……诶？！诺亚？！」我一下子惊醒了。',
+      '诺亚穿了一身女仆装，尺寸和他正合适，正对着窗边的镜子穿戴头饰。',
+      '「你醒啦？」诺亚没有回头而是继续对着镜子穿那件头饰。',
+      '「你居然真的穿上了吗？」我有点明知故问道。',
+      '「嗯……因为，毕、毕竟是你送我的礼物……而且昨天都已经收下了，不穿的话，总觉得不太合适……」',
+      '窗外清晨的阳光微微照亮诺亚干净白皙的脸庞，脸上的红晕不知是光照出来的还是别的什么。',
+      '诺亚戴好发饰，对着镜子松了一口气，耸了耸肩。转过身来看向我。',
+      '「怎么样，合适吗？」诺亚声音微微有些发抖。',
+      '「合适合适，很漂亮。」我回答道。',
+      '诺亚走过来坐在我的床边上：「合适就好，我还担心穿上去会不好看。」',
+      '「怎么可能。」我打趣道。',
+      '「哼哼。」诺亚闭着嘴轻笑了两声。他看着自己的手，一会捏着一会放下，然后把一只手伸过来拉着我的手说：「谢谢你那天救了我。」',
     ]);
 
     // 再次睡到第二天不会重复触发
-    const affAfter = s.npcs.noah.affection;
     engine.dispatch({ type: 'CHOOSE', choiceId: 'hub_sleep_until_morning' });
-    expect(engine.store.getState().npcs.noah.affection).toBe(affAfter);
-    expect(engine.store.getState().log.filter((l) => l.key.startsWith('equipment.gift.gift_morning_')).length).toBe(5);
+    expect(engine.store.getState().npcs.noah.attitude).toBe(60);
+    expect(engine.store.getState().log.filter((l) => l.key.startsWith('equipment.gift.gift_morning_')).length).toBe(15);
   });
 
   it('诺亚昏迷/永久离场时宿舍不显示「赠送礼物」选项', () => {

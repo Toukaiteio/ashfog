@@ -528,7 +528,8 @@ export interface ItemStack {
   count: number;
 }
 
-export type ItemContainerId = 'inventory' | 'bag' | 'storage';
+export type PartyPocketContainerId = `party:${string}`;
+export type ItemContainerId = 'inventory' | 'bag' | 'storage' | PartyPocketContainerId;
 
 export interface GameState {
   schemaVersion: number;
@@ -616,6 +617,8 @@ export interface GameState {
   bagStacks?: ItemStack[];
   /** 储物箱 40 格固定堆叠布局（支持同物品多格拆分与精确落位） */
   storageSlots?: Array<ItemStack | null>;
+  /** 同行角色随身口袋（每名角色 2 格；npcId -> 堆叠列表，离队时隐藏并保留） */
+  partyPockets?: Record<string, ItemStack[]>;
   /** 当天向诺亚送出女装礼盒的游戏日（用于隔日清晨触发） */
   noahDressGiftedDay?: number;
   /** 与诺亚入夜长谈累计次数（同时镜像至 player.flags / npc.flags） */
@@ -652,7 +655,7 @@ export type Command =
   | { type: 'PLACEHOLDER_EXIT'; placeholderKey: string }
   | { type: 'INSPECT_ITEM'; itemId: string }
   | { type: 'TRANSFER_ITEM'; itemId: string; toStorage: boolean; count?: number }
-  | { type: 'STORAGE_TRANSFER_ALL'; toStorage: boolean; container?: 'inventory' | 'bag' | 'storage' }
+  | { type: 'STORAGE_TRANSFER_ALL'; toStorage: boolean; container?: ItemContainerId }
   | { type: 'BARTER_ITEM'; tradeId: string }
   | { type: 'COMPLETE_TIMED_OBJECTIVE'; objectiveId: string }
   | { type: 'COMBAT_ACTION'; action: 'attack' | 'spell' | 'defend' | 'item' | 'retreat'; spellId?: string; itemId?: string }

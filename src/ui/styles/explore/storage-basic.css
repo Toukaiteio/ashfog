@@ -5,6 +5,9 @@
   gap: 20px 16px;
   margin-top: 16px;
 }
+.storage-cols.is-many {
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+}
 
 .storage-col-head {
   display: grid;
@@ -94,7 +97,9 @@
 }
 
 @media (max-width: 640px) {
-  .storage-cols {
+  .storage-cols,
+  .storage-cols.is-three,
+  .storage-cols.is-many {
     grid-template-columns: 1fr;
   }
 }

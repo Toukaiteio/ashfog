@@ -23,10 +23,10 @@ describe('以物易物 2 列货架卡片视图', () => {
 
     // 4 档交易各一张卡片，含礼盒限量卡
     expect(view.cardsHtml.split('<article class="barter-card').length - 1).toBe(4);
-    expect(view.cardsHtml).toContain('data-rarity="rare"');
+    expect(view.cardsHtml).toContain('data-rarity="unique"');
 
     // 商品名为主角：目标物品名 + 右对齐数量，无旧式「A ×1 换 B ×1」句式
-    expect(view.cardsHtml).toContain('barter-gain-name">高能罐头');
+    expect(view.cardsHtml).toContain('barter-gain-name">油纸包干粮');
     expect(view.cardsHtml).toContain('barter-gain-count">×2');
     expect(view.cardsHtml).not.toContain('换');
 

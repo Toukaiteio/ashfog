@@ -67,6 +67,11 @@
   margin-top: 10px;
 }
 .bag-extension[hidden] { display: none !important; }
+.bag-ext-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
 .bag-ext-head {
   display: flex;
   align-items: center;

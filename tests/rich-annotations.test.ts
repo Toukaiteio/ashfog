@@ -60,8 +60,6 @@ describe('地点选项的相关人物标注', () => {
     const expectIds: Record<string, string[]> = {
       horl_ask_fog_lamp: ['horl'],
       horl_fuel_lamp: ['horl'],
-      horl_learn_bolt: ['horl'],
-      horl_learn_scout: ['horl'],
       vera_check_noah: ['vera', 'noah'],
       vera_deliver_cure: ['vera', 'noah'],
       vera_basic_heal: ['vera'],

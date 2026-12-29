@@ -166,6 +166,8 @@ html[data-motion='off'] .m-tab-btn.is-notice {
 }
 
 @media (max-width: 767px) {
-  .storage-cols.is-three { grid-template-columns: 1fr; }
+  .storage-cols.is-three,
+  .storage-cols.is-many { grid-template-columns: 1fr; }
+  .m-panel-section > .bag-ext-section + .bag-ext-section { margin-top: 10px; }
   .pack-scroll { overflow: visible; }
 }

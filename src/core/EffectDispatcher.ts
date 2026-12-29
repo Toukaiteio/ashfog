@@ -29,6 +29,7 @@ import {
   ownsItemAnywhere,
 } from './equipment';
 import { aggregateStacks, getEffectiveStorageSlots, storagePositionsFromSlots } from './itemStacks';
+import { transferPartyPocketToStorage } from './partyPockets';
 import { CRAFT_RECIPES } from './systems/config';
 import { getPartyManaCostMultiplier, getPartySurvivalCostMultiplier } from './party';
 
@@ -450,6 +451,7 @@ export class EffectDispatcher {
         npc.isCompanion = false;
         if (npc.status !== 'dead') npc.status = 'estranged';
         s.player.flags[`${e.npcId}_permanently_removed`] = true;
+        transferPartyPocketToStorage(s, e.npcId, rt.reg);
         // 发布者永久离场后，其名下进行中的 NPC 委托自动失败关闭
         if (s.quests) {
           for (const [qid, prog] of Object.entries(s.quests)) {
@@ -732,6 +734,13 @@ export class EffectDispatcher {
         if (st.bagStacks) st.bagStacks = st.bagStacks.filter((s) => s.itemId !== e.itemId);
         if (st.storageSlots) st.storageSlots = st.storageSlots.map((s) => (s?.itemId === e.itemId ? null : s));
         if (st.storagePositions) delete st.storagePositions[e.itemId];
+        if (st.partyPockets) {
+          for (const [npcId, stacks] of Object.entries(st.partyPockets)) {
+            const kept = stacks.filter((s) => s.itemId !== e.itemId);
+            if (kept.length > 0) st.partyPockets[npcId] = kept;
+            else delete st.partyPockets[npcId];
+          }
+        }
         for (const slot of Object.keys(st.equipment ?? {}) as EquipSlot[]) {
           if (st.equipment?.[slot]?.itemId === e.itemId) delete st.equipment[slot];
         }

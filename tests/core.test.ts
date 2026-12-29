@@ -135,7 +135,8 @@ describe('EffectDispatcher 与 RNG 可复现', () => {
       { type: 'modifyStat', target: 'corruption', delta: 8, variance: 3 },
     ]);
     expect(store.getState().stats.corruption).toBe(100); // 被 max 100 夹取
-    expect(statEvents).toEqual([100, 100]);
+    // 第二次夹取后数值未变化，不再派发 STAT_CHANGED。
+    expect(statEvents).toEqual([100]);
     void rng2;
     void logs;
 

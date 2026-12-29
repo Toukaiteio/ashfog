@@ -2,7 +2,7 @@ import type { GameEngine } from '../core/GameEngine';
 import { refreshNpcDynamic, acceptBulletinNote } from '../core/systems/npcEco';
 import { isLinaBarterCostDoubled } from '../core/systems/linaBarter';
 import { GameEngine as EngineClass } from '../core/GameEngine';
-import type { Command } from '../core/types';
+import type { Command, ItemContainerId } from '../core/types';
 import type { ModalHost } from './Modals';
 import { escapeHtml } from './Modals';
 import { renderInlineRichHtml } from './richInlineHtml';
@@ -20,6 +20,16 @@ import {
   getEffectiveInventoryStacks,
   getEffectiveStorageSlots,
 } from '../core/itemStacks';
+import {
+  PARTY_POCKET_SLOTS,
+  canUsePartyPocketAsTarget,
+  getActivePartyPocketEntries,
+  getLegacyPartyPocketEntries,
+  getPartyPocketStacks,
+  isPartyPocketContainer,
+  partyPocketContainerId,
+  partyPocketNpcId,
+} from '../core/partyPockets';
 import { getMainPackSlots, itemRarityOf, rarityAttr } from './equipmentView';
 import { STORAGE_SLOTS, getStorageSlots } from '../core/storageGrid';
 import {
@@ -34,7 +44,7 @@ import {
 } from './dragControls';
 import { openSplitPrompt } from './splitPrompt';
 
-type ContainerId = 'inventory' | 'bag' | 'storage';
+type ContainerId = ItemContainerId;
 
 interface StorageDragSource {
   pointerId: number;
@@ -134,6 +144,10 @@ export function openStorageModal(host: ModalHost, engine: GameEngine, closeHost:
       const slot = under.closest<HTMLElement>('.storage-slot[data-grid-container][data-slot-index]');
       if (slot && body.contains(slot)) {
         const container = slot.dataset.gridContainer as ContainerId;
+        if (isPartyPocketContainer(container)) {
+          const npcId = partyPocketNpcId(container);
+          if (!npcId || !canUsePartyPocketAsTarget(engine.store.getState(), npcId)) return null;
+        }
         const slotIndex = Number(slot.dataset.slotIndex);
         if (slot.dataset.itemId) {
           const stackIndex = Number(slot.dataset.stackIndex ?? slot.dataset.slotIndex);
@@ -146,6 +160,10 @@ export function openStorageModal(host: ModalHost, engine: GameEngine, closeHost:
       const col = under.closest<HTMLElement>('.storage-col[data-container]');
       if (col && body.contains(col)) {
         const container = col.dataset.container as ContainerId;
+        if (isPartyPocketContainer(container)) {
+          const npcId = partyPocketNpcId(container);
+          if (!npcId || !canUsePartyPocketAsTarget(engine.store.getState(), npcId)) return null;
+        }
         const empty = col.querySelector<HTMLElement>('.storage-slot.is-empty[data-slot-index]');
         return {
           container,
@@ -187,6 +205,9 @@ export function openStorageModal(host: ModalHost, engine: GameEngine, closeHost:
         .map((occ, idx) => (occ ? cardHtml('storage', idx, idx, occ.itemId, occ.count) : emptyHtml('storage', idx)))
         .join('');
 
+      const activePockets = getActivePartyPocketEntries(s);
+      const legacyPockets = getLegacyPartyPocketEntries(s);
+
       const colHeader = (titleHtml: string, container: ContainerId, used: number, total: number, showWithdraw = true): string => `
         <div class="storage-col-head">
           <h3 class="storage-col-title">${titleHtml}</h3>
@@ -196,6 +217,22 @@ export function openStorageModal(host: ModalHost, engine: GameEngine, closeHost:
             ${showWithdraw ? `<button type="button" class="storage-batch-btn" data-batch="out" data-container="${container}">${escapeHtml(reg.t('buff.storage.withdraw_all'))}</button>` : ''}
           </div>
         </div>`;
+
+      const pocketCol = (entry: { npcId: string; stacks: Array<{ itemId: string; count: number }> }, legacy: boolean): string => {
+        const container = partyPocketContainerId(entry.npcId);
+        const name = reg.npcs.tryGet(entry.npcId)?.name ?? entry.npcId;
+        const title = legacy
+          ? reg.t('equipment.ui.party_pocket_legacy_title', { name })
+          : reg.t('equipment.ui.party_pocket_title', { name });
+        const cells = Array.from({ length: Math.max(PARTY_POCKET_SLOTS, entry.stacks.length) }, (_, idx) => {
+          const st = entry.stacks[idx];
+          return st ? cardHtml(container, idx, idx, st.itemId, st.count) : emptyHtml(container, idx);
+        }).join('');
+        return `<div class="storage-col" data-container="${container}">
+          ${colHeader(escapeHtml(title), container, entry.stacks.length, PARTY_POCKET_SLOTS, !legacy)}
+          <div class="storage-grid">${cells}</div>
+        </div>`;
+      };
 
       const inventoryCol = `<div class="storage-col" data-container="inventory">
         ${colHeader(escapeHtml(reg.t('buff.storage.bag')), 'inventory', mainPackUsedSlots(s), 8, false)}
@@ -207,10 +244,16 @@ export function openStorageModal(host: ModalHost, engine: GameEngine, closeHost:
             <div class="storage-grid">${bagCells}</div>
           </div>`
         : '';
+      const pocketCols = [
+        ...activePockets.map((entry) => pocketCol(entry, false)),
+        ...legacyPockets.map((entry) => pocketCol(entry, true)),
+      ].join('');
       const storageCol = `<div class="storage-col" data-container="storage">
         ${colHeader(escapeHtml(reg.t('buff.storage.chest')), 'storage', storageUsed, STORAGE_SLOTS)}
         <div class="storage-grid-scroll"><div class="storage-grid">${storageCells}</div></div>
       </div>`;
+      const colCount = 2 + (bagEquipped ? 1 : 0) + activePockets.length + legacyPockets.length;
+      const colsClass = colCount === 3 ? ' is-three' : colCount > 3 ? ' is-many' : '';
 
       body.innerHTML = `
         <div class="modal-head">
@@ -220,7 +263,7 @@ export function openStorageModal(host: ModalHost, engine: GameEngine, closeHost:
             <button type="button" class="link-btn" data-close="1">${escapeHtml(reg.t('buff.storage.close'))}</button>
           </div>
         </div>
-        <div class="storage-cols${bagEquipped ? ' is-three' : ''}">${inventoryCol}${bagCol}${storageCol}</div>`;
+        <div class="storage-cols${colsClass}">${inventoryCol}${bagCol}${pocketCols}${storageCol}</div>`;
 
       body.querySelector('[data-close]')?.addEventListener('click', close);
       body.querySelectorAll<HTMLElement>('[data-batch]').forEach((btn) => {
@@ -265,7 +308,10 @@ export function openStorageModal(host: ModalHost, engine: GameEngine, closeHost:
         let sourceCount = 0;
         if (container === 'inventory') sourceCount = getEffectiveInventoryStacks(state)[stackIndex]?.count ?? 0;
         else if (container === 'bag') sourceCount = getEffectiveBagStacks(state)[stackIndex]?.count ?? 0;
-        else sourceCount = getEffectiveStorageSlots(state)[stackIndex]?.count ?? 0;
+        else if (isPartyPocketContainer(container)) {
+          const npcId = partyPocketNpcId(container);
+          sourceCount = npcId ? getPartyPocketStacks(state, npcId)[stackIndex]?.count ?? 0 : 0;
+        } else sourceCount = getEffectiveStorageSlots(state)[stackIndex]?.count ?? 0;
         if (sourceCount <= 0) return;
         pending = {
           pointerId: ev.pointerId,

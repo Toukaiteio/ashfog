@@ -581,6 +581,7 @@ export const GameStateSchema = z.object({
   inventoryStacks: z.array(z.object({ itemId: z.string().min(1), count: z.number().positive() })).optional(),
   bagStacks: z.array(z.object({ itemId: z.string().min(1), count: z.number().positive() })).optional(),
   storageSlots: z.array(z.object({ itemId: z.string().min(1), count: z.number().positive() }).nullable()).optional(),
+  partyPockets: z.record(z.string(), z.array(z.object({ itemId: z.string().min(1), count: z.number().positive() }))).default({}),
   noahDressGiftedDay: z.number().optional(),
   noahDeepTalkCount: z.number().int().min(0).optional(),
   noahCoopSurviveCount: z.number().int().min(0).optional(),

@@ -26,10 +26,11 @@ function makeEngine() {
 }
 
 describe('外部音效管理器（严禁合成、静默降级、静音持久化）', () => {
-  it('使用 6 个定稿 /audio/sfx/*.mp3 外部路径，代码无 AudioContext 合成，文件 404 / 播放拒绝时静默不抛错', () => {
+  it('使用 7 个定稿 /audio/sfx/*.mp3 外部路径，代码无 AudioContext 合成，文件 404 / 播放拒绝时静默不抛错', () => {
     const src = readFileSync('src/core/audio/SoundManager.ts', 'utf-8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
     expect(src).not.toMatch(/AudioContext|Oscillator|createOscillator|createBufferSource|whiteNoise/i);
     expect(SFX_PATHS).toEqual({
+      ui_hover: '/audio/sfx/ui_hover.mp3',
       ui_click: '/audio/sfx/ui_click.mp3',
       card_reveal: '/audio/sfx/card_reveal.mp3',
       magic_cast: '/audio/sfx/magic_cast.mp3',
@@ -91,7 +92,7 @@ describe('统一几何线稿 SVG 图标注册表（src/ui/icons.ts）', () => {
   it('定稿 SVG 属性严格统一、无渐变/defs/滤镜/Emoji，所有别名均落到 ICONS 内', () => {
     const expectedKeys = [
       'lamp', 'medkit', 'note', 'vending', 'beast', 'lock', 'check', 'clock', 'settings', 'home', 'craft', 'codex', 'save', 'saves', 'sound_on', 'sound_off',
-      'slot_hand', 'slot_backpack', 'slot_outerwear', 'slot_top', 'slot_bottom', 'slot_shoes', 'slot_accessory', 'gift_box',
+      'slot_hand', 'slot_backpack', 'slot_outerwear', 'slot_top', 'slot_bottom', 'slot_shoes', 'slot_accessory', 'gift_box', 'party',
       'choice_next', 'choice_skull',
       'intent_attack', 'intent_charge', 'intent_move', 'distance_icon',
     ];
