@@ -1,5 +1,5 @@
 import type { ContentRegistry } from './Registry';
-import type { EquipSlot, EquippedItemState, EquipmentStats, GameState, ItemDef, ItemRarity } from './types';
+import type { ClothingProfile, EquipSlot, EquippedItemState, EquipmentStats, GameState, ItemDef, ItemRarity, ThermalBodyArea } from './types';
 import { getEffectiveBagStacks, getEffectiveInventoryStacks, inventoryUsedSlots } from './itemStacks';
 import { roundTo } from './numeric';
 import { getPartyCorruptionGrowthDelta, getPartyCorruptionImpactDelta } from './party';
@@ -157,6 +157,7 @@ export function computeTotalLoad(reg: ContentRegistry, state: GameState): number
 /** 某物品是否存在任意位置（装备槽 / 主背包 / 储物箱） */
 export function ownsItemAnywhere(state: GameState, itemId: string): boolean {
   if ((state.inventory?.[itemId] ?? 0) > 0) return true;
+  if ((state.questItems?.[itemId] ?? 0) > 0) return true;
   if ((state.storage?.[itemId] ?? 0) > 0) return true;
   for (const stacks of Object.values(state.partyPockets ?? {})) {
     if (stacks.some((st) => st.itemId === itemId && st.count > 0)) return true;
@@ -169,6 +170,47 @@ export function ownsItemAnywhere(state: GameState, itemId: string): boolean {
 
 export function getEquippedSlotItem(state: GameState, slot: EquipSlot): EquippedItemState | undefined {
   return state.equipment?.[slot];
+}
+
+export interface ClothingProtection {
+  coverage: number;
+  insulation: number;
+  missingAreas: ThermalBodyArea[];
+  sufficient: boolean;
+}
+
+const CLOTHING_AREAS: ReadonlyArray<{ area: ThermalBodyArea; weight: number }> = [
+  { area: 'torso', weight: 0.45 },
+  { area: 'legs', weight: 0.45 },
+  { area: 'feet', weight: 0.1 },
+];
+
+const DEFAULT_CLOTHING: Partial<Record<EquipSlot, ClothingProfile>> = {
+  top: { covers: ['torso'], insulation: 0.4 },
+  bottom: { covers: ['legs'], insulation: 0.4 },
+  shoes: { covers: ['feet'], insulation: 0.2 },
+  outerwear: { covers: ['torso'], insulation: 0.35 },
+};
+
+/** 只计算实际穿着；遮蔽按部位去重，破损只削弱保暖，不让衣物凭空消失。 */
+export function getClothingProtection(reg: ContentRegistry, state: GameState): ClothingProtection {
+  const covered = new Set<ThermalBodyArea>();
+  let insulation = 0;
+  for (const slot of EQUIP_SLOTS) {
+    const entry = state.equipment[slot];
+    if (!entry) continue;
+    const item = reg.items.tryGet(entry.itemId);
+    if (!item || item.slot !== slot) continue;
+    const profile = item.clothing ?? DEFAULT_CLOTHING[slot];
+    if (!profile) continue;
+    for (const area of profile.covers) covered.add(area);
+    const condition = entry.maxDurability > 0
+      ? Math.max(0, Math.min(1, entry.durability / entry.maxDurability)) : 1;
+    insulation += profile.insulation * (0.65 + 0.35 * condition);
+  }
+  const missingAreas = CLOTHING_AREAS.filter(({ area }) => !covered.has(area)).map(({ area }) => area);
+  const coverage = CLOTHING_AREAS.reduce((sum, { area, weight }) => sum + (covered.has(area) ? weight : 0), 0);
+  return { coverage, insulation, missingAreas, sufficient: missingAreas.length === 0 };
 }
 
 /** 汇总全部已穿戴装备的某项数值加成（破损装备按有效属性结算） */

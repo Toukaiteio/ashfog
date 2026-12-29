@@ -16,6 +16,7 @@ const item: ItemDef = {
   durability: 100,
   maxDurability: 100,
   stats: { defense: 0 },
+  clothing: { covers: ['feet'], insulation: 0.2 },
 };
 
 export default item;

@@ -6,6 +6,7 @@ import { GameEngine, MemoryStorageAdapter, SaveManager } from '../src/core';
 import type { CombatPresentationSnapshot } from '../src/core/combat';
 import { COMBAT_STEP_MS, CombatPlayback, combatSummaryHtml } from '../src/ui/CombatPlayback';
 import { SoundManager } from '../src/core/audio/SoundManager';
+import { getClimateView } from '../src/core/climate';
 
 const cleanups: Array<() => void> = [];
 
@@ -49,8 +50,8 @@ function startCombat(engine: GameEngine) {
 }
 
 function expectSnapshot(playback: CombatPlayback, snapshot: CombatPresentationSnapshot): void {
-  const { combat, stats, equipment, inventory } = playback.getState();
-  expect({ combat, stats, equipment, inventory }).toEqual(snapshot);
+  const { combat, stats, equipment, inventory, climate, time, buffs, dormLampFuelHours, locationId, player, phase, unlockedHud } = playback.getState();
+  expect({ combat, stats, equipment, inventory, climate, time, buffs, dormLampFuelHours, locationId, player: { flags: player.flags }, phase, unlockedHud }).toEqual(snapshot);
 }
 
 type Interruption = 'cancel' | 'LOAD_SLOT' | 'NEW_GAME' | 'dispose';
@@ -280,6 +281,76 @@ describe('CombatPlayback 纯计时器播放', () => {
     expect(ended).toHaveBeenCalledTimes(1);
     expect(engine.store.getState()).toEqual(committed);
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('终结回调的未来体温、时间、Buff 与环境门槛按步骤覆盖，未快照的玩家名字仍取实时值', () => {
+    const { engine } = makeEngine();
+    startCombat(engine);
+    engine.store.mutate((s) => {
+      s.combat!.hp = 1;
+      s.phase = 'world';
+      s.locationId = 'region_rooftop';
+      s.player.flags.prologue_completed = true;
+      s.unlockedHud.environment = true;
+      s.climate = { seed: 33, bodyTemperatureC: 35.9 };
+      s.buffs = [{ id: 'before_climate_probe', appliedAt: s.time, expiresAt: s.time + 60 }];
+    });
+    const before = structuredClone(engine.store.getState());
+    const playback = makePlayback(engine);
+    engine.bus.on('COMBAT_ENDED', () => {
+      engine.store.mutate((s) => {
+        s.climate = { seed: 99, bodyTemperatureC: 36.6 };
+        s.time += 30;
+        s.buffs = [{ id: 'after_climate_probe', appliedAt: s.time }];
+        s.dormLampFuelHours = 9;
+        s.locationId = 'dorm_hub';
+        s.player = { ...s.player, name: '实时名字', flags: { ...s.player.flags, prologue_completed: false } };
+        s.phase = 'prologue';
+        s.unlockedHud = { ...s.unlockedHud, environment: false };
+      });
+    }, { priority: -100 });
+
+    expect(playback.submit({ type: 'COMBAT_ACTION', action: 'attack' })).toBe(true);
+    const committed = structuredClone(engine.store.getState());
+    const sequence = playback.sequence!;
+    expect(playback.phase).toBe('player');
+    expectSnapshot(playback, sequence.steps[0].after);
+    const shown = playback.getState();
+    expect(shown.climate).toEqual(before.climate);
+    expect(shown.time).toBe(before.time);
+    expect(shown.buffs).toEqual(before.buffs);
+    expect(shown.dormLampFuelHours).toBe(before.dormLampFuelHours);
+    expect(shown.locationId).toBe(before.locationId);
+    expect(shown.player.flags.prologue_completed).toBe(true);
+    expect(shown.phase).toBe('world');
+    expect(shown.unlockedHud.environment).toBe(true);
+    expect(shown.player.name).toBe('实时名字');
+    expect(getClimateView(engine.reg, shown)).toEqual(getClimateView(engine.reg, before));
+    expect(getClimateView(engine.reg, shown)).toMatchObject({ active: true, exposure: 'outdoor', stage: 'cold' });
+    expect(committed.climate).toEqual({ seed: 99, bodyTemperatureC: 36.6 });
+    expect(committed.locationId).toBe('dorm_hub');
+
+    vi.advanceTimersByTime(COMBAT_STEP_MS.player);
+    expect(playback.phase).toBe('roundEnd');
+    const terminal = sequence.steps[1];
+    expectSnapshot(playback, {
+      ...terminal.after,
+      combat: { ...terminal.after.combat, intent: terminal.before.combat.intent },
+    });
+    const final = playback.getState();
+    expect(final.climate).toEqual(committed.climate);
+    expect(final.time).toBe(committed.time);
+    expect(final.buffs).toEqual(committed.buffs);
+    expect(final.dormLampFuelHours).toBe(9);
+    expect(final.locationId).toBe('dorm_hub');
+    expect(final.player.flags.prologue_completed).toBe(false);
+    expect(final.phase).toBe('prologue');
+    expect(final.unlockedHud.environment).toBe(false);
+    expect(getClimateView(engine.reg, final)).toEqual(getClimateView(engine.reg, committed));
+    expect(getClimateView(engine.reg, final)).toMatchObject({ active: false, exposure: 'indoor', stage: 'normal' });
+    vi.advanceTimersByTime(COMBAT_STEP_MS.roundEnd);
+    expect(playback.getState()).toBe(engine.store.getState());
+    expect(engine.store.getState()).toEqual(committed);
   });
 
   it.each([

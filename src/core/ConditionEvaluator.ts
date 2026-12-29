@@ -4,6 +4,7 @@ import { createNpcRuntimeState, isNpcPermanentlyRemoved } from './npc/state';
 import { getNpcLocation } from './npc/schedule';
 import { getTideInfo } from './exploration/tide';
 import { getEffectiveCorruptionForPenalty } from './equipment';
+import { getAccessibleItemCount } from './itemRouting';
 
 function compare(actual: unknown, op: string, expected: unknown): boolean {
   switch (op) {
@@ -50,7 +51,7 @@ export function evaluateCondition(cond: Condition, ctx: ConditionContext): boole
     return compare(value, cond.op, cond.value);
   }
   if ('hasTag' in cond) return state.tags.includes(cond.hasTag);
-  if ('hasItem' in cond) return (state.inventory[cond.hasItem] ?? 0) >= (cond.count ?? 1);
+  if ('hasItem' in cond) return getAccessibleItemCount(state, cond.hasItem) >= (cond.count ?? 1);
   if ('hasEquipped' in cond) return Object.values(state.equipment ?? {}).some((item) => item?.itemId === cond.hasEquipped);
   if ('timedObjective' in cond) {
     const objective = state.timedObjectives?.[cond.timedObjective];
@@ -156,7 +157,7 @@ export function explainCondition(
   }
   if ('hasItem' in cond) {
     const need = cond.count ?? 1;
-    if ((state.inventory[cond.hasItem] ?? 0) >= need) return null;
+    if (getAccessibleItemCount(state, cond.hasItem) >= need) return null;
     const name = reg.items.has(cond.hasItem) ? reg.t(reg.items.get(cond.hasItem).nameKey) : cond.hasItem;
     return reg.t('ui.reason.need_item', { name });
   }

@@ -22,6 +22,7 @@ export * from './text/richTextParser';
 export * from './text/richAnnotations';
 export * from './glossary';
 export * from './equipment';
+export * from './climate';
 export * from './storageGrid';
 export * from './achievements';
 export * from './quests';

@@ -52,6 +52,16 @@
   background-color: rgba(78, 140, 105, 0.24);
 }
 
+.buff-tag.climate-status {
+  color: #A9CBDC;
+  background-color: rgba(123, 163, 181, 0.1);
+}
+
+.buff-tag.climate-status:hover,
+.buff-tag.climate-status:focus-visible {
+  background-color: rgba(123, 163, 181, 0.22);
+}
+
 .buff-rem {
   font-family: var(--font-num);
   font-size: 10px;

@@ -94,7 +94,7 @@ describe('序章沉浸流程（数据驱动端到端）', () => {
     const tr = engine.store.getState();
     expect(tr.unlockedHud.inventory).toBe(true);
     expect(tr.unlockedHud.time).toBe(true);
-    expect(tr.inventory.oran_ticket).toBe(1);
+    expect(tr.questItems?.oran_ticket).toBe(1);
     expect(tr.time).toBe(570); // 第 1 天 09:30
     expect(reg.t(tr.objectiveKey!)).toBe('搭乘列车前往奥兰市');
 
@@ -103,7 +103,7 @@ describe('序章沉浸流程（数据驱动端到端）', () => {
     const dm = engine.store.getState();
     expect(dm.unlockedHud.npc).toBe(true);
     expect(dm.unlockedHud.survival).toBe(true);
-    expect(dm.inventory.oran_ticket ?? 0).toBe(0);
+    expect(dm.questItems?.oran_ticket ?? 0).toBe(0);
     expect(dm.inventory.warm_bread).toBe(1);
     expect(dm.time).toBe(1120); // 18:40
     expect(dm.stats).toMatchObject({ hunger: 65, thirst: 60, nutrition: 85 });

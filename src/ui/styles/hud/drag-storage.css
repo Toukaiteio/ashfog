@@ -1,4 +1,11 @@
 /* 三态拖拽、储物格与拆分数量条 */
+.storage-item-card.is-selected {
+  outline: 1px solid #C8AD7C;
+  background: rgba(200, 173, 124, 0.14);
+}
+.bag-slot.is-quest {
+  cursor: default;
+}
 .game-page:has(.bag-ext-grid) .pack-slot[data-item-id]:not(.is-bag):not(.is-ghost),
 .pack-slot[data-item-id][data-stack-index]:not(.is-bag):not(.is-ghost),
 .bag-slot[data-item-id] {

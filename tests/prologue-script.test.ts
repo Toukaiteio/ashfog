@@ -244,7 +244,7 @@ describe('序章六阶段模块解锁编排（引擎层逐字阶段数据）', (
     const tr = engine.store.getState();
     expect(tr.unlockedHud.inventory).toBe(true);
     expect(tr.unlockedHud.time).toBe(true);
-    expect(tr.inventory.oran_ticket).toBe(1);
+    expect(tr.questItems?.oran_ticket).toBe(1);
     expect(tr.time).toBe(ptm(1, 9, 30));
     expect(reg2.t(tr.objectiveKey!)).toBe('搭乘列车前往奥兰市');
 
@@ -254,7 +254,7 @@ describe('序章六阶段模块解锁编排（引擎层逐字阶段数据）', (
     expect(dm.unlockedHud.survival).toBe(true);
     expect(dm.unlockedHud.map).toBe(false);
     expect(dm.unlockedHud.vitals).toBe(false);
-    expect(dm.inventory.oran_ticket ?? 0).toBe(0);
+    expect(dm.questItems?.oran_ticket ?? 0).toBe(0);
     expect(dm.inventory.warm_bread).toBe(1);
     expect(dm.time).toBe(ptm(1, 18, 40));
     expect(dm.stats).toMatchObject({ hunger: 65, thirst: 60, nutrition: 85 });

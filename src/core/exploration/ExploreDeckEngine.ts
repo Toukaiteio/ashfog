@@ -7,7 +7,7 @@ import { applyExploreRoundStartBuffs } from '../party';
  * - 进入野外区域时按区域 + 时段动态生成 5~8 张事件卡堆（收尾保底高价值/收束卡）
  * - 处理完一张卡进入结算态，[ 继续 ] 后切下一张
  * - 连锁塞牌：高噪音选项向剩余卡堆插入追踪遭遇卡
- * - 状态混入：破损外套 → 寒雾渗透卡；污染 >= 60 → 异常文本提示
+ * - 状态提示：污染 >= 60 → 异常文本提示
  * - 提前撤离：带走已有物资返回安全屋（卡堆含风险卡时附加轻量代价）
  */
 export type ExploreCardKind = 'event' | 'encounter' | 'finale';
@@ -140,8 +140,8 @@ export const EXPLORE_CARD_POOL: Record<string, ExploreCardDef[]> = {
 };
 
 /** 生成卡堆：从区域卡池按时段抽取 5~8 张，保底 1 张 finale 收尾 */
-export function buildExploreDeck(regionId: string, timeMinutes: number, rng: () => number, state: GameState): string[] {
-  const pool = EXPLORE_CARD_POOL[regionId];
+export function buildExploreDeck(regionId: string, timeMinutes: number, rng: () => number, _state: GameState): string[] {
+  const pool = EXPLORE_CARD_POOL[regionId]?.filter((c) => c.id !== 'deck_chill');
   if (!pool) return [];
   const hour = Math.floor((timeMinutes % 1440) / 60);
   const night = hour >= 19 || hour < 6;
@@ -157,11 +157,6 @@ export function buildExploreDeck(regionId: string, timeMinutes: number, rng: () 
   const encounterCount = night ? 2 + Math.floor(rng() * 2) : 1 + Math.floor(rng() * 2);
   for (let i = 0; i < encounterCount; i++) {
     deck.push(encounters[Math.floor(rng() * encounters.length)].id);
-  }
-  // 状态污染：破损外套混入寒雾卡
-  const coat = state.equipment?.outerwear;
-  if (coat && coat.durability <= 25 && pool.some((c) => c.id === 'deck_chill')) {
-    deck.push('deck_chill');
   }
   // 其余用事件卡填充
   while (deck.length < count) {

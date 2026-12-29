@@ -154,12 +154,39 @@
   overflow-wrap: anywhere;
 }
 
+.entity-detail-card[data-entity-type='climate'] {
+  max-height: calc(100dvh - 24px);
+  overflow-y: auto;
+}
+
+.edc-climate-fields {
+  margin: 8px 0 0;
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: #AAB3BC;
+}
+
+.edc-climate-field {
+  display: flex;
+  justify-content: space-between;
+  gap: 24px;
+}
+
+.edc-climate-field dd {
+  margin: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: #E6EDF3;
+}
+
+html[data-motion='off'] .entity-detail-card[data-entity-type='climate'],
 html[data-motion='off'] .rt-entity {
   transition: none !important;
   animation: none !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .entity-detail-card[data-entity-type='climate'],
   .rt-entity {
     transition: none !important;
     animation: none !important;

@@ -113,13 +113,16 @@ describe('核心战斗演出记录（同步结算）', () => {
     expect(next).toHaveBeenCalledTimes(2); // 原有平 A 伤害 + 下回合意图。
   });
 
-  it('START、sequence.before 与每步快照都深复制 combat/stats/装备容器/背包，不受后续原地改写影响', () => {
+  it('START、sequence.before 与每步深复制战斗、装备容器及体温/时间/Buff/环境门槛，不受后续原地改写影响', () => {
     const { engine } = makeEngine();
     startCombat(engine);
     engine.store.mutate((s) => {
       s.inventory.bandage = 2;
       s.equipment.outerwear = { itemId: 'equip_uniform_coat', durability: 60, maxDurability: 60 };
       s.equipment.backpack = { itemId: 'equip_noah_bag', durability: 100, maxDurability: 100, contents: { bandage: 2 } };
+      s.climate = { seed: 33, bodyTemperatureC: 36.6 };
+      s.buffs = [{ id: 'snapshot_probe', appliedAt: s.time, expiresAt: s.time + 60 }];
+      s.player.flags.combat_snapshot_probe = 'before';
     });
     const seen = watchPresentation(engine);
     expect(engine.dispatch({ type: 'COMBAT_ACTION', action: 'attack' })).toBe(true);
@@ -129,6 +132,10 @@ describe('核心战斗演出记录（同步结算）', () => {
     expect(sequence.steps[0].after).not.toBe(sequence.steps[1].before);
     expect(sequence.steps[0].after.combat.intent).not.toBe(sequence.steps[1].before.combat.intent);
     expect(sequence.steps[0].after.equipment.backpack?.contents).not.toBe(sequence.steps[1].before.equipment.backpack?.contents);
+    expect(sequence.steps[0].after.climate).not.toBe(sequence.steps[1].before.climate);
+    expect(sequence.steps[0].after.buffs[0]).not.toBe(sequence.steps[1].before.buffs[0]);
+    expect(sequence.steps[0].after.player.flags).not.toBe(sequence.steps[1].before.player.flags);
+    expect(sequence.steps[0].after.unlockedHud).not.toBe(sequence.steps[1].before.unlockedHud);
 
     engine.store.mutate((s) => {
       s.combat!.hp = 1;
@@ -139,6 +146,15 @@ describe('核心战斗演出记录（同步结算）', () => {
       s.equipment.outerwear!.durability = 1;
       s.equipment.backpack!.contents!.bandage = 99;
       s.inventory.bandage = 99;
+      s.climate.seed = 99;
+      s.climate.bodyTemperatureC = 35.6;
+      s.time += 100;
+      s.buffs[0].expiresAt = s.time;
+      s.buffs.push({ id: 'later_probe', appliedAt: s.time });
+      s.locationId = 'dorm_hub';
+      s.player.flags.combat_snapshot_probe = 'after';
+      s.phase = 'prologue';
+      s.unlockedHud.environment = !s.unlockedHud.environment;
     });
     expect(snapshots).toEqual(saved);
     seen.started[0].before.stats.hp = -1;
@@ -195,6 +211,12 @@ describe('核心战斗演出记录（同步结算）', () => {
         s.stats = { ...s.stats, hp: 37 };
         s.inventory = { ...s.inventory, bandage: 3 };
         s.equipment = { outerwear: { itemId: 'equip_uniform_coat', durability: 42, maxDurability: 60 } };
+        s.climate = { seed: 99, bodyTemperatureC: 35.6 };
+        s.time += 5;
+        s.buffs = [{ id: 'terminal_probe', appliedAt: s.time }];
+        s.locationId = 'dorm_hub';
+        s.player = { ...s.player, flags: { ...s.player.flags, combat_snapshot_probe: 'terminal' } };
+        s.unlockedHud = { ...s.unlockedHud, environment: true };
       });
     }, { priority: -100 });
 
@@ -212,6 +234,12 @@ describe('核心战斗演出记录（同步结算）', () => {
     expect(final.inventory).toEqual(engine.store.getState().inventory);
     expect(final.inventory.herb).toBe(3);
     expect(final.inventory.stone_shard).toBe(stoneBefore + 1);
+    expect(final.climate).toEqual({ seed: 99, bodyTemperatureC: 35.6 });
+    expect(final.time).toBe(12 * 60 + 5);
+    expect(final.buffs).toEqual(engine.store.getState().buffs);
+    expect(final.locationId).toBe('dorm_hub');
+    expect(final.player.flags.combat_snapshot_probe).toBe('terminal');
+    expect(final.unlockedHud.environment).toBe(true);
     expect(seen.ended).toEqual([{ result: 'victory' }]);
     expect(seen.events.indexOf('ready')).toBeGreaterThan(seen.events.indexOf('ended'));
     expect(seen.turns).toHaveLength(1);

@@ -14,6 +14,14 @@ export interface CombatPresentationSnapshot {
   stats: Record<string, number>;
   equipment: GameState['equipment'];
   inventory: Record<string, number>;
+  climate: GameState['climate'];
+  time: GameState['time'];
+  buffs: GameState['buffs'];
+  dormLampFuelHours: number;
+  locationId: GameState['locationId'];
+  player: Pick<GameState['player'], 'flags'>;
+  phase: GameState['phase'];
+  unlockedHud: GameState['unlockedHud'];
 }
 
 export interface CombatPresentationStep {
@@ -59,8 +67,21 @@ export class CombatPresentationRecorder {
   private snapshot(): CombatPresentationSnapshot {
     const s = this.readState();
     // combat 保留本次结算的敌人，即使已从 Store 移除；其余数据始终读取真实的最新状态。
-    // 深复制包含 intent、traitKeys、log，以及装备与容器 contents 等所有可变子对象。
-    return structuredClone({ combat: this.combat, stats: s.stats, equipment: s.equipment, inventory: s.inventory });
+    // 深复制战斗、装备容器与体温/环境门槛，终结回调不能提前泄漏未来状态。
+    return structuredClone({
+      combat: this.combat,
+      stats: s.stats,
+      equipment: s.equipment,
+      inventory: s.inventory,
+      climate: s.climate,
+      time: s.time,
+      buffs: s.buffs,
+      dormLampFuelHours: s.dormLampFuelHours,
+      locationId: s.locationId,
+      player: { flags: s.player.flags },
+      phase: s.phase,
+      unlockedHud: s.unlockedHud,
+    });
   }
 
   beginStep(phase: CombatPresentationStep['phase']): void {

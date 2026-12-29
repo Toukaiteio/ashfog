@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { EventBus, evaluateCondition, EffectDispatcher, StateStore, RNG } from '../src/core';
+import { createClimateState } from '../src/core/climate';
 import type { Condition, GameState } from '../src/core';
 
 function sampleState(): GameState {
@@ -7,6 +8,7 @@ function sampleState(): GameState {
     schemaVersion: 1,
     runId: 't',
     rngState: 42,
+    climate: createClimateState(42),
     phase: 'prologue',
     locationId: 'prologue_departure',
     time: 0,

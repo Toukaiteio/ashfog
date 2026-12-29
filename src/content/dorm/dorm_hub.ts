@@ -238,6 +238,94 @@ const node: EventNode = {
       ],
     },
     {
+      id: 'hub_explain_bracelet_to_noah',
+      labelKey: 'npc.ailin_care.c_explain_bracelet',
+      npcId: 'noah',
+      condition: { hasFlag: 'noah_asked_bracelet_pending' },
+      echoLog: false,
+      hideEffectBadges: true,
+      effects: [
+        { type: 'setFlag', key: 'noah_asked_bracelet_pending', value: false },
+        {
+          type: 'emitLog',
+          style: 'narrative',
+          keys: ['npc.ailin_care.explain_bracelet_1', 'npc.ailin_care.explain_bracelet_2'],
+        },
+      ],
+    },
+    {
+      id: 'hub_help_ailin_self',
+      labelKey: 'npc.ailin_care.c_help_self',
+      npcId: 'lina',
+      condition: {
+        all: [
+          { hasFlag: 'lina_ailin_stage', equals: 'completed' },
+          { npcStatus: 'ailin', equals: 'coma' },
+          { dayLimitReady: 'ailin_care_self_day' },
+        ],
+      },
+      echoLog: false,
+      hideEffectBadges: true,
+      effects: [
+        { type: 'advanceTime', minutes: 20 },
+        { type: 'setFlag', key: 'ailin_care_self_day', value: '__day__' },
+        { type: 'incrementFlag', key: 'ailin_care_progress', delta: 1 },
+        { type: 'modifyNpcAttitude', npcId: 'lina', delta: 3, source: 'help_ailin_self' },
+      ],
+    },
+    {
+      id: 'hub_delegate_noah_ailin',
+      labelKey: 'npc.ailin_care.c_delegate_noah',
+      npcId: 'noah',
+      condition: {
+        all: [
+          { hasFlag: 'lina_ailin_stage', equals: 'completed' },
+          { npcStatus: 'ailin', equals: 'coma' },
+          { hasFlag: 'noah_awake' },
+          { npcStatus: 'noah', equals: 'normal' },
+          { not: { hasFlag: 'noah_permanently_removed' } },
+          { not: { npcRemoved: 'noah' } },
+          { not: { hasFlag: 'noah_helping_ailin' } },
+          { npcAtLocation: 'noah', locationId: 'dorm_hub' },
+        ],
+      },
+      echoLog: false,
+      hideEffectBadges: true,
+      effects: [
+        {
+          type: 'emitLog',
+          style: 'narrative',
+          conditionalKeys: [
+            { key: 'npc.ailin_care.delegate_low', condition: { npcAttitude: 'noah', op: 'lt', value: 60 } },
+            { key: 'npc.ailin_care.delegate_high', condition: { npcAttitude: 'noah', op: 'gte', value: 60 } },
+          ],
+        },
+        { type: 'setFlag', key: 'noah_helping_ailin', value: true },
+        { type: 'setNpcCompanion', npcId: 'noah', isCompanion: false },
+      ],
+    },
+    {
+      id: 'hub_recall_noah_ailin',
+      labelKey: 'npc.ailin_care.c_recall_noah',
+      npcId: 'noah',
+      condition: {
+        all: [
+          { hasFlag: 'noah_helping_ailin' },
+          { npcStatus: 'ailin', equals: 'coma' },
+          { hasFlag: 'noah_awake' },
+          { npcStatus: 'noah', equals: 'normal' },
+          { not: { hasFlag: 'noah_permanently_removed' } },
+          { not: { npcRemoved: 'noah' } },
+        ],
+      },
+      echoLog: false,
+      hideEffectBadges: true,
+      effects: [
+        { type: 'setFlag', key: 'noah_helping_ailin', value: false },
+        { type: 'emitLog', style: 'narrative', key: 'npc.ailin_care.recall' },
+      ],
+    },
+    {
       id: 'hub_open_storage',
       labelKey: 'buff.actions.open_storage',
       openPanel: 'storage',

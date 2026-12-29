@@ -11,6 +11,7 @@ import { mainPackUsedSlots } from '../core/equipment';
 import {
   bindEquipmentDelegation,
   renderBagExtensionHtml,
+  renderQuestItemsSectionHtml,
   renderEquipmentGridHtml,
   renderMainPackGridHtml,
 } from './equipmentView';
@@ -179,9 +180,9 @@ export class MobileHud {
     const wrap = document.getElementById('m-survival-strip');
     if (!wrap) return;
     let bar = document.getElementById('m-buff-bar');
-    const inArea = state.locationId === 'dorm_hub' || state.locationId === 'dorm_hall' || state.locationId === 'dorm_outskirts' || state.dormLampFuelHours !== 72;
-    if (!inArea || !state.unlockedHud.survival) {
-      if (bar) bar.remove();
+    const html = state.unlockedHud.survival ? renderBuffBarHtml(this.engine, state) : '';
+    if (!html) {
+      bar?.remove();
       return;
     }
     if (!bar) {
@@ -189,11 +190,6 @@ export class MobileHud {
       bar.id = 'm-buff-bar';
       bar.className = 'buff-bar is-mobile';
       wrap.insertAdjacentElement('afterend', bar);
-    }
-    const html = renderBuffBarHtml(this.engine);
-    if (!html) {
-      bar.remove();
-      return;
     }
     if (bar.innerHTML !== html) bar.innerHTML = html;
   }
@@ -688,6 +684,8 @@ export class MobileHud {
     </section>`;
     const bagExtHtml = renderBagExtensionHtml(this.engine);
     const bagSection = bagExtHtml ? `<section class="m-panel-section">${bagExtHtml}</section>` : '';
+    const questHtml = renderQuestItemsSectionHtml(this.engine);
+    const questSection = questHtml ? `<section class="m-panel-section">${questHtml}</section>` : '';
     const packSection = `<section class="m-panel-section">
       <div class="m-pack-head">
         <h2 class="m-view-caption">${escapeHtml(reg.t('ui.hud.panel_pack'))}</h2>
@@ -697,7 +695,7 @@ export class MobileHud {
       </div>
       <div class="pack-grid m-panel-pack-grid">${this.buildPackGridHtml(state.inventory)}</div>
     </section>`;
-    host.innerHTML = `${traitsHtml}${equipHtml}${packSection}${bagSection}`;
+    host.innerHTML = `${traitsHtml}${equipHtml}${packSection}${bagSection}${questSection}`;
     bindDragModeDelegation();
     bindEquipmentDelegation(host, this.engine);
     host.querySelectorAll<HTMLElement>('.pack-slot.is-usable').forEach((el) => {

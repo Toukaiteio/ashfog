@@ -192,7 +192,7 @@ export function openStorageModal(host: ModalHost, engine: GameEngine, closeHost:
       // 诺亚的包 6 格（仅装备时显示，按堆叠布局保留同物品独立格）
       const bagStacks = getEffectiveBagStacks(s);
       const bagCells = bagEquipped
-        ? Array.from({ length: 6 }, (_, idx) => {
+        ? Array.from({ length: Math.max(6, bagStacks.length) }, (_, idx) => {
             const st = bagStacks[idx];
             return st ? cardHtml('bag', idx, idx, st.itemId, st.count) : emptyHtml('bag', idx);
           }).join('')
@@ -698,6 +698,136 @@ export function openBulletinModal(host: ModalHost, engine: GameEngine): void {
         });
       });
     };
+    render();
+  });
+}
+
+/** 容器满格时的溢出保留/替换弹窗（复刻储物箱平铺网格） */
+export function openOverflowLootModal(modals: ModalHost, engine: GameEngine): void {
+  const reg = engine.reg;
+  if ((engine.store.getState().pendingLoot ?? []).length === 0) return;
+
+  modals.openModal((body, close) => {
+    body.classList.add('storage-modal');
+    let selectedPendingId: string | null = engine.store.getState().pendingLoot?.[0]?.itemId ?? null;
+
+    const itemCard = (
+      container: 'pending' | 'inventory' | 'bag',
+      itemId: string,
+      count: number,
+      isSelected = false,
+      locked = false,
+    ): string => {
+      const name = getItemDisplayName(reg, engine.store.getState(), itemId);
+      const rarity = itemRarityOf(engine, engine.store.getState(), itemId);
+      return `<button type="button" class="storage-item-card${isSelected ? ' is-selected' : ''}" ${rarityAttr(rarity)} data-ov-container="${container}" data-ov-item="${escapeHtml(itemId)}" ${locked ? 'disabled' : ''}>
+        <span class="storage-item-name">${escapeHtml(name)}</span>
+        <span class="storage-item-count">×${count}</span>
+      </button>`;
+    };
+
+    const emptyCell = (container: 'inventory' | 'bag'): string =>
+      `<button type="button" class="storage-empty-cell" data-ov-empty="${container}" aria-label="${escapeHtml(reg.t('buff.storage.empty'))}"></button>`;
+
+    const render = () => {
+      const s = engine.store.getState();
+      const pending = s.pendingLoot ?? [];
+      if (pending.length === 0) {
+        close();
+        return;
+      }
+      if (!selectedPendingId || !pending.some((p) => p.itemId === selectedPendingId)) {
+        selectedPendingId = pending[0].itemId;
+      }
+      const bagEquipped = isNoahBagEquipped(s);
+      const bagName = getItemDisplayName(reg, s, NOAH_BAG_ITEM_ID);
+      const pendingHtml = pending
+        .map((st) => itemCard('pending', st.itemId, st.count, st.itemId === selectedPendingId))
+        .join('');
+      const invHtml = getMainPackSlots(s)
+        .map((slot) => {
+          if (slot.kind === 'empty') return emptyCell('inventory');
+          if (slot.kind === 'ghost') return itemCard('inventory', slot.itemId!, slot.count ?? 1, false, true);
+          if (slot.kind === 'bag') return itemCard('inventory', slot.itemId!, slot.count ?? 1, false, true);
+          return itemCard('inventory', slot.itemId!, slot.count ?? 1, false, false);
+        })
+        .join('');
+      const bagStacks = getEffectiveBagStacks(s);
+      const bagHtml = bagEquipped
+        ? Array.from({ length: Math.max(6, bagStacks.length) }, (_, idx) => {
+            const st = bagStacks[idx];
+            return st ? itemCard('bag', st.itemId, st.count) : emptyCell('bag');
+          }).join('')
+        : '';
+
+      body.innerHTML = `
+        <div class="modal-head">
+          <h2>${escapeHtml(reg.t('ui.hud.overflow_title'))}</h2>
+          <div class="modal-head-actions">
+            <button type="button" class="storage-batch-btn" data-ov-discard="1">${escapeHtml(reg.t('ui.hud.overflow_discard_all'))}</button>
+            <button type="button" class="link-btn" data-close="1">${escapeHtml(reg.t('buff.storage.close'))}</button>
+          </div>
+        </div>
+        <p class="hc-note-muted">${escapeHtml(reg.t('ui.hud.overflow_hint'))}</p>
+        <div class="storage-columns">
+          <div class="storage-col">
+            <div class="storage-col-head">
+              <h3 class="storage-col-title">${escapeHtml(reg.t('ui.hud.overflow_pending'))}</h3>
+              <span class="storage-col-count">${pending.length}</span>
+            </div>
+            <div class="storage-grid">${pendingHtml}</div>
+          </div>
+          <div class="storage-col">
+            <div class="storage-col-head">
+              <h3 class="storage-col-title">${escapeHtml(reg.t('buff.storage.bag'))}</h3>
+              <span class="storage-col-count">${escapeHtml(reg.t('ui.hud.pack_slots', { used: mainPackUsedSlots(s), total: 8 }))}</span>
+            </div>
+            <div class="storage-grid">${invHtml}</div>
+          </div>
+          ${
+            bagEquipped
+              ? `<div class="storage-col">
+                  <div class="storage-col-head">
+                    <h3 class="storage-col-title">${escapeHtml(bagName)}</h3>
+                    <span class="storage-col-count">${escapeHtml(reg.t('ui.hud.pack_slots', { used: bagContentsUsed(s), total: 6 }))}</span>
+                  </div>
+                  <div class="storage-grid">${bagHtml}</div>
+                </div>`
+              : ''
+          }
+        </div>
+      `;
+
+      body.querySelector('[data-close]')?.addEventListener('click', close);
+      body.querySelector('[data-ov-discard]')?.addEventListener('click', () => {
+        engine.dispatch({ type: 'DISCARD_PENDING_LOOT' });
+        close();
+      });
+      body.querySelectorAll<HTMLButtonElement>('[data-ov-container="pending"]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          selectedPendingId = btn.dataset.ovItem!;
+          render();
+        });
+      });
+      body.querySelectorAll<HTMLButtonElement>('[data-ov-empty]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          if (!selectedPendingId) return;
+          const to = btn.dataset.ovEmpty as 'inventory' | 'bag';
+          engine.dispatch({ type: 'TAKE_PENDING_LOOT', itemId: selectedPendingId, to });
+          render();
+        });
+      });
+      body.querySelectorAll<HTMLButtonElement>('[data-ov-container="inventory"], [data-ov-container="bag"]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          if (!selectedPendingId) return;
+          const to = btn.dataset.ovContainer as 'inventory' | 'bag';
+          const swapItemId = btn.dataset.ovItem!;
+          engine.dispatch({ type: 'TAKE_PENDING_LOOT', itemId: selectedPendingId, to, swapItemId });
+          render();
+        });
+      });
+    };
+
     render();
   });
 }

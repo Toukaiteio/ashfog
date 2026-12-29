@@ -96,6 +96,14 @@ export class CombatPlayback {
       stats: this.snapshot.stats,
       equipment: this.snapshot.equipment,
       inventory: this.snapshot.inventory,
+      climate: this.snapshot.climate,
+      time: this.snapshot.time,
+      buffs: this.snapshot.buffs,
+      dormLampFuelHours: this.snapshot.dormLampFuelHours,
+      locationId: this.snapshot.locationId,
+      player: { ...state.player, flags: this.snapshot.player.flags },
+      phase: this.snapshot.phase,
+      unlockedHud: this.snapshot.unlockedHud,
       enemyAnalysis: this.analysis ?? state.enemyAnalysis,
     };
   }

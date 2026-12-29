@@ -120,6 +120,17 @@
     flex-wrap: nowrap;
   }
 
+  .topbar-left:has(.top-climate:not([hidden])) {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+
+  .top-climate {
+    padding: 2px 0;
+    font-size: 12px;
+    line-height: 1.4;
+  }
+
   .top-time {
     gap: 5px;
     font-size: 13px;

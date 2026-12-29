@@ -4,7 +4,9 @@ import type { TraitId } from './config';
 import { regionMetaById } from './config';
 import { restRecoveryMultiplier } from './portableCraft';
 import { hasTrait, isNoahComaPresent } from './deckEngineV2';
+import { getAccessibleItemCount } from '../itemRouting';
 import { refreshNpcDynamic } from './npcEco';
+import { runPostSleepAilinCare } from './ailinCare';
 import { DEFAULT_WAKE_MINUTES, getForcedDressMorningWakeMinutes } from '../npc/schedule';
 
 export type VigilMode = 'lit' | 'dim' | 'dark';
@@ -92,6 +94,7 @@ export function runPostSleepHooks(engine: GameEngine): void {
   const s = engine.store.getState();
   const day = Math.floor(s.time / 1440) + 1;
   refreshNpcDynamic(engine);
+  runPostSleepAilinCare(engine);
 
   // 结界征兆检查优先于普通驻地突发
   checkEvacOmenProgress(engine, day);
@@ -216,7 +219,7 @@ export function startEvacMarch(engine: GameEngine): boolean {
     // 先结束手上非撤离卡片再出发
     if (s.exploreDeckV2.mode !== 'evac') return false;
   }
-  const hasLamp = (s.inventory.anchor_lamp ?? 0) > 0;
+  const hasLamp = getAccessibleItemCount(s, 'anchor_lamp') > 0;
   engine.effects.dispatch([
     { type: 'addItem', itemId: 'anchor_lamp', count: 1 },
     { type: 'setFlag', key: 'has_anchor_lamp_from_horl', value: true },

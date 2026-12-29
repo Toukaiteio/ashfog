@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { EVENT_TYPES } from './types';
+import { CLIMATE_RULES } from './climate';
 import type { Condition, Effect } from './types';
 import { DEFAULT_PLAYER_GENDER, DEFAULT_PLAYER_NAME, HUD_MODULES, PLAYER_NAME_MAX_LENGTH, createLockedHudMap } from './defaults';
 import { CodexStateSchema } from './glossary';
@@ -84,6 +85,12 @@ export const EffectSchema = z.discriminatedUnion('type', [
     type: z.literal('setFlag'),
     key: z.string().min(1),
     value: z.union([z.boolean(), z.number(), z.string()]),
+    scope: z.enum(['player', 'world']).optional(),
+  }),
+  z.object({
+    type: z.literal('incrementFlag'),
+    key: z.string().min(1),
+    delta: z.number(),
     scope: z.enum(['player', 'world']).optional(),
   }),
   z.object({ type: z.literal('gotoNode'), nodeId: z.string().min(1) }),
@@ -340,6 +347,10 @@ export const ItemDefSchema = z.object({
     manaRegenPerMinute: z.number().optional(),
     luck: z.number().optional(),
   }).optional(),
+  clothing: z.object({
+    covers: z.array(z.enum(['torso', 'legs', 'feet'])),
+    insulation: z.number().finite().min(0).max(2),
+  }).optional(),
   tone: ToneSchema,
   slotTone: ToneSchema.optional(),
   icon: z.string().min(1).optional(),
@@ -471,6 +482,10 @@ export const GameStateSchema = z.object({
   phase: z.enum(['prologue', 'world']),
   locationId: z.string(),
   time: z.number(),
+  climate: z.object({
+    seed: z.number().int().min(0).max(0xffffffff),
+    bodyTemperatureC: z.number().finite().min(CLIMATE_RULES.minTemperatureC).max(CLIMATE_RULES.normalTemperatureC),
+  }),
   player: PlayerStateSchema,
   unlockedHud: z.object({
   time: z.boolean().default(false),
@@ -495,6 +510,8 @@ export const GameStateSchema = z.object({
   noahCorruption: z.number().min(0).max(100).default(0),
   storage: z.record(z.number()).default({}),
   storagePositions: z.record(z.number()).default({}),
+  questItems: z.record(z.number()).default({}),
+  pendingLoot: z.array(z.object({ itemId: z.string().min(1), count: z.number().positive() })).default([]),
   learnedSpells: z.array(z.string()).default([]),
   regionIntel: RegionIntelMapSchema.default({}),
   combat: CombatStateSchema.nullable().default(null),

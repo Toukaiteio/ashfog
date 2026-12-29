@@ -29,6 +29,7 @@ import {
 import { annotateRichText } from './text/richAnnotations';
 import { createEmptyCodex } from './glossary';
 import { WorldSimulation } from './WorldSimulation';
+import { createClimateState } from './climate';
 import { CombatController } from './combat/CombatController';
 import { createInitialRegionIntel } from './exploration';
 import { LocationCardEngine } from './exploration/LocationCardEngine';
@@ -38,6 +39,8 @@ import { canExchangeLinaOffer, getLinaBarterOffers, LINA_STATIC_TRADES } from '.
 import { ExploreDeckEngineV2 } from './systems/deckEngineV2';
 import { EXPLORE_REGION_IDS, regionMetaByNodeId, regionMetaById } from './systems/config';
 import { runPostSleepHooks, onEnterHallEvacCheck, checkEvacOmenProgress } from './systems/evacAndFoothold';
+import { emitNextSelfCareAilinLog } from './systems/ailinCare';
+import { discardPendingLoot, getAccessibleItemCount, takePendingLootItem } from './itemRouting';
 import { resolveGiftAction } from './gifts';
 import { getPartyCandidateInfo } from './party';
 import { FIND_AILIN_EVENT_CHAIN, checkAilinReturnToDorm, evaluateEventChainOnRegion } from './eventChain';
@@ -79,6 +82,7 @@ function createEmptyState(seed: number): GameState {
     schemaVersion: CURRENT_SCHEMA_VERSION,
     runId: `run_${seed.toString(16)}`,
     rngState: seed >>> 0,
+    climate: createClimateState(seed),
     phase: 'prologue',
     locationId: '',
     time: 0,
@@ -105,6 +109,8 @@ function createEmptyState(seed: number): GameState {
     noahCorruption: 0,
     storage: {},
     storagePositions: {},
+    questItems: {},
+    pendingLoot: [],
     noahDeepTalkCount: 0,
     noahCoopSurviveCount: 0,
     learnedSpells: ['glimmer_bolt', 'glimmer_scout'],
@@ -363,9 +369,9 @@ export class GameEngine {
     const meta = regionMetaById(regionId);
     const s = this.store.getState();
     if (!meta || s.combat || s.exploreDeckV2 || !this.reg.nodes.has(meta.nodeId)) return false;
-    if (meta.requiredItemId && (s.inventory[meta.requiredItemId] ?? 0) <= 0) return false;
+    if (meta.requiredItemId && getAccessibleItemCount(s, meta.requiredItemId) <= 0) return false;
     if (s.locationId !== 'dorm_hall' || !meta.listedInHall || (s.evacStep ?? 0) >= 4) return false;
-    if (regionId === 'corridor_dorm' && (s.inventory.dorm_spare_key ?? 0) > 0) {
+    if (regionId === 'corridor_dorm' && getAccessibleItemCount(s, 'dorm_spare_key') > 0) {
       this.store.mutate((st) => { st.player.flags.can_unlock_307 = true; });
     }
     // gotoNode 的进入钩子负责建牌，不在这里再抽一次。
@@ -448,6 +454,22 @@ export class GameEngine {
       this.loadState(state, cmd.slotId);
     });
     this.commands.register('TRAVEL', (cmd) => this.travelTo(cmd.nodeId));
+    this.commands.register('TAKE_PENDING_LOOT', (cmd) => {
+      let ok = false;
+      this.store.mutate((s) => {
+        ok = takePendingLootItem(s, cmd.itemId, cmd.to, cmd.swapItemId);
+      });
+      if (ok) this.scheduleAutoSave();
+      return ok;
+    });
+    this.commands.register('DISCARD_PENDING_LOOT', (cmd) => {
+      let ok = false;
+      this.store.mutate((s) => {
+        ok = discardPendingLoot(s, cmd.itemId);
+      });
+      if (ok) this.scheduleAutoSave();
+      return ok;
+    });
     this.commands.register('USE_ITEM', (cmd) => {
       const item = this.reg.items.tryGet(cmd.itemId);
       if (!item || !item.useEffects || item.useEffects.length === 0) return false;
@@ -751,6 +773,9 @@ export class GameEngine {
     this.effects.dispatch(resolvedEffects);
     if (node.id === 'region_back_lot' && found.id === 'back_lot_explore') {
       evaluateEventChainOnRegion(this, 'back_lot', FIND_AILIN_EVENT_CHAIN, { isBackLotExploreAction: true });
+    }
+    if (node.id === 'dorm_hub' && found.id === 'hub_help_ailin_self') {
+      emitNextSelfCareAilinLog(this);
     }
     if (found.afterTextEffects?.length) {
       if (waitForText && this.store.getState().logSeq > beforeText) {

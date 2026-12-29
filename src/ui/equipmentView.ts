@@ -66,7 +66,7 @@ export function getMainPackSlots(state: GameState): PackSlotDescriptor[] {
     }
   }
   while (slots.length < 8) slots.push({ kind: 'empty' });
-  return slots.slice(0, 8);
+  return slots;
 }
 
 export function rarityAttr(rarity: ItemRarity): string {
@@ -180,6 +180,29 @@ function renderBagSectionHtml(
     cells.push('<div class="bag-slot is-empty" aria-hidden="true"></div>');
   }
   return `<div class="bag-ext-section" data-container="${escapeHtml(container)}"><div class="bag-ext-head"><h2 class="col-caption">${escapeHtml(title)}</h2><span class="sec-rule"></span><span class="pack-capacity">${escapeHtml(reg.t('ui.hud.pack_slots', { used, total: capacity }))}</span></div><div class="bag-ext-grid" data-container="${escapeHtml(container)}">${cells.join('')}</div></div>`;
+}
+
+/** 任务物品隐藏无限容器 UI：放在背包下方，仅存放无通用用途的纯任务物品，每多一件自动增加一格；空时返回空串 */
+export function renderQuestItemsSectionHtml(engine: GameEngine): string {
+  const reg = engine.reg;
+  const state = engine.store.getState();
+  const entries = Object.entries(state.questItems ?? {}).filter(([, count]) => count > 0);
+  if (entries.length === 0) return '';
+  const cells = entries
+    .map(([itemId, count]) => {
+      const name = getItemDisplayName(reg, state, itemId);
+      const rarity = itemRarityOf(engine, state, itemId);
+      return `<div class="bag-slot is-quest" ${rarityAttr(rarity)} data-item-id="${escapeHtml(itemId)}" data-quest-item="1" tabindex="0">
+        <div class="bag-slot-top">
+          <span class="bag-slot-name">${escapeHtml(name)}</span>
+        </div>
+        <div class="bag-slot-foot">
+          <span class="bag-slot-count">×${count}</span>
+        </div>
+      </div>`;
+    })
+    .join('');
+  return `<div class="bag-ext-section" data-container="questItems"><div class="bag-ext-head"><h2 class="col-caption">${escapeHtml(reg.t('ui.hud.quest_items_title'))}</h2><span class="sec-rule"></span><span class="pack-capacity">${entries.length}</span></div><div class="bag-ext-grid">${cells}</div></div>`;
 }
 
 /** 背包拓展区：已装备的诺亚的包、当前同行角色的随身口袋，以及永久离场后箱满未能存入的余物 */

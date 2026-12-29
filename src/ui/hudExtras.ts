@@ -1,15 +1,16 @@
 import type { GameEngine } from '../core/GameEngine';
+import type { GameState } from '../core/types';
 import { LAMP_SHELTER_BUFF_ID } from '../core/buffs';
 import { NOAH_CORRUPTION_MAX } from '../core/WorldSimulation';
 import { escapeHtml } from './Modals';
+import { renderClimateStatusHtml } from './climateView';
 
 /** 计算 Buff 剩余小时数（燃料型取魔石灯续航，时限型取 expiresAt 差值；无时限返回 null） */
-export function getBuffRemainingHours(engine: GameEngine, buffId: string): number | null {
+export function getBuffRemainingHours(engine: GameEngine, buffId: string, state: GameState = engine.store.getState()): number | null {
   const def = engine.reg.buffs.tryGet(buffId);
-  const s = engine.store.getState();
-  const active = s.buffs.find((b) => b.id === buffId);
-  if (def?.fuel === 'dormLamp') return Math.max(0, s.dormLampFuelHours);
-  if (active?.expiresAt !== undefined) return Math.max(0, (active.expiresAt - s.time) / 60);
+  const active = state.buffs.find((b) => b.id === buffId);
+  if (def?.fuel === 'dormLamp') return Math.max(0, state.dormLampFuelHours);
+  if (active?.expiresAt !== undefined) return Math.max(0, (active.expiresAt - state.time) / 60);
   return null;
 }
 
@@ -26,14 +27,13 @@ export function formatBuffRemainingShort(reg: GameEngine['reg'], hours: number):
 /**
  * Buff 标签行 HTML（无边框、无图标、仅名字 + 剩余 <24h 时的迷你时间组件；点击打开详情卡）
  */
-export function renderBuffBarHtml(engine: GameEngine): string {
-  const s = engine.store.getState();
+export function renderBuffBarHtml(engine: GameEngine, state: GameState = engine.store.getState()): string {
   const reg = engine.reg;
-  return s.buffs
+  const buffsHtml = state.buffs
     .map((active) => {
       const def = reg.buffs.tryGet(active.id);
       if (!def) return '';
-      const hours = getBuffRemainingHours(engine, active.id);
+      const hours = getBuffRemainingHours(engine, active.id, state);
       const remHtml = hours !== null && hours < 24
         ? `<span class="buff-rem">${escapeHtml(formatBuffRemainingShort(reg, hours))}</span>`
         : '';
@@ -43,14 +43,14 @@ export function renderBuffBarHtml(engine: GameEngine): string {
       return `<button type="button" class="buff-tag" data-buff-id="${escapeHtml(def.id)}" aria-label="${escapeHtml(reg.t(def.nameKey))}"><span class="buff-name">${escapeHtml(reg.t(def.nameKey))}</span>${stacksHtml}${remHtml}</button>`;
     })
     .join('');
+  return buffsHtml + renderClimateStatusHtml(reg, state);
 }
 
 /** 诺亚昏迷时的污染细进度条 HTML（右侧态度栏与宿舍界面共用） */
-export function renderNoahCorruptionBarHtml(engine: GameEngine): string {
-  const s = engine.store.getState();
-  const npc = s.npcs.noah;
+export function renderNoahCorruptionBarHtml(engine: GameEngine, state: GameState = engine.store.getState()): string {
+  const npc = state.npcs.noah;
   if (!npc || npc.status !== 'coma') return '';
-  const val = Math.max(0, Math.min(NOAH_CORRUPTION_MAX, Math.round(s.noahCorruption)));
+  const val = Math.max(0, Math.min(NOAH_CORRUPTION_MAX, Math.round(state.noahCorruption)));
   const pct = Math.round((val / NOAH_CORRUPTION_MAX) * 100);
   return `<div class="noah-corruption-bar" data-value="${val}">
     <div class="ncb-head"><span>${escapeHtml(engine.reg.t('buff.noah_corruption_label', { value: val, max: NOAH_CORRUPTION_MAX }))}</span></div>

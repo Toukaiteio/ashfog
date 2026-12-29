@@ -78,6 +78,7 @@ export type Effect =
   | { type: 'removeTag'; tagId: string }
   | { type: 'advanceTime'; minutes: number }
   | { type: 'setFlag'; key: string; value: boolean | number | string; scope?: 'player' | 'world' }
+  | { type: 'incrementFlag'; key: string; delta: number; scope?: 'player' | 'world' }
   | { type: 'gotoNode'; nodeId: string }
   | {
       type: 'emitLog';
@@ -274,6 +275,18 @@ export type ItemRarity = 'common' | 'practical' | 'rare' | 'unique';
 
 export type EquipSlot = 'hand' | 'backpack' | 'outerwear' | 'top' | 'bottom' | 'shoes' | 'accessory';
 
+export type ThermalBodyArea = 'torso' | 'legs' | 'feet';
+
+export interface ClothingProfile {
+  covers: ThermalBodyArea[];
+  insulation: number;
+}
+
+export interface ClimateState {
+  seed: number;
+  bodyTemperatureC: number;
+}
+
 export interface EquipmentStats {
   defense?: number;
   antiCorruptionRate?: number;
@@ -347,6 +360,8 @@ export interface ItemDef {
   durability?: number;
   maxDurability?: number;
   stats?: EquipmentStats;
+  /** 体表遮蔽与保暖：只在穿戴时生效，破损不移除遮蔽。 */
+  clothing?: ClothingProfile;
   /** 声明式使用效果：在背包点击即可触发（纯数据驱动） */
   useEffects?: Effect[];
   /** 可选：检视互动（在背包物品详情中点击「查看 / 闻一下」触发，不消耗物品） */
@@ -372,6 +387,7 @@ export type EventPayloadMap = {
   STAT_CHANGED: { stat: string; before: number; after: number; delta: number };
   CORRUPTION_CHANGED: { before: number; after: number; delta: number };
   ITEM_ADDED: { itemId: string; count: number };
+  LOOT_OVERFLOW: { items: ItemStack[] };
   ITEM_REMOVED: { itemId: string; count: number };
   TAG_ADDED: { tagId: string };
   TAG_REMOVED: { tagId: string };
@@ -436,6 +452,7 @@ export const EVENT_TYPES: EventType[] = [
   'STAT_CHANGED',
   'CORRUPTION_CHANGED',
   'ITEM_ADDED',
+  'LOOT_OVERFLOW',
   'ITEM_REMOVED',
   'TAG_ADDED',
   'TAG_REMOVED',
@@ -549,6 +566,8 @@ export interface GameState {
   phase: 'prologue' | 'world';
   locationId: string;
   time: number;
+  /** 独立气候种子与连续体温；天气、气温和受寒效果由此派生。 */
+  climate: ClimateState;
   player: PlayerState;
   /** 模块级 HUD 解锁状态：某模块为 true 时对应 HUD 模块平滑滑入 */
   unlockedHud: Record<HudModule, boolean>;
@@ -578,6 +597,10 @@ export interface GameState {
   storage: Record<string, number>;
   /** 储物箱格位顺序：itemId -> 0..39 格位索引（用户拖拽到哪就放哪，不自动排序） */
   storagePositions?: Record<string, number>;
+  /** 纯任务物品隐藏无限容器（不占主背包/诺亚的包格数） */
+  questItems?: Record<string, number>;
+  /** 容器满格时的待处理溢出物品 */
+  pendingLoot?: ItemStack[];
   /** 已学魔法 ID 列表 */
   learnedSpells: string[];
   /** 各区域情报与探索度 */
@@ -666,6 +689,8 @@ export type Command =
   | { type: 'PLACEHOLDER_EXIT'; placeholderKey: string }
   | { type: 'INSPECT_ITEM'; itemId: string }
   | { type: 'TRANSFER_ITEM'; itemId: string; toStorage: boolean; count?: number }
+  | { type: 'TAKE_PENDING_LOOT'; itemId: string; to: 'inventory' | 'bag'; swapItemId?: string }
+  | { type: 'DISCARD_PENDING_LOOT'; itemId?: string }
   | { type: 'STORAGE_TRANSFER_ALL'; toStorage: boolean; container?: ItemContainerId }
   | { type: 'BARTER_ITEM'; tradeId: string }
   | { type: 'COMPLETE_TIMED_OBJECTIVE'; objectiveId: string }

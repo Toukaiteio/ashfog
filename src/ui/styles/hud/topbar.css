@@ -31,6 +31,45 @@
   flex-shrink: 0;
 }
 
+.top-climate {
+  flex: 0 0 auto;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  color: #AAB3BC;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+/* 窄桌面留出天气与地点标签的空间，菜单仍在右上角。 */
+@media (min-width: 768px) and (max-width: 1199px) {
+  .game-topbar:has(.top-climate:not([hidden])) {
+    flex-basis: auto;
+    min-height: 44px;
+    height: auto;
+    gap: 12px;
+    padding-inline: 14px;
+  }
+
+  .topbar-left:has(.top-climate:not([hidden])) {
+    flex-wrap: wrap;
+    gap: 0 12px;
+  }
+
+  .top-climate:not([hidden]) + .top-env {
+    flex-wrap: wrap;
+    gap: 0 12px;
+  }
+}
+
+.top-climate:hover,
+.top-climate:focus-visible {
+  color: #E6EDF3;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 .top-env {
   display: flex;
   align-items: center;

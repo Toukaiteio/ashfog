@@ -129,7 +129,7 @@ export function choiceAllowedV2(s: GameState, choice: ExploreChoiceDef): boolean
   if (cond.itemId === 'wooden_stick') {
     // 工具可直接用手中的短杖，消耗材料仍需逐件检查背包。
     if (!SHORT_STAVES.some((id) => (s.inventory[id] ?? 0) > 0 || s.equipment.hand?.itemId === id)) return false;
-  } else if (cond.itemId && (s.inventory[cond.itemId] ?? 0) <= 0) return false;
+  } else if (cond.itemId && (s.inventory[cond.itemId] ?? 0) + (s.questItems?.[cond.itemId] ?? 0) <= 0) return false;
   if (cond.equipSlotItemId) {
     const eq = s.equipment?.[cond.equipSlotItemId.slot as keyof typeof s.equipment];
     const required = cond.equipSlotItemId.itemId;
@@ -163,6 +163,8 @@ export function choiceAllowedV2(s: GameState, choice: ExploreChoiceDef): boolean
   return true;
 }
 
+const RETIRED_COLD_CARD_ID = 'common_chill_leak';
+
 const LINA_EVENT_CARD_IDS = new Set([
   'os_lina_supply_run',
   'sh_lina_parcel_check',
@@ -177,6 +179,7 @@ function isLinaCaringAilin(s: GameState): boolean {
 
 /** 判断卡片自身门槛是否允许进入候选（权重条件与硬条件分开处理） */
 function cardHardConditionMet(s: GameState, card: ExploreCardDefV2): boolean {
+  if (card.id === RETIRED_COLD_CARD_ID) return false;
   if (card.onceFlag && s.player.flags[card.onceFlag]) return false;
   if (card.harvestKey && Number(s.player.flags[card.harvestKey] ?? 0) > currentDay(s)) return false;
   if (card.id === 'cd_lina_passing_care') {
@@ -304,7 +307,7 @@ export function buildDeckV2(regionId: string, s: GameState, rng: () => number, m
   }
 
   // 3. 耳鸣和其他异常一样参加抽取，不再占用必出槽位。
-  const commonCards = EXPLORE_CARDS_V2.filter((c) => c.pool === 'common').map((c) => c.id);
+  const commonCards = EXPLORE_CARDS_V2.filter((c) => c.pool === 'common' && c.id !== RETIRED_COLD_CARD_ID).map((c) => c.id);
   while (deck.length < regionCount + 2) {
     const id = drawWeighted(commonCards, s, modifier, rng, exclude, corruptionOverride);
     if (!id) break;
@@ -375,7 +378,7 @@ export function buildFootholdDeck(s: GameState, rng: () => number, corruptionOve
 
 /** 组装单卡剧情队列（征兆卡 / 撤离 4 连卡） */
 export function buildStoryDeck(cardIds: string[], _s: GameState): ExploreDeckStateV2 {
-  const valid = cardIds.filter((id) => Boolean(cardById(id)));
+  const valid = cardIds.filter((id) => id !== RETIRED_COLD_CARD_ID && Boolean(cardById(id)));
   return {
     regionId: 'story',
     mode: 'evac',
@@ -558,8 +561,8 @@ export class ExploreDeckEngineV2 {
 
   enterRegion(regionId: string): void {
     if (!EXPLORE_REGION_IDS.has(regionId)) return;
-    if (regionId === 'rooftop' && (this.engine.store.getState().inventory.dorm_spare_key ?? 0) <= 0) return;
-    if (regionId === 'corridor_dorm' && (this.engine.store.getState().inventory.dorm_spare_key ?? 0) > 0) {
+    if (regionId === 'rooftop' && (this.engine.store.getState().inventory.dorm_spare_key ?? 0) + (this.engine.store.getState().questItems?.dorm_spare_key ?? 0) <= 0) return;
+    if (regionId === 'corridor_dorm' && (this.engine.store.getState().inventory.dorm_spare_key ?? 0) + (this.engine.store.getState().questItems?.dorm_spare_key ?? 0) > 0) {
       this.engine.store.mutate((st) => { st.player.flags.can_unlock_307 = true; });
     }
     const s = this.engine.store.getState();
@@ -642,7 +645,7 @@ export class ExploreDeckEngineV2 {
     }
 
     // 静默步降低噪音塞牌概率
-    let injectIds = [...(fx.injectCardIds ?? [])];
+    let injectIds = (fx.injectCardIds ?? []).filter((id) => id !== RETIRED_COLD_CARD_ID);
     const passive = equippedArchetypes(s).passive;
     if (passive === 'silent_step' && injectIds.length > 0 && this.engine.rng.next() < 0.65) {
       injectIds = [];
@@ -919,7 +922,8 @@ export class ExploreDeckEngineV2 {
       { type: 'setFlag', key: 'exile_started', value: true },
       { type: 'setFlag', key: 'evac_run_done', value: true },
     ];
-    if ((this.engine.store.getState().inventory.anchor_lamp ?? 0) <= 0) {
+    const curState = this.engine.store.getState();
+    if ((curState.inventory.anchor_lamp ?? 0) + (curState.questItems?.anchor_lamp ?? 0) <= 0) {
       exileEffects.push({ type: 'addItem', itemId: 'anchor_lamp', count: 1 });
     }
     this.engine.effects.dispatch(exileEffects);

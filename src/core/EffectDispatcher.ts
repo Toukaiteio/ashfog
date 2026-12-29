@@ -8,6 +8,8 @@ import { roundTo } from './numeric';
 import { DEFAULT_PLAYER_NAME, normalizePlayerName } from './defaults';
 import { ensureNpcRuntime, isNpcPermanentlyRemoved, refreshNpcRelationship } from './npc/state';
 import { DEFAULT_WAKE_MINUTES, getForcedDressMorningWakeMinutes } from './npc/schedule';
+import { AILIN_CARE_PROGRESS_FLAG, AILIN_CARE_TARGET, AILIN_READY_TO_WAKE_FLAG } from './systems/ailinCare';
+import { addItemWithRouting } from './itemRouting';
 import {
   applyAttitudeDelta,
   getAttitudeConfig,
@@ -171,22 +173,26 @@ export class EffectDispatcher {
     this.registerHandler('addItem', (raw, rt) => {
       const e = raw as Extract<Effect, { type: 'addItem' }>;
       const count = e.count ?? 1;
-      const maxStack = rt.reg.items.tryGet(e.itemId)?.maxStack ?? 999;
       let added = 0;
+      let overflow: Array<{ itemId: string; count: number }> = [];
       rt.store.mutate((s) => {
-        const cur = s.inventory[e.itemId] ?? 0;
-        const next = Math.min(maxStack, cur + count);
-        added = next - cur;
-        s.inventory[e.itemId] = next;
+        const res = addItemWithRouting(rt.reg, s, e.itemId, count);
+        added = res.addedCount;
+        overflow = res.overflow;
       });
       if (added > 0) {
         rt.bus.emit('ITEM_ADDED', { itemId: e.itemId, count: added });
+      }
+      if (added > 0 || overflow.length > 0) {
         // 自动发现联动：获得新物品时，若存在对应图鉴物品词条且尚未解锁，自动收入图鉴
         const gid = `item:${e.itemId}`;
         const gentry = rt.reg.glossary.tryGet(gid);
         if (gentry && !(rt.store.getState().codex?.entries[gid])) {
           this.dispatch([{ type: 'unlockGlossary', entryId: gid }]);
         }
+      }
+      if (overflow.length > 0) {
+        rt.bus.emit('LOOT_OVERFLOW', { items: overflow });
       }
     });
 
@@ -195,11 +201,24 @@ export class EffectDispatcher {
       const count = e.count ?? 1;
       let removed = 0;
       rt.store.mutate((s) => {
-        const cur = s.inventory[e.itemId] ?? 0;
-        removed = Math.min(cur, count);
-        const left = cur - removed;
-        if (left <= 0) delete s.inventory[e.itemId];
-        else s.inventory[e.itemId] = left;
+        const invCur = s.inventory[e.itemId] ?? 0;
+        const takeInv = Math.min(invCur, count);
+        if (takeInv > 0) {
+          const left = invCur - takeInv;
+          if (left <= 0) delete s.inventory[e.itemId];
+          else s.inventory[e.itemId] = left;
+          removed += takeInv;
+        }
+        let rem = count - takeInv;
+        if (rem > 0 && s.questItems && (s.questItems[e.itemId] ?? 0) > 0) {
+          const qCur = s.questItems[e.itemId] ?? 0;
+          const takeQ = Math.min(qCur, rem);
+          const qLeft = qCur - takeQ;
+          if (qLeft <= 0) delete s.questItems[e.itemId];
+          else s.questItems[e.itemId] = qLeft;
+          removed += takeQ;
+          rem -= takeQ;
+        }
       });
       if (removed > 0) rt.bus.emit('ITEM_REMOVED', { itemId: e.itemId, count: removed });
     });
@@ -256,6 +275,18 @@ export class EffectDispatcher {
         this.logAttitudeStageChange(rt, entry.npcId);
         this.checkRelationshipCodexStages(entry.npcId);
       }
+    });
+
+    this.registerHandler('incrementFlag', (raw, rt) => {
+      const e = raw as Extract<Effect, { type: 'incrementFlag' }>;
+      rt.store.mutate((s) => {
+        const bag = e.scope === 'world' ? s.flags : s.player.flags;
+        const nextVal = Number(bag[e.key] ?? 0) + e.delta;
+        bag[e.key] = nextVal;
+        if (e.key === AILIN_CARE_PROGRESS_FLAG && nextVal >= AILIN_CARE_TARGET) {
+          s.player.flags[AILIN_READY_TO_WAKE_FLAG] = true;
+        }
+      });
     });
 
     this.registerHandler('gotoNode', (raw, rt) => {
@@ -730,6 +761,8 @@ export class EffectDispatcher {
         delete st.inventory[e.itemId];
         delete st.bagContents[e.itemId];
         delete st.storage[e.itemId];
+        if (st.questItems) delete st.questItems[e.itemId];
+        if (st.pendingLoot) st.pendingLoot = st.pendingLoot.filter((s) => s.itemId !== e.itemId);
         if (st.inventoryStacks) st.inventoryStacks = st.inventoryStacks.filter((s) => s.itemId !== e.itemId);
         if (st.bagStacks) st.bagStacks = st.bagStacks.filter((s) => s.itemId !== e.itemId);
         if (st.storageSlots) st.storageSlots = st.storageSlots.map((s) => (s?.itemId === e.itemId ? null : s));

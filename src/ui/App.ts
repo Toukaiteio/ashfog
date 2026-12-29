@@ -27,6 +27,7 @@ import {
   getMainPackSlots,
   itemRarityOf,
   renderBagExtensionHtml,
+  renderQuestItemsSectionHtml,
   renderEquipmentGridHtml,
 } from './equipmentView';
 import { PLAYER_NAME_MAX_LENGTH } from '../core/defaults';
@@ -35,10 +36,11 @@ import { openOldParcel } from '../core/systems/npcEco';
 import { renderNpcRowsHtml } from './npcView';
 import { renderObjectivesHtml, reconcileObjectiveList, usesQuestPanel } from './questView';
 import { renderBuffBarHtml, renderNoahCorruptionBarHtml } from './hudExtras';
+import { ClimateStageReminders, isClimateHudVisible, renderClimateTopbarHtml } from './climateView';
 import { bindLocationDirectory, renderLocationDirectoryHtml } from './locationDirectory';
 import { CombatPanel } from './CombatPanel';
 import { CombatPlayback } from './CombatPlayback';
-import { openBulletinModal, openGiftModal, openStorageModal } from './featureModals';
+import { openBulletinModal, openGiftModal, openOverflowLootModal, openStorageModal } from './featureModals';
 import { bindDragModeDelegation, renderDragModeSwitchHtml } from './dragControls';
 import { ensureAttitudeLockDelegation } from './attitudeView';
 import { iconMarkup } from './components/Icon';
@@ -86,6 +88,7 @@ export class App implements ModalHost {
   private screen: Screen = 'title';
   private modalOverlay: HTMLElement | null = null;
   private toastTimer: ReturnType<typeof setTimeout> | null = null;
+  private currentToast: HTMLElement | null = null;
   private logRenderer: LogRenderer | null = null;
   private logHost: HTMLElement | null = null;
   private entityDetail: EntityDetailController | null = null;
@@ -111,6 +114,7 @@ export class App implements ModalHost {
   private saveFeedbackTimer: ReturnType<typeof setTimeout> | null = null;
   private mobileHud: MobileHud;
   private readonly combatPlayback: CombatPlayback;
+  private readonly climateReminders: ClimateStageReminders;
   private readonly cgDirector: CgDirector;
   private hudInitialized = false;
   private lastUnlockedHud: Partial<Record<HudModule, boolean>> = {};
@@ -133,8 +137,12 @@ export class App implements ModalHost {
     storage: StorageAdapter = new MemoryStorageAdapter(),
   ) {
     this.combatPlayback = new CombatPlayback(engine, () => this.screen === 'game');
+    this.climateReminders = new ClimateStageReminders(engine.reg, (text) => this.notify(text, false, true));
     this.combatPlayback.subscribe(() => {
-      if (this.screen === 'game') this.refreshGameView();
+      if (this.screen !== 'game') return;
+      this.refreshGameView();
+      // 演出逐步推进时 Store 不会再写入，打开的详情也需要跟随快照。
+      if (this.entityDetail?.isClimateOpen || this.entityDetail?.activeBuffId) this.entityDetail?.refreshPresentedState();
     });
     this.mobileHud = new MobileHud(engine, settings, this, () => this.renderTitle(), () => this.combatPlayback.busy, () => this.combatPlayback.getState());
     this.cgDirector = new CgDirector(engine.reg, new CgGalleryStore(storage), () => !!this.logRenderer?.isTyping());
@@ -148,6 +156,9 @@ export class App implements ModalHost {
       if (this.screen !== 'game' || !this.combatPlayback.busy) return;
       const target = event.target instanceof Element ? event.target : null;
       if (target?.closest('input, textarea, select, [contenteditable="true"], .modal-backdrop, .modal-sheet')) return;
+      // 查看体温不提交战斗指令；数字快捷键仍由本轮输入锁拦截。
+      if (target?.closest('[data-climate-detail], .entity-detail-card[data-entity-type="climate"]') &&
+        (!(event instanceof KeyboardEvent) || event.key === ' ' || event.key === 'Enter')) return;
       if (event instanceof KeyboardEvent) {
         if (!/^[1-9]$/.test(event.key) && event.key !== ' ' && event.key !== 'Enter') return;
       } else if (!target?.closest('.game-columns, .m-panel, .split-qty-bar')) {
@@ -206,7 +217,13 @@ export class App implements ModalHost {
       }
     });
 
+    this.engine.bus.on('GAME_STARTED', () => this.resetClimateDisplay(), { priority: 110 });
+    this.engine.bus.on('COMBAT_PLAYBACK_CHANGED', ({ cancelled }) => {
+      if (cancelled) this.resetClimateDisplay();
+    });
+    this.engine.bus.on('COMBAT_PRESENTATION_CANCELLED', () => this.resetClimateDisplay(), { priority: 110 });
     this.engine.bus.on('LOAD_COMPLETED', () => {
+      this.resetClimateDisplay();
       this.timedStoryVisible = false;
       const state = this.engine.store.getState();
       if (this.screen !== 'game') {
@@ -216,6 +233,13 @@ export class App implements ModalHost {
       this.choicesDirty = true;
       if (this.logRenderer) this.logRenderer.reset(state.log.slice(-6), true);
       this.refreshGameView(true);
+      if ((state.pendingLoot ?? []).length > 0) {
+        openOverflowLootModal(this, this.engine);
+      }
+    });
+
+    this.engine.bus.on('LOOT_OVERFLOW', () => {
+      openOverflowLootModal(this, this.engine);
     });
 
     this.engine.bus.on('CHOICE_SELECTED', ({ risk }) => {
@@ -260,6 +284,7 @@ export class App implements ModalHost {
         }
         this.openCodex(entryId);
       },
+      () => this.combatPlayback.getState(),
     );
     ensureAttitudeLockDelegation();
     document.addEventListener('click', (ev) => {
@@ -279,6 +304,13 @@ export class App implements ModalHost {
         const willOpen = !item.classList.contains('is-open');
         item.classList.toggle('is-open', willOpen);
         qHead.setAttribute('aria-expanded', String(willOpen));
+        return;
+      }
+      const climateBtn = target?.closest<HTMLElement>('button[data-climate-detail]');
+      if (climateBtn && this.screen === 'game') {
+        ev.preventDefault();
+        ev.stopPropagation();
+        this.entityDetail?.openClimateFor(climateBtn);
         return;
       }
       const buffBtn = target?.closest<HTMLElement>('button.buff-tag[data-buff-id]');
@@ -342,6 +374,7 @@ export class App implements ModalHost {
   private renderTitle(): void {
     this.titleTransitioning = false;
     this.screen = 'title';
+    this.resetClimateDisplay();
     this.combatPlayback.cancel();
     this.cardStage?.unmount();
     this.cardStage = null;
@@ -549,6 +582,7 @@ export class App implements ModalHost {
       <header class="game-topbar">
         <div class="topbar-left">
           <span class="top-time" id="top-time" data-hud-module="time" hidden></span>
+          <button type="button" class="top-climate" id="top-climate" data-climate-detail="weather" data-hud-module="environment" title="${escapeHtml(reg.t('climate.detail.open'))}" hidden></button>
           <div class="top-env" id="top-env" data-hud-module="environment" hidden></div>
         </div>
         <div class="m-menu-wrap">
@@ -608,6 +642,7 @@ export class App implements ModalHost {
             <div class="pack-scroll">
               <div class="pack-grid" id="pack-list"></div>
               <div class="bag-extension" id="bag-extension" hidden></div>
+              <div class="bag-extension" id="quest-items" hidden></div>
             </div>
           </section>
         </aside>
@@ -808,6 +843,13 @@ export class App implements ModalHost {
     if (topTime) {
       topTime.innerHTML = `${iconMarkup({ name: 'clock', size: 13, className: 'env-icon' })}<span>${escapeHtml(reg.t('ui.hud.time', formatTime(state.time)))}</span>`;
     }
+
+    const climate = document.getElementById('top-climate');
+    if (climate) {
+      const html = renderClimateTopbarHtml(reg, state);
+      if (climate.innerHTML !== html) climate.innerHTML = html;
+    }
+    this.climateReminders.sync(state, initial);
 
     const topEnv = document.getElementById('top-env');
     if (topEnv) {
@@ -1112,10 +1154,12 @@ export class App implements ModalHost {
     const host = document.getElementById('pack-list');
     const cap = document.getElementById('pack-capacity');
     const bagExt = document.getElementById('bag-extension');
+    const questExt = document.getElementById('quest-items');
     if (!host) return;
     const sig = JSON.stringify({
       inv: state.inventory,
       bag: state.bagContents,
+      quest: state.questItems,
       invStacks: state.inventoryStacks,
       bagStacks: state.bagStacks,
       eq: state.equipment,
@@ -1124,6 +1168,7 @@ export class App implements ModalHost {
     });
     if (host.dataset.sig === sig) {
       this.renderBagExtension(bagExt);
+      this.renderQuestItems(questExt);
       return;
     }
     host.dataset.sig = sig;
@@ -1215,6 +1260,23 @@ export class App implements ModalHost {
       host.appendChild(el);
     }
     this.renderBagExtension(bagExt);
+    this.renderQuestItems(questExt);
+  }
+
+  private renderQuestItems(questExt: HTMLElement | null): void {
+    if (!questExt) return;
+    const html = renderQuestItemsSectionHtml(this.engine);
+    if (!html) {
+      questExt.hidden = true;
+      questExt.dataset.sig = '';
+      questExt.innerHTML = '';
+      return;
+    }
+    questExt.hidden = false;
+    if (questExt.dataset.sig !== html) {
+      questExt.dataset.sig = html;
+      questExt.innerHTML = html;
+    }
   }
 
   private renderBagExtension(bagExt: HTMLElement | null): void {
@@ -1377,22 +1439,17 @@ export class App implements ModalHost {
     // Buff 标签行：生存模块解锁且已离开序章教学后展示（宿舍/大厅等位置均有意义）
     const buffHost = document.getElementById('buff-bar');
     if (buffHost) {
-      const inShelterArea = state.locationId === 'dorm_hub' || state.locationId === 'dorm_hall' || state.dormLampFuelHours !== 72 || state.buffs.length > 0;
-      const show = state.unlockedHud.survival && inShelterArea;
-      buffHost.hidden = !show;
-      if (show) {
-        const html = renderBuffBarHtml(this.engine);
-        buffHost.hidden = html === '';
-        if (buffHost.dataset.sig !== html) {
-          buffHost.innerHTML = html;
-          buffHost.dataset.sig = html;
-        }
+      const html = state.unlockedHud.survival ? renderBuffBarHtml(this.engine, state) : '';
+      buffHost.hidden = !html;
+      if (buffHost.dataset.sig !== html) {
+        buffHost.innerHTML = html;
+        buffHost.dataset.sig = html;
       }
     }
     // 诺亚污染条：昏迷时展示在态度栏底部
     const ncHost = document.getElementById('noah-corruption-slot');
     if (ncHost) {
-      const html = state.npcs.noah?.status === 'coma' ? renderNoahCorruptionBarHtml(this.engine) : '';
+      const html = state.npcs.noah?.status === 'coma' ? renderNoahCorruptionBarHtml(this.engine, state) : '';
       if (ncHost.innerHTML !== html) ncHost.innerHTML = html;
     }
   }
@@ -1787,6 +1844,7 @@ export class App implements ModalHost {
     const hasObjItems = (document.getElementById('world-objectives')?.children.length ?? 0) > 0;
     this.setModuleVisible('objective', state.unlockedHud.objective && hasObjItems, newlyUnlocked.includes('objective'));
     this.setModuleVisible('environment', state.unlockedHud.environment, newlyUnlocked.includes('environment'), ['top-env', 'intel-section']);
+    this.setModuleVisible('environment', isClimateHudVisible(state), newlyUnlocked.includes('environment'), ['top-climate']);
     this.setModuleVisible('npc', state.unlockedHud.npc && !!document.querySelector('#npc-list')?.innerHTML, newlyUnlocked.includes('npc'));
     this.setModuleVisible('map', state.unlockedHud.map, newlyUnlocked.includes('map'));
     this.setModuleVisible('time', state.unlockedHud.time, newlyUnlocked.includes('time'), ['top-time']);
@@ -1858,9 +1916,10 @@ export class App implements ModalHost {
 
   private playModuleReveal(el: HTMLElement, module: string): void {
     // 模块所属侧（左/右/顶部）决定滑入方向，玩家能直观看到它从对应侧滑入
-    const side = module === 'objective' || module === 'npc' || module === 'map' || module === 'environment' && el.id !== 'top-env'
+    const topEnvironment = el.id === 'top-env' || el.id === 'top-climate';
+    const side = module === 'objective' || module === 'npc' || module === 'map' || module === 'environment' && !topEnvironment
       ? 'right'
-      : module === 'time' || module === 'environment' && el.id === 'top-env'
+      : module === 'time' || module === 'environment' && topEnvironment
         ? 'top'
         : el.closest('.left-col') || module === 'survival' || module === 'inventory' || module === 'vitals'
           ? 'left'
@@ -1944,6 +2003,7 @@ export class App implements ModalHost {
     const target = e.target as HTMLElement | null;
     const typingField = target && (target.tagName === 'TEXTAREA' || target.tagName === 'INPUT');
     if (typingField) return;
+    if ((e.key === 'Enter' || e.key === ' ') && target?.closest('button[data-climate-detail]')) return;
 
     if (e.key === 'Escape' && this.modalOverlay) {
       e.preventDefault();
@@ -2066,12 +2126,31 @@ export class App implements ModalHost {
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
   }
 
-  notify(text: string, isError = false): void {
+  private resetClimateDisplay(): void {
+    this.climateReminders.reset();
+    if (this.entityDetail?.isClimateOpen) this.entityDetail.close();
+    if (this.currentToast?.hasAttribute('data-climate-reminder')) this.clearToast();
+  }
+
+  private clearToast(): void {
+    if (this.toastTimer !== null) clearTimeout(this.toastTimer);
+    this.toastTimer = null;
+    this.currentToast?.remove();
+    this.currentToast = null;
+  }
+
+  notify(text: string, isError = false, climate = false): void {
+    this.clearToast();
     const toast = document.createElement('div');
     toast.className = 'paper-toast' + (isError ? ' is-error' : '');
+    if (climate) {
+      toast.setAttribute('data-climate-reminder', '');
+      toast.setAttribute('role', 'status');
+      if (!this.motionEnabled()) toast.style.animation = 'none';
+    }
     toast.textContent = text;
     document.body.appendChild(toast);
-    if (this.toastTimer) clearTimeout(this.toastTimer);
-    this.toastTimer = setTimeout(() => toast.remove(), 2400);
+    this.currentToast = toast;
+    this.toastTimer = setTimeout(() => this.clearToast(), 2400);
   }
 }

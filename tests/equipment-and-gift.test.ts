@@ -373,7 +373,7 @@ describe('存档版本 tag 与当前格式往返', () => {
     const env = JSON.parse(storage.getItem('save:manual_1')!) as SaveEnvelope & { state: Record<string, unknown> };
     expect(env.versionTag).toBe(SAVE_VERSION_TAG);
     expect(env.schemaVersion).toBe(CURRENT_SCHEMA_VERSION);
-    expect(env.schemaVersion).toBe(11);
+    expect(env.schemaVersion).toBe(12);
 
     const round = saves.load('manual_1');
     expect(round.equipment).toEqual(engine.store.getState().equipment);

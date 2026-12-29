@@ -6,6 +6,7 @@ import type { EffectDispatcher } from './EffectDispatcher';
 import { LAMP_SHELTER_BUFF_ID, isInLampShelterLocation } from './buffs';
 import { applyDailyAttitudeDecay, getAttitudeConfig } from './relationship/AttitudeSystem';
 import { getManaRegenPerMinute, isNoahBagEquipped } from './equipment';
+import { advanceClimate } from './climate';
 import {
   EXTRA_CONSUMPTION_BUFF_ID,
   MAGIC_SUPPORT_BUFF_ID,
@@ -40,7 +41,7 @@ export class WorldSimulation {
 
   hasLampShelter(state: GameState = this.store.getState()): boolean {
     if (state.locationId === 'exile_drain_room') {
-      return Boolean(state.player.flags.exile_anchor_lit || (state.inventory.anchor_lamp ?? 0) > 0);
+      return Boolean(state.player.flags.exile_anchor_lit || (state.inventory.anchor_lamp ?? 0) > 0 || (state.questItems?.anchor_lamp ?? 0) > 0);
     }
     return (
       isInLampShelterLocation(state.locationId) &&
@@ -150,6 +151,8 @@ export class WorldSimulation {
     if (minutes <= 0) return;
     this.syncLampBuffs();
     const s = this.store.getState();
+    const climate = advanceClimate(this.reg, s, minutes);
+    if (climate !== s.climate) this.store.mutate((st) => { st.climate = climate; });
     const manaBonus = getManaRegenPerMinute(this.reg, s) * minutes;
     if (this.hasLampShelter(s)) {
       const hours = minutes / 60;

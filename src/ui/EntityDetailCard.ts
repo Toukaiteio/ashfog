@@ -1,5 +1,6 @@
 import type { ContentRegistry } from '../core/Registry';
 import type { GameEngine } from '../core/GameEngine';
+import type { GameState } from '../core/types';
 import type { GlossaryEntry } from '../core/glossary';
 import { getUnlockedStages, resolveGlossaryNpcRuntime } from '../core/glossary';
 import type { RichTextToken } from '../core/text/richTextParser';
@@ -9,6 +10,7 @@ import { formatBuffRemainingShort, getBuffRemainingHours } from './hudExtras';
 import { handleAttitudeLockClick, renderAttitudeMeterHtml } from './attitudeView';
 import { renderInlineRichHtml } from './richInlineHtml';
 import { TOAST_SHARDS_SVG } from './icons';
+import { isClimateHudVisible, renderClimateDetailHtml } from './climateView';
 
 const LONG_PRESS_MS = 320;
 const HOVER_OPEN_MS = 260;
@@ -39,6 +41,9 @@ export class EntityDetailController {
   private cardEl: HTMLElement | null = null;
   private currentEntry: GlossaryEntry | null = null;
   private currentBuffId: string | null = null;
+  private currentClimate = false;
+  private currentRunId: string | null = null;
+  private currentStatusBarId: string | null = null;
   private currentAnchor: HTMLElement | null = null;
   private mode: OpenMode | null = null;
 
@@ -55,6 +60,7 @@ export class EntityDetailController {
     private readonly reg: ContentRegistry,
     private readonly getMotionEnabled: () => boolean,
     private readonly onOpenCodex?: (entryId: string) => void,
+    private readonly getPresentedState: () => GameState = () => engine.store.getState(),
   ) {
     this.canHover = typeof window !== 'undefined' && (window.matchMedia?.('(hover: hover)').matches ?? false);
     this.bindDocumentListeners();
@@ -79,26 +85,39 @@ export class EntityDetailController {
     document.addEventListener('scroll', this.onAnyScroll, true);
     window.addEventListener('resize', this.onWindowResize);
 
-    this.unsubStore = this.engine.store.subscribe(() => {
-      // 实时联动：卡片打开期间若 NPC 状态/Buff 剩余时间变化或锚点被移除，刷新或关闭
-      if ((!this.currentEntry && !this.currentBuffId) || !this.cardEl) return;
-      if (this.currentBuffId && this.currentAnchor && !this.currentAnchor.isConnected) {
-        const replacement = document.querySelector<HTMLElement>(`button.buff-tag[data-buff-id="${CSS.escape(this.currentBuffId)}"]`);
-        if (replacement) {
-          this.currentAnchor = replacement;
-        } else {
-          this.close();
-          return;
-        }
+    this.unsubStore = this.engine.store.subscribe(() => this.refreshPresentedState());
+  }
+
+  /** 演出步骤只切换呈现快照，不一定触发 Store 通知。 */
+  refreshPresentedState(): void {
+    if (!this.isOpen || (!this.currentEntry && !this.currentBuffId && !this.currentClimate)) return;
+    const state = this.getPresentedState();
+    if (state.runId !== this.currentRunId) {
+      this.close();
+      return;
+    }
+    if (this.currentClimate && !isClimateHudVisible(state)) {
+      this.close();
+      return;
+    }
+    if (this.currentAnchor && !this.currentAnchor.isConnected) {
+      const scope = this.currentStatusBarId ? document.getElementById(this.currentStatusBarId) : document;
+      if (this.currentClimate) {
+        // 换档会重建标签；恢复正常后将详情锚点移回天气按钮。
+        this.currentAnchor = scope?.querySelector<HTMLElement>('[data-climate-detail="status"]')
+          ?? document.querySelector<HTMLElement>('#top-climate[data-climate-detail]');
+      } else if (this.currentBuffId) {
+        this.currentAnchor = scope?.querySelector<HTMLElement>(`button.buff-tag[data-buff-id="${CSS.escape(this.currentBuffId)}"]`) ?? null;
       }
-      if (!this.currentAnchor?.isConnected) {
-        this.close();
-        return;
-      }
-      if (this.currentBuffId) this.renderBuffCardContent(this.currentAnchor, this.currentBuffId);
-      else if (this.currentEntry) this.renderCardContent(this.currentEntry);
-      this.positionCard(this.currentAnchor);
-    });
+    }
+    if (!this.currentAnchor?.isConnected || this.currentAnchor.closest('[hidden]')) {
+      this.close();
+      return;
+    }
+    if (this.currentClimate) this.renderClimateCardContent();
+    else if (this.currentBuffId) this.renderBuffCardContent(this.currentAnchor, this.currentBuffId);
+    else if (this.currentEntry) this.renderCardContent(this.currentEntry);
+    if (this.isOpen && this.currentAnchor) this.positionCard(this.currentAnchor);
   }
 
   dispose(): void {
@@ -136,10 +155,15 @@ export class EntityDetailController {
     this.mode = mode;
     this.currentEntry = entry;
     this.currentBuffId = null;
+    this.currentClimate = false;
+    this.currentRunId = this.getPresentedState().runId;
+    this.currentStatusBarId = null;
     this.currentAnchor = anchor;
     this.anchorPressVisual(anchor, false);
 
     const card = this.ensureCardElement();
+    delete card.dataset.buffId;
+    card.removeAttribute('aria-label');
     card.dataset.entityId = entry.id;
     card.dataset.entityType = entry.type;
     card.style.setProperty('--rt-accent', `var(--rt-color-${entry.type})`);
@@ -157,6 +181,9 @@ export class EntityDetailController {
     this.mode = null;
     this.currentEntry = null;
     this.currentBuffId = null;
+    this.currentClimate = false;
+    this.currentRunId = null;
+    this.currentStatusBarId = null;
     this.currentAnchor = null;
     if (this.cardEl) this.cardEl.hidden = true;
   }
@@ -197,7 +224,7 @@ export class EntityDetailController {
     const typeLabel = this.reg.t(`glossary.type.${entry.type}`);
     const description = this.reg.t(entry.baseDescriptionKey);
 
-    const state = this.engine.store.getState();
+    const state = this.getPresentedState();
     const stages = getUnlockedStages(entry, state.codex?.entries[entry.id]);
     const npcMeta = entry.linkedNpcId ? this.reg.npcs.tryGet(entry.linkedNpcId) : undefined;
     const npcInfo = resolveGlossaryNpcRuntime(entry, state, npcMeta);
@@ -252,10 +279,14 @@ export class EntityDetailController {
     this.mode = 'pinned';
     this.currentEntry = null;
     this.currentBuffId = buffId;
+    this.currentClimate = false;
+    this.currentRunId = this.getPresentedState().runId;
+    this.currentStatusBarId = anchor.closest<HTMLElement>('.buff-bar')?.id ?? null;
     this.currentAnchor = anchor;
     this.anchorPressVisual(anchor, false);
 
     const card = this.ensureCardElement();
+    card.removeAttribute('aria-label');
     card.dataset.buffId = buffId;
     delete card.dataset.entityId;
     card.dataset.entityType = 'buff';
@@ -264,6 +295,46 @@ export class EntityDetailController {
     card.dataset.openMode = 'pinned';
     this.renderBuffCardContent(anchor, buffId);
     this.positionCard(anchor);
+  }
+
+  /** 体温详情没有 Buff 编号、持续时间或图鉴操作。 */
+  openClimateFor(anchor: HTMLElement): void {
+    const state = this.getPresentedState();
+    if (!anchor.isConnected || !isClimateHudVisible(state)) return;
+    if (this.currentClimate && this.currentAnchor === anchor && this.isOpen) {
+      this.close();
+      return;
+    }
+    this.close();
+    this.mode = 'pinned';
+    this.currentClimate = true;
+    this.currentRunId = state.runId;
+    this.currentStatusBarId = anchor.closest<HTMLElement>('.buff-bar')?.id ?? null;
+    this.currentAnchor = anchor;
+
+    const card = this.ensureCardElement();
+    delete card.dataset.entityId;
+    delete card.dataset.buffId;
+    card.dataset.entityType = 'climate';
+    card.dataset.openMode = 'pinned';
+    card.setAttribute('aria-label', this.reg.t('climate.detail.title'));
+    card.style.setProperty('--rt-accent', 'var(--rt-color-loc)');
+    card.hidden = false;
+    this.renderClimateCardContent();
+    this.positionCard(anchor);
+  }
+
+  get isClimateOpen(): boolean {
+    return this.currentClimate && this.isOpen;
+  }
+
+  private renderClimateCardContent(): void {
+    const html = renderClimateDetailHtml(this.reg, this.getPresentedState());
+    if (!html) {
+      this.close();
+      return;
+    }
+    this.ensureCardElement().innerHTML = html;
   }
 
   get activeBuffId(): string | null {
@@ -275,7 +346,7 @@ export class EntityDetailController {
     const def = this.reg.buffs.tryGet(buffId);
     const card = this.ensureCardElement();
     if (!def) { this.close(); return; }
-    const hours = getBuffRemainingHours(this.engine, buffId);
+    const hours = getBuffRemainingHours(this.engine, buffId, this.getPresentedState());
     const timeLine = hours !== null
       ? `<div class="edc-live-status" data-field="buff-remaining">${escapeHtml(this.reg.t('buff.status.expires_label', { value: formatBuffRemainingShort(this.reg, hours).replace(/^剩余\s*/, '') }))}</div>`
       : `<div class="edc-live-status" data-field="buff-remaining">${escapeHtml(this.reg.t('buff.status.permanent'))}</div>`;

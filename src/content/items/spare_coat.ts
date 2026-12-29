@@ -15,6 +15,7 @@ const item: ItemDef = {
   durability: 70,
   maxDurability: 70,
   stats: { antiCorruptionRate: 0.08 },
+  clothing: { covers: ['torso'], insulation: 0.45 },
   tags: [],
 };
 

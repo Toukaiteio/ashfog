@@ -20,6 +20,7 @@ import type { EventBus } from '../EventBus';
 import type { EffectDispatcher } from '../EffectDispatcher';
 import type { RNG } from '../RNG';
 import { roundTo } from '../numeric';
+import { applyColdDamage } from '../climate';
 import { getTideInfo, isOutdoorNode } from '../exploration/tide';
 import { ARCHETYPE_SPELLS } from '../systems/config';
 import { effectiveSpellMpCost } from '../systems/deckEngineV2';
@@ -349,6 +350,7 @@ export class CombatController {
       else if (handAtk > 3) { minD = 8 + Math.floor(handAtk / 2); maxD = 11 + Math.floor(handAtk / 2); }
       let dmg = Math.round(this.rng.int(minD, maxD) * this.analysisMul(c.enemyId));
       if (c.staggered) dmg = Math.round(dmg * (1 + STAGGER_DAMAGE_BONUS));
+      dmg = applyColdDamage(s, dmg);
       const knockback = hasPolearm && c.distance === 'close' && !c.staggered;
       c.hp = Math.max(0, c.hp - dmg);
       roundLog.push(this.format('explore.combat.log_attack', { damage: dmg }));
@@ -406,6 +408,7 @@ export class CombatController {
       if (spellId === 'dispel_pulse') {
         let dmg = Math.round(this.rng.int(10, 14) * this.analysisMul(c.enemyId));
         if (c.staggered) dmg = Math.round(dmg * (1 + STAGGER_DAMAGE_BONUS));
+        dmg = applyColdDamage(s, dmg);
         if (c.intent?.kind === 'charge') {
           c.chargeProgress = 0;
           c.intent = this.rollIntent({ ...c, staggered: false });
@@ -429,6 +432,7 @@ export class CombatController {
         }
         dmg = Math.round(dmg * this.analysisMul(c.enemyId));
         if (c.staggered) dmg = Math.round(dmg * (1 + STAGGER_DAMAGE_BONUS));
+        dmg = applyColdDamage(s, dmg);
         c.hp = Math.max(0, c.hp - dmg);
         c.fogCounter = 0;
         roundLog.push(this.format('explore.combat.log_spell', { damage: dmg }));
