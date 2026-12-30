@@ -1,6 +1,16 @@
-import type { EventNode } from '../../core/types';
+import type { Condition, EventNode } from '../../core/types';
+import { AILIN_READY_TO_WAKE_FLAG } from '../../core/systems/ailinCare';
+import { AILIN_PREVIEW_STAGE } from '../../core/systems/ailinPreview';
 
 const P = 'dorm.dorm_hub';
+const noahCanCook: Condition = {
+  all: [
+    { hasFlag: 'noah_awake' },
+    { npcStatus: 'noah', equals: 'normal' },
+    { not: { npcRemoved: 'noah' } },
+    { npcAttitude: 'noah', op: 'gte', value: 60 },
+  ],
+};
 
 /**
  * 序章结束后的常驻自由探索宿舍节点（宿舍房间）。
@@ -254,8 +264,92 @@ const node: EventNode = {
       ],
     },
     {
+      id: 'hub_visit_ailin',
+      labelKey: 'ailin_wake.visit',
+      mapAction: { nodeId: 'dorm_304', labelKey: 'ailin_wake.map_visit' },
+      npcIds: ['lina', 'ailin'],
+      advancesStory: true,
+      condition: {
+        all: [
+          { hasFlag: 'lina_ailin_stage', equals: 'completed' },
+          { hasFlag: AILIN_READY_TO_WAKE_FLAG },
+          { npcStatus: 'ailin', equals: 'coma' },
+          { not: { npcRemoved: 'ailin' } },
+          { not: { npcRemoved: 'lina' } },
+          { hasFlag: AILIN_PREVIEW_STAGE, equals: false },
+        ],
+      },
+      echoLog: false,
+      hideEffectBadges: true,
+      effects: [
+        { type: 'setFlag', key: AILIN_PREVIEW_STAGE, value: 'visiting' },
+        {
+          type: 'emitLog',
+          style: 'narrative',
+          clearBefore: true,
+          conditionalKeys: [
+            { key: 'ailin_wake.knock' },
+            { key: 'ailin_wake.ask' },
+            { key: 'ailin_wake.reply' },
+            { key: 'ailin_wake.meal_noah', condition: noahCanCook },
+            { key: 'ailin_wake.meal_self', condition: { not: noahCanCook } },
+            { key: 'ailin_wake.rustle' },
+            { key: 'ailin_wake.awake' },
+            { key: 'ailin_wake.hug' },
+            { key: 'ailin_wake.respond' },
+            { key: 'ailin_wake.lina' },
+            { key: 'ailin_wake.glance' },
+          ],
+        },
+      ],
+    },
+    {
+      id: 'hub_return_from_304',
+      labelKey: 'ailin_wake.leave',
+      mapAction: { nodeId: 'dorm_hub', labelKey: 'ailin_wake.map_leave' },
+      condition: { hasFlag: AILIN_PREVIEW_STAGE, equals: 'visiting' },
+      advancesStory: true,
+      echoLog: false,
+      hideEffectBadges: true,
+      effects: [
+        { type: 'emitLog', style: 'narrative', keys: ['ailin_wake.goodbye', 'ailin_wake.thanks', 'ailin_wake.close'] },
+      ],
+      afterTextEffects: [
+        { type: 'setFlag', key: AILIN_PREVIEW_STAGE, value: 'returned' },
+        { type: 'setNpcStatus', npcId: 'ailin', status: 'normal' },
+        { type: 'setFlag', key: AILIN_READY_TO_WAKE_FLAG, value: false },
+        { type: 'setFlag', key: 'noah_helping_ailin', value: false },
+      ],
+    },
+    {
+      id: 'hub_ask_ailin_fog',
+      labelKey: 'ai_ailin.ask_where',
+      npcId: 'ailin',
+      condition: { hasFlag: AILIN_PREVIEW_STAGE, equals: 'guests' },
+      advancesStory: true,
+      echoLog: false,
+      hideEffectBadges: true,
+      effects: [
+        {
+          type: 'emitLog',
+          style: 'narrative',
+          keys: [
+            'ai_ailin.account.route', 'ai_ailin.account.lamp', 'ai_ailin.account.gesture',
+            'ai_ailin.account.fog', 'ai_ailin.account.noah', 'ai_ailin.account.speech',
+            'ai_ailin.account.recall', 'ai_ailin.account.blast', 'ai_ailin.account.timing',
+          ],
+        },
+      ],
+      afterTextEffects: [{ type: 'setFlag', key: AILIN_PREVIEW_STAGE, value: 'heard' }],
+    },
+    {
       id: 'hub_help_ailin_self',
       labelKey: 'npc.ailin_care.c_help_self',
+      mapAction: {
+        nodeId: 'dorm_304',
+        labelKey: 'ailin_wake.map_care',
+        condition: { hasFlag: AILIN_PREVIEW_STAGE, equals: false },
+      },
       npcId: 'lina',
       condition: {
         all: [

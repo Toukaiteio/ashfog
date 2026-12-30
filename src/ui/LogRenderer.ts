@@ -212,6 +212,7 @@ export class LogRenderer {
     private readonly callbacks?: {
       onSettled?: () => void;
       onEntryStart?: () => void;
+      decorateEntry?: (el: HTMLElement, entry: LogEntry) => void;
       onScroll?: () => void;
     },
     private readonly richContext?: RichTokenRenderContext,
@@ -244,7 +245,11 @@ export class LogRenderer {
     }
   }
 
-  reset(log: readonly LogEntry[], replay = false): void {
+  get activeKey(): string | undefined {
+    return this.active?.entry.key;
+  }
+
+  reset(log: readonly LogEntry[], replay = false, historyKeep = SCENE_HISTORY_KEEP): void {
     this.clearScheduler();
     this.container.innerHTML = '';
     this.queue = [];
@@ -254,7 +259,7 @@ export class LogRenderer {
 
     if (!replay || log.length === 0) {
       // 只归档跨场景历史，当前场景正文完整保留在滚动区内可随时回看
-      const initial = log.slice(-SCENE_HISTORY_KEEP);
+      const initial = log.slice(-historyKeep);
       for (const entry of initial) {
         const item = this.createItem(entry, true);
         this.queue.push(item);
@@ -663,6 +668,7 @@ export class LogRenderer {
     el.className = `log-entry style-${entry.style}${entry.beatStart ? ' is-beat-start' : ''}`;
     el.dataset.logKey = entry.key;
     el.dataset.logSeq = String(entry.seq);
+    this.callbacks?.decorateEntry?.(el, entry);
     const span = document.createElement('span');
     span.className = 'log-body';
     el.appendChild(span);

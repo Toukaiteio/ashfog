@@ -275,6 +275,7 @@ describe('核心战斗演出记录（同步结算）', () => {
     engine.store.mutate((s) => {
       s.stats.hp = 2;
       s.combat!.intent = { kind: 'attack', label: '固定致命攻击', damage: 20, corruption: 0 };
+      s.player.flags.spell_radiant_ward = true;
       s.archetypeSlots.actives = ['radiant_ward', ''];
     });
     const seen = watchPresentation(engine);
@@ -300,6 +301,7 @@ describe('核心战斗演出记录（同步结算）', () => {
     const { engine } = makeEngine();
     const next = startCombat(engine);
     engine.store.mutate((s) => {
+      s.player.flags.spell_radiant_ward = true;
       s.archetypeSlots.actives = ['radiant_ward', ''];
       s.stats.corruption = 10;
       s.combat!.intent = { kind: 'attack', label: '固定攻击预告', damage: 7, corruption: 2 };
@@ -402,6 +404,7 @@ describe('核心战斗演出记录（同步结算）', () => {
     const { engine, reg } = makeEngine();
     startCombat(engine);
     engine.store.mutate((s) => {
+      s.player.flags.spell_dispel_pulse = true;
       s.archetypeSlots.actives = ['dispel_pulse', ''];
       s.combat!.distance = 'far';
       s.combat!.poise = 1;

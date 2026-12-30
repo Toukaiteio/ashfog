@@ -59,6 +59,11 @@ export function getWeather(seed: number, time: number): WeatherKind {
 export function getThermalExposure(state: GameState): ThermalExposure {
   switch (state.locationId) {
     case 'region_rooftop':
+    case 'campus_boulevard':
+    case 'campus_fountain':
+    case 'oran_south_gate':
+    case 'campus_sports_field':
+    case 'central_plaza':
     case 'world.fog_ruins':
     case 'world.watchtower':
       return 'outdoor';

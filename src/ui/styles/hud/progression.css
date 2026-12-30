@@ -1,0 +1,122 @@
+/* 属性栏与整备共用行式术式表。列宽始终由宿主决定。 */
+.rpg-progress,
+.rpg-loadout {
+  --rpg-rule: 1px solid rgba(213, 219, 224, 0.15);
+  min-width: 0;
+  max-width: 100%;
+  color: var(--text-main);
+  font-size: 12px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.rpg-progress {
+  grid-column: 1 / -1;
+  margin-top: 10px;
+  border-top: var(--rpg-rule);
+}
+
+.rpg-progress > summary,
+.rpg-heading {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  padding: 7px 0;
+}
+
+.rpg-progress > summary {
+  cursor: pointer;
+  list-style: none;
+}
+
+.rpg-progress > summary::-webkit-details-marker { display: none; }
+.rpg-progress > summary::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  align-self: center;
+  border-right: 1px solid currentColor;
+  border-bottom: 1px solid currentColor;
+  transform: rotate(-45deg);
+}
+.rpg-progress[open] > summary::before { transform: rotate(45deg); }
+.rpg-progress [data-rpg-points],
+.rpg-heading > span:last-child { margin-left: auto; }
+.rpg-heading { border-top: var(--rpg-rule); }
+.rpg-heading > span:last-child,
+.rpg-note { font-size: 11px; color: #a1abb4; }
+
+.rpg-attribute,
+.rpg-spell:not([hidden]) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 3px 8px;
+  align-items: center;
+  padding: 5px 0;
+}
+.rpg-attribute { grid-template-columns: auto minmax(0, 1fr) auto; }
+.rpg-spell[hidden] { display: none; }
+.rpg-spell + .rpg-spell { border-top: var(--rpg-rule); }
+.rpg-description { grid-column: 1 / -1; }
+.rpg-slot-controls { display: flex; gap: 5px; }
+.rpg-progress button,
+.rpg-loadout button {
+  min-height: 28px;
+  min-width: 32px;
+  padding: 3px 5px;
+  color: #aab4bc;
+  font-size: 12px;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--text-dim);
+  border-radius: 0;
+}
+.rpg-loadout button[aria-pressed='true'] {
+  color: #e6edf3;
+  font-weight: 600;
+  border-bottom-color: currentColor;
+}
+.rpg-progress button[aria-disabled='true'],
+.rpg-loadout button:disabled { color: var(--text-sub); cursor: default; }
+.rpg-progress button[aria-disabled='false']:hover,
+.rpg-loadout button:enabled:hover { color: #e6edf3; border-bottom-color: currentColor; }
+.rpg-progress summary:focus-visible,
+.rpg-progress button:focus-visible,
+.rpg-loadout button:focus-visible { outline: 1px solid #aab4bc; outline-offset: 1px; }
+.rpg-loadout [data-life-spells]:not(:empty) { border-top: var(--rpg-rule); padding: 6px 0; }
+[data-craft-loadout] .rpg-loadout { font-size: 14px; }
+[data-craft-loadout] .rpg-spell { padding: 10px 0; }
+[data-craft-loadout] .rpg-note { font-size: 12px; }
+
+/* 两个已装配主动术式都能在常规战斗中直接操作。 */
+.combat-cards[data-spells] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 0;
+  border-block: 1px solid rgba(213, 219, 224, 0.15);
+}
+.combat-cards[data-spells] .combat-card {
+  flex: 1 1 108px;
+  min-width: 0;
+  padding: 7px 6px;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  overflow-wrap: anywhere;
+}
+.combat-cards[data-spells] .combat-card[hidden] { display: none; }
+.combat-cards[data-spells] .combat-card:hover:enabled .combat-card-title { text-decoration: underline; }
+.combat-cards[data-spells] .combat-card-effect.is-risky { color: #cf928d; }
+.combat-cards[data-spells] .combat-card-tag:not(.is-interrupt, .is-knockback, .is-parry) { color: #a1abb4; }
+
+@media (pointer: coarse) {
+  .rpg-progress > summary,
+  .rpg-progress button,
+  .rpg-loadout button { min-height: 40px; }
+  .rpg-progress > summary { align-items: center; }
+  .rpg-progress button,
+  .rpg-loadout button { min-width: 40px; }
+}

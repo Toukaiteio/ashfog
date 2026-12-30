@@ -6,6 +6,9 @@ const node: EventNode = {
   id: 'awaken_retreat_dorm',
   titleKey: `${P}.title`,
   phase: 'world',
+  mapRegion: 'oran_campus',
+  mapNodeId: 'teaching_corridor',
+  mapEffect: 'ashfog',
   bodyLogStyle: 'narrative',
   textKeys: [`${P}.p1`, `${P}.p2`, `${P}.p3`],
   textVariants: [

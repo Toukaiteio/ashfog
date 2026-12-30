@@ -48,5 +48,5 @@ export const LAMP_SHELTER_NODE_IDS = new Set(['dorm_hub', 'dorm_hall']);
 
 export function isInLampShelterLocation(locationId: string): boolean {
   if (LAMP_SHELTER_NODE_IDS.has(locationId) || locationId === 'exile_drain_room') return true;
-  return locationId.startsWith('region_') && !['region_shed_yard', 'region_clinic_wing', 'region_bleachers'].includes(locationId);
+  return ['region_water_room', 'region_corridor_dorm', 'region_keeper_room', 'region_boiler_room', 'region_study_room'].includes(locationId);
 }

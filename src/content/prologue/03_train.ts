@@ -5,6 +5,7 @@ const node: EventNode = {
   id: 'prologue_train',
   titleKey: 'prologue.node.prologue_train.title',
   phase: 'prologue',
+  hideWorldMap: true,
   world: {
     locationKey: 'prologue.node.prologue_train.title',
     env: [],

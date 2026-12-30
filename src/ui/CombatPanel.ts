@@ -1,5 +1,5 @@
 import type { GameEngine } from '../core/GameEngine';
-import { COMBAT_SPELLS } from '../core/combat';
+import { combatAttack, combatSpells, defendedDamage } from '../core/combat';
 import type { CombatIntent, CombatPresentationStep, CombatState } from '../core/combat';
 import { analysisLevel } from '../core/systems/npcEco';
 import type { Command } from '../core/types';
@@ -80,9 +80,10 @@ export class CombatPanel {
           <button type="button" class="combat-card is-attack" data-combat-action="attack">
             <span class="combat-card-title"></span><span class="combat-card-effect"></span><span class="combat-card-tag"></span>
           </button>
-          <button type="button" class="combat-card is-spell" data-combat-action="spell">
-            <span class="combat-card-title"></span><span class="combat-card-effect"></span><span class="combat-card-tag"></span>
-          </button>
+          ${[0, 1].map((index) => `
+            <button type="button" class="combat-card is-spell" data-combat-action="spell" data-spell-index="${index}" hidden>
+              <span class="combat-card-title"></span><span class="combat-card-effect"></span><span class="combat-card-tag"></span>
+            </button>`).join('')}
           <button type="button" class="combat-card is-defend" data-combat-action="defend">
             <span class="combat-card-title"></span><span class="combat-card-effect"></span><span class="combat-card-tag"></span>
           </button>
@@ -141,8 +142,8 @@ export class CombatPanel {
     const action = button.dataset.combatAction;
     if (action === 'attack' || action === 'defend' || action === 'retreat') {
       command = { type: 'COMBAT_ACTION', action };
-    } else if (action === 'spell') {
-      command = { type: 'COMBAT_ACTION', action: 'spell', spellId: COMBAT_SPELLS.glimmer_bolt.id };
+    } else if (action === 'spell' && button.dataset.spellId) {
+      command = { type: 'COMBAT_ACTION', action: 'spell', spellId: button.dataset.spellId };
     } else if (button.dataset.useItem) {
       command = { type: 'COMBAT_ACTION', action: 'item', itemId: button.dataset.useItem };
     } else if (button.dataset.support === 'mana' || button.dataset.support === 'distract') {
@@ -264,15 +265,17 @@ export class CombatPanel {
     if (el) el.style.width = `${Math.max(0, Math.min(100, value))}%`;
   }
 
-  private renderIntent(intent: CombatIntent | null): void {
+  private renderIntent(intent: CombatIntent | null, analysis: number): void {
     this.setHidden('.combat-intent', !intent);
     if (!intent) return;
     const reg = this.engine.reg;
     const box = this.root?.querySelector<HTMLElement>('.combat-intent');
     if (box) box.className = `combat-intent is-${intent.kind}`;
+    const damage = defendedDamage(this.playback.getState(), intent.damage ?? 0);
     let hint: string;
-    if (intent.kind === 'attack') hint = reg.t('explore.combat.intent_attack_hint', { damage: intent.damage ?? 0 });
-    else if (intent.kind === 'charge') hint = reg.t('explore.combat.intent_charge_hint', { damage: intent.damage ?? 0 });
+    if (analysis < 2 && (intent.kind === 'attack' || intent.kind === 'charge')) hint = reg.t('explore.combat.unknown_damage');
+    else if (intent.kind === 'attack') hint = reg.t('explore.combat.intent_attack_hint', { damage });
+    else if (intent.kind === 'charge') hint = reg.t('explore.combat.intent_charge_hint', { damage });
     else if (intent.kind === 'approach') hint = reg.t('explore.combat.intent_approach_hint');
     else hint = reg.t('explore.combat.intent_staggered_hint');
     this.setFragment('.combat-intent-icon', ICONS[INTENT_ICON[intent.kind]]);
@@ -307,8 +310,8 @@ export class CombatPanel {
     const sequence = this.playback.sequence;
     const sameEncounter = sequence?.before.combat.enemyId === c.enemyId;
     const actionState = busy && sameEncounter && sequence ? sequence.before.combat : c;
-    const spell = COMBAT_SPELLS.glimmer_bolt;
-    const hasBolt = (s.learnedSpells ?? []).includes(spell.id);
+    const spells = combatSpells(s, c);
+    const { damage, knockback } = combatAttack(s, c, reg);
     const aether = s.stats.aether ?? 0;
     const hp = s.stats.hp ?? 0;
     const noahCompanion = actionState.noahSupportCooldown >= 0;
@@ -316,19 +319,18 @@ export class CombatPanel {
     if (!supportReady && this.subMenu === 'support') this.subMenu = 'none';
     const coverVisible = noahCompanion && actionState.intent?.kind === 'charge';
     const coatBroken = Boolean(s.equipment?.outerwear && s.equipment.outerwear.durability <= 25);
-    const knockback = s.equipment?.hand?.itemId === 'wooden_stick' && c.distance === 'close';
-    const spellRisky = c.distance === 'close' && !c.staggered;
-    const spellCanInterrupt = c.intent?.kind === 'charge' && c.fogCreature;
+    this.root.querySelector<HTMLElement>('.combat-cards')!.dataset.spells = String(spells.length);
 
     this.root.setAttribute('aria-busy', String(busy));
+    const analysis = analysisLevel(s.enemyAnalysis[c.enemyId]);
     this.setText('.combat-enemy-name', reg.t(c.nameKey));
-    this.setText('.combat-enemy-hp', `${c.hp} / ${c.maxHp}`);
+    this.setText('.combat-enemy-hp', analysis >= 1 ? `${c.hp} / ${c.maxHp}` : '??');
     this.setFragment('[data-combat-traits]', c.traitKeys.map((key) => `<span class="combat-trait">${escapeHtml(reg.t(key))}</span>`).join(''));
     const pct = c.maxHp > 0 ? (c.hp / c.maxHp) * 100 : 0;
     this.setWidth('.combat-hp-fill', pct);
     this.setWidth('.combat-hp-ghost', pct);
-    this.setFragment('[data-combat-poise]', this.poiseHtml(c));
-    this.renderIntent(c.intent);
+    this.setFragment('[data-combat-poise]', analysis >= 1 ? this.poiseHtml(c) : escapeHtml(reg.t('explore.combat.unknown_poise')));
+    this.renderIntent(c.intent, analysis);
     const distance = this.root.querySelector<HTMLElement>('[data-combat-distance]');
     if (distance) distance.className = `combat-situation-item is-${c.distance}`;
     this.setText('[data-combat-distance-label]', reg.t(c.distance === 'far' ? 'explore.combat.distance_far' : 'explore.combat.distance_close'));
@@ -359,15 +361,30 @@ export class CombatPanel {
     this.setText('.combat-noah-row', supportReady ? reg.t('explore.combat.noah_ready') : reg.t('explore.combat.noah_cooldown', { rounds: c.noahSupportCooldown }));
 
     this.setText('.is-attack .combat-card-title', reg.t('explore.combat.attack'));
-    this.setText('.is-attack .combat-card-effect', reg.t('explore.combat.attack_effect', { min: 8, max: 11 }));
+    this.setText('.is-attack .combat-card-effect', reg.t('explore.combat.attack_effect', { min: damage.min, max: damage.max }));
     this.setText('.is-attack .combat-card-tag', reg.t(knockback ? 'explore.combat.attack_knockback' : 'explore.combat.attack_cost'));
     this.root.querySelector('.is-attack .combat-card-tag')?.classList.toggle('is-knockback', knockback);
-    this.setText('.is-spell .combat-card-title', reg.t('explore.combat.spell'));
-    this.setText('.is-spell .combat-card-effect', reg.t('explore.combat.spell_effect', { min: spell.minDamage, max: spell.maxDamage }));
-    this.setText('.is-spell .combat-card-tag', spellRisky ? reg.t('explore.combat.spell_risky') : spellCanInterrupt ? reg.t('explore.combat.spell_interrupt') : reg.t('explore.combat.spell_cost_line', { cost: spell.manaCost }));
-    const spellTag = this.root.querySelector('.is-spell .combat-card-tag');
-    spellTag?.classList.toggle('is-risky', spellRisky);
-    spellTag?.classList.toggle('is-interrupt', spellCanInterrupt);
+    this.root.querySelectorAll<HTMLButtonElement>('[data-spell-index]').forEach((button, index) => {
+      const spell = spells[index];
+      button.hidden = !spell;
+      if (!spell) {
+        delete button.dataset.spellId;
+        return;
+      }
+      button.dataset.spellId = spell.id;
+      const selector = `[data-spell-index="${index}"]`;
+      this.setText(`${selector} .combat-card-title`, spell.name);
+      const effect = spell.damage
+        ? reg.t('explore.combat.spell_effect', { min: spell.damage.min, max: spell.damage.max })
+        : reg.t(spell.risky ? 'explore.combat.spell_risky' : 'explore.combat.ward');
+      this.setText(`${selector} .combat-card-effect`, effect);
+      const hints = [reg.t(spell.disabled ? 'explore.combat.mp_short' : 'explore.combat.mp_use', { cost: spell.cost })];
+      if (spell.interrupts && !spell.disabled) hints.push(reg.t('explore.combat.spell_interrupt'));
+      if (spell.poiseLoss) hints.push(reg.t('explore.combat.poise_loss', { value: spell.poiseLoss }));
+      this.setText(`${selector} .combat-card-tag`, hints.join(' · '));
+      button.querySelector('.combat-card-effect')?.classList.toggle('is-risky', spell.risky);
+      button.querySelector('.combat-card-tag')?.classList.toggle('is-interrupt', spell.interrupts && !spell.disabled);
+    });
     this.setText('.is-defend .combat-card-title', reg.t('explore.combat.defend'));
     this.setText('.is-defend .combat-card-effect', reg.t('explore.combat.defend_effect'));
     this.setText('.is-defend .combat-card-tag', c.intent?.kind === 'attack' ? reg.t('explore.combat.defend_parry') : '');
@@ -393,9 +410,10 @@ export class CombatPanel {
       .map(([id, count]) => `<button type="button" class="combat-sub-btn" data-use-item="${escapeHtml(id)}"><span>${escapeHtml(reg.t(reg.items.get(id).nameKey))} ×${count}</span><span class="combat-sub-meta">${escapeHtml(reg.t('explore.combat.use_item'))}</span></button>`)
       .join('');
     this.setFragment('[data-submenu="item"]', itemHtml);
-    this.root.querySelectorAll<HTMLButtonElement>('button').forEach((button) => { button.disabled = busy; });
-    const spellButton = this.root.querySelector<HTMLButtonElement>('[data-combat-action="spell"]');
-    if (spellButton) spellButton.disabled = busy || !hasBolt || aether < spell.manaCost;
+    this.root.querySelectorAll<HTMLButtonElement>('button').forEach((button) => {
+      const index = button.dataset.spellIndex;
+      button.disabled = busy || (index !== undefined && (spells[Number(index)]?.disabled ?? true));
+    });
     const supportButton = this.root.querySelector<HTMLButtonElement>('[data-open-support]');
     if (supportButton) supportButton.disabled = busy || (!supportReady && this.subMenu !== 'support');
     this.root.querySelectorAll<HTMLButtonElement>('[data-support]').forEach((button) => { button.disabled = busy || !supportReady; });

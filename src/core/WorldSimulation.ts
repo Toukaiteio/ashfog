@@ -7,6 +7,8 @@ import { LAMP_SHELTER_BUFF_ID, isInLampShelterLocation } from './buffs';
 import { applyDailyAttitudeDecay, getAttitudeConfig } from './relationship/AttitudeSystem';
 import { getManaRegenPerMinute, isNoahBagEquipped } from './equipment';
 import { advanceClimate } from './climate';
+import { protectedSite } from './systems/campus';
+import { manaRegenBonus } from './systems/progression';
 import {
   EXTRA_CONSUMPTION_BUFF_ID,
   MAGIC_SUPPORT_BUFF_ID,
@@ -43,10 +45,7 @@ export class WorldSimulation {
     if (state.locationId === 'exile_drain_room') {
       return Boolean(state.player.flags.exile_anchor_lit || (state.inventory.anchor_lamp ?? 0) > 0 || (state.questItems?.anchor_lamp ?? 0) > 0);
     }
-    return (
-      isInLampShelterLocation(state.locationId) &&
-      state.dormLampFuelHours > 0
-    );
+    return protectedSite(state) || (isInLampShelterLocation(state.locationId) && state.dormLampFuelHours > 0);
   }
 
   /** 每日跨天结算：仅对存活且当前阶段 dailyDecay>0 的 NPC 执行自然衰减，绝不降阶 */
@@ -153,14 +152,15 @@ export class WorldSimulation {
     const s = this.store.getState();
     const climate = advanceClimate(this.reg, s, minutes);
     if (climate !== s.climate) this.store.mutate((st) => { st.climate = climate; });
-    const manaBonus = getManaRegenPerMinute(this.reg, s) * minutes;
+    const manaBonus = (getManaRegenPerMinute(this.reg, s) + manaRegenBonus(s)) * minutes;
     if (this.hasLampShelter(s)) {
       const hours = minutes / 60;
-      // 续航扣减（精确累计小数小时，避免出现 71.999h）
-      this.store.mutate((st) => {
-        st.dormLampFuelHours = Math.max(0, Math.round((st.dormLampFuelHours - hours) * 1000) / 1000);
-      });
-      this.bus.emit('LAMP_FUEL_CHANGED', { hours: this.store.getState().dormLampFuelHours });
+      if (!protectedSite(s) && s.locationId !== 'exile_drain_room') {
+        this.store.mutate((st) => {
+          st.dormLampFuelHours = Math.max(0, Math.round((st.dormLampFuelHours - hours) * 1000) / 1000);
+        });
+        this.bus.emit('LAMP_FUEL_CHANGED', { hours: this.store.getState().dormLampFuelHours });
+      }
 
       // 主角灰雾污染自然下降（守夜档位调节：亮灯全速 / 微光折中 / 熄灯减半；休息本身不再附加污染惩罚）
       const vigil = s.vigilLight ?? 'lit';
@@ -184,7 +184,7 @@ export class WorldSimulation {
         this.effects.dispatch([{ type: 'modifyStat', target: 'corruption', delta: -Math.max(1, Math.round(hours)) }]);
       }
       // 宿舍内昏迷诺亚按每小时 -2 恢复（营养不足时放缓 30%）
-      if (s.npcs.noah?.status === 'coma') {
+      if (s.npcs.noah?.status === 'coma' && (s.dormLampFuelHours > 0 || s.player.flags.campus_restored)) {
         const nutTier = nutrition < 40 ? 0.7 : 1;
         this.modifyNoahCorruption(-LAMP_CORRUPTION_RECOVER_PER_HOUR * hours * nutTier);
       }

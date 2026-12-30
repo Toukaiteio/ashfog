@@ -10,28 +10,18 @@ import type { ModalHost } from './Modals';
 import { escapeHtml } from './Modals';
 import { openPortableCraftModal } from './PortableCraftModal';
 
-/** 顶部现状条（流亡石室展示） */
+/** 地点指引不再由旧撤离进度或倒计时决定。 */
 export function hallStatusLine(engine: GameEngine): string {
   const s = engine.store.getState();
-  const step = s.evacStep ?? 0;
-  if (s.locationId === 'exile_drain_room') {
-    return '这里目前的灰雾还算稀薄，预计还能停留几天';
+  if (s.locationId === 'exile_drain_room') return engine.reg.t('expansion.exile.map_hint');
+  const flags = s.player.flags;
+  if (flags.campus_frost && !flags.campus_restored && !flags.exile_started) {
+    return engine.reg.t('expansion.hall.frost_hint');
   }
-  if (step >= 1 && step <= 7) {
-    const fever = step === 1 && !s.player.flags.evac_omen_2_dealt;
-    if (fever) return '楼里还留着 34 个人 · 有人突然开始发烧，二楼东侧拉起来隔离带';
-    return `楼里还留着 ${step >= 4 ? 31 : 34} 个人 · ${step >= 3 ? '今晚之前全体从后门出发，各回屋收拾东西' : '公告栏前聚了不少人，都在看撤离路线'}`;
-  }
-  const day = Math.floor(s.time / 1440) + 1;
-  if (day <= 3) {
-    return '楼里还留着 34 个人 · 水房现在改成了限时放水';
-  }
-  return '楼里还留着 31 个人 · 刚才阵眼晃了一下，楼道里的灯暗了一半';
+  return engine.reg.t('expansion.guidance');
 }
 
-/**
- * 流亡石室 守夜与照护面板（宿舍房间与宿舍楼大厅不显示任何额外组件）
- */
+/** 仅保留旧驻地存档的守夜和照护。正常石室调查使用地点自己的选项。 */
 export class HallCommunityView {
   private root: HTMLElement | null = null;
   private lastSig = '';
@@ -60,12 +50,10 @@ export class HallCommunityView {
     this.lastSig = '';
   }
 
-  /** 仅在流亡石室展示；宿舍房间与宿舍楼大厅只保留正文与选项 */
   shouldShow(): boolean {
     const s = this.engine.store.getState();
-    if (s.phase !== 'world' || s.combat) return false;
-    if (s.exploreDeckV2 && s.exploreDeckV2.mode === 'region') return false;
-    return s.locationId === 'exile_drain_room';
+    return s.phase === 'world' && !s.combat && !s.exploreDeckV2 && !s.pendingChoiceText &&
+      s.locationId === 'exile_drain_room' && s.player.flags.evac_run_done === true;
   }
 
   render(): void {
@@ -79,15 +67,8 @@ export class HallCommunityView {
     this.root.hidden = false;
     refreshNpcDynamic(this.engine);
     const s = this.engine.store.getState();
-    const loc = s.locationId;
-    const step = s.evacStep ?? 0;
     const sig = JSON.stringify([
-      loc,
-      step,
       s.time,
-      s.evacBriefDone,
-      s.player.flags.evac_brief_acked,
-      s.player.flags.exile_anchor_lit,
       s.npcs.noah?.status,
       s.npcs.noah?.permanentlyRemoved,
       s.player.flags.noah_permanently_removed,
@@ -108,29 +89,14 @@ export class HallCommunityView {
     if (sig === this.lastSig) return;
     this.lastSig = sig;
 
-    const isExile = loc === 'exile_drain_room';
-    const parts: string[] = [];
-
-    if (isExile) {
-      parts.push(`<div class="hc-status-bar is-exile">${escapeHtml(hallStatusLine(this.engine))}</div>`);
-    }
-
-    // 流亡期据点入口
-    if (isExile) {
-      const anchorOn = Boolean(s.player.flags.exile_anchor_lit);
-      parts.push(`<div class="hc-exile-block">
-        <div class="hc-exile-desc">便携式微型锚灯：${anchorOn ? '已由微光校准，正在撑开低雾死角' : '尚未校准'}</div>
-        <div class="hc-evac-banner-actions">
-          <button type="button" class="hc-btn is-safe" data-hc-act="go_drain_survey">沿低雾死角出门探索</button>
-          <button type="button" class="hc-btn" data-hc-act="open_craft">制作</button>
-          <button type="button" class="hc-btn" data-hc-act="try_find_allies">外出寻找失散的老师和同学</button>
-        </div>
-      </div>`);
-      parts.push(this.vigilHtml());
-      parts.push(this.noahCareHtml());
-    }
-
-    this.root.innerHTML = parts.join('');
+    this.root.innerHTML = `
+      <div class="hc-status-bar">${escapeHtml(hallStatusLine(this.engine))}</div>
+      <div class="hc-care-actions">
+        <button type="button" class="hc-btn is-safe" data-hc-act="back_boiler">返回供暖炉房</button>
+        <button type="button" class="hc-btn" data-hc-act="open_craft">制作</button>
+      </div>
+      ${this.vigilHtml()}
+      ${this.noahCareHtml()}`;
     this.bind();
   }
 
@@ -155,6 +121,7 @@ export class HallCommunityView {
     const s = this.engine.store.getState();
     const noah = s.npcs.noah;
     if (!noah || noah.permanentlyRemoved || s.player.flags.noah_permanently_removed) return '';
+    if (noah.status !== 'normal' && noah.status !== 'coma') return '';
     const day = Math.floor(s.time / 1440) + 1;
     const coma = noah.status === 'coma';
     if (coma) {
@@ -165,7 +132,6 @@ export class HallCommunityView {
         <div class="hc-care-actions">
           <button type="button" class="hc-btn" data-care="wipe" ${canWipe ? '' : 'disabled'}>擦拭降温</button>
           <button type="button" class="hc-btn" data-care="feed_warm" ${(s.inventory.warm_milk ?? 0) > 0 ? '' : 'disabled'}>喂温热牛奶</button>
-          ${(s.noahCorruption ?? 0) >= 75 ? `<button type="button" class="hc-btn is-warm" data-care="urgent_fever">处理高热</button>` : ''}
         </div>
       </div>`;
     }
@@ -195,9 +161,7 @@ export class HallCommunityView {
     root.querySelectorAll<HTMLButtonElement>('[data-care]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const kind = btn.dataset.care!;
-        if (kind === 'urgent_fever') {
-          this.openUrgentFeverModal();
-        } else if (kind === 'gift_trinket') {
+        if (kind === 'gift_trinket') {
           const item = ['souvenir_mint', 'souvenir_bookmark', 'souvenir_badge'].find((t) => (this.engine.store.getState().inventory[t] ?? 0) > 0)!;
           careNoahAction(this.engine, 'gift_trinket', item);
         } else {
@@ -207,36 +171,11 @@ export class HallCommunityView {
         this.render();
       });
     });
-    root.querySelectorAll<HTMLButtonElement>('[data-hc-act]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const act = btn.dataset.hcAct!;
-        if (act === 'open_craft') openPortableCraftModal(this.host, this.engine);
-        else if (act === 'go_drain_survey') {
-          this.engine.store.mutate((st) => {
-            if (st.exploreDeckV2 && st.exploreDeckV2.regionId === 'drain_stone_room') st.exploreDeckV2 = null;
-          });
-          this.engine.deckEngineV2.enterRegion('drain_stone_room');
-        } else if (act === 'try_find_allies') {
-          this.engine.deckEngineV2.enterRegion('drain_stone_room');
-        }
-        this.lastSig = '';
-        this.render();
-      });
+    root.querySelector('[data-hc-act="open_craft"]')?.addEventListener('click', () => {
+      openPortableCraftModal(this.host, this.engine);
     });
-  }
-
-  private openUrgentFeverModal(): void {
-    this.engine.deckEngineV2.openFootholdDeck();
-    this.engine.store.mutate((st) => {
-      if (st.exploreDeckV2) {
-        st.exploreDeckV2.queue = [];
-        st.exploreDeckV2.total = 1;
-        st.exploreDeckV2.done = 0;
-        st.exploreDeckV2.currentCardId = 'foothold_noah_critical';
-        st.exploreDeckV2.resultText = null;
-      }
+    root.querySelector('[data-hc-act="back_boiler"]')?.addEventListener('click', () => {
+      this.engine.dispatch({ type: 'WORLD_MAP_PATH_TRAVEL', targetNodeId: 'region_boiler_room' });
     });
-    this.lastSig = '';
-    this.render();
   }
 }

@@ -150,8 +150,8 @@ describe('气候与游戏时钟、存档', () => {
     engine.effects.dispatch([{ type: 'advanceTime', minutes: 120 }]);
     off();
     expect(deltas).toEqual([120]);
-    expect(s.climate).toEqual(elapsed(before, 120).climate);
-    expect(s.climate.bodyTemperatureC).toBeLessThan(36.3);
+    expect(engine.store.getState().climate).toEqual(elapsed(before, 120).climate);
+    expect(engine.store.getState().climate.bodyTemperatureC).toBeLessThan(36.3);
     expect(s.stats).toMatchObject({ hp, hunger, thirst });
     expect(s.buffs).toEqual(before.buffs);
     const temperature = s.climate.bodyTemperatureC;

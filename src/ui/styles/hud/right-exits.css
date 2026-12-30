@@ -50,6 +50,29 @@
   cursor: not-allowed;
 }
 
+.loc-row.is-sheltered,
+.loc-row.has-objective,
+.loc-row.is-survey {
+  padding-left: 9px;
+  border-left: 1px solid #79958A;
+}
+
+.loc-row.has-objective,
+.loc-row.is-survey {
+  border-left-color: #A5C9D6;
+}
+
+.loc-row.has-objective .loc-note,
+.loc-row.is-survey .loc-info {
+  color: #A5C9D6;
+}
+
+.loc-row.is-locked .loc-info {
+  flex-shrink: 1;
+  white-space: normal;
+  text-align: right;
+}
+
 .loc-row.is-placeholder {
   color: #AEB6BF;
 }

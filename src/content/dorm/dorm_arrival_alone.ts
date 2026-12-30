@@ -13,6 +13,9 @@ const node: EventNode = {
   id: 'dorm_arrival_alone',
   titleKey: `${P}.title`,
   phase: 'prologue',
+  mapRegion: 'oran_campus',
+  mapNodeId: 'dorm_hub',
+  mapEffect: 'ashfog',
   world: {
     locationKey: `${P}.title`,
     env: [],

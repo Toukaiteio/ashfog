@@ -8,6 +8,9 @@ const node: EventNode = {
   id: 'prologue_day2_disaster',
   titleKey: `${P}.title`,
   phase: 'prologue',
+  mapRegion: 'oran_campus',
+  mapNodeId: 'central_plaza',
+  mapEffect: 'eruption',
   onEnterEffects: [
     { type: 'unlockGlossaryStage', entryId: 'loc:central_plaza', stageId: 'magic_tower_site' },
     { type: 'unlockGlossary', entryId: 'term:magic_tower' },

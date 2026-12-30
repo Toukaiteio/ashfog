@@ -1,6 +1,7 @@
 import type { ContentRegistry } from '../core/Registry';
 import type { GameState } from '../core/types';
 import { isNpcPermanentlyRemoved } from '../core/npc';
+import { campusObjective } from '../core/systems/campus';
 import { escapeHtml } from './Modals';
 import { renderInlineRichHtml } from './richInlineHtml';
 
@@ -21,6 +22,7 @@ export function hasActiveTimedObjective(reg: ContentRegistry, state: GameState):
 export function usesQuestPanel(reg: ContentRegistry, state: GameState): boolean {
   return (
     hasActiveTimedObjective(reg, state) ||
+    Boolean(campusObjective(state)) ||
     Object.entries(state.quests ?? {}).some(
       ([id, p]) => p.status === 'active' && reg.quests.tryGet(id)?.type === 'main',
     )
@@ -74,23 +76,27 @@ export function renderObjectivesHtml(
     return `<li class="quest-item quest-item-timed" data-timed-objective-id="${escapeHtml(def.id)}"><div class="quest-item-head"><span class="quest-item-title">${escapeHtml(title)}</span><span class="quest-item-timer">${escapeHtml(remainingText)}</span></div></li>`;
   });
 
-  if (mains.length === 0) {
+  const parts = [...timedParts];
+  const chevron = `<svg class="quest-chevron" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square" aria-hidden="true"><path d="M6 4l4 4-4 4"/></svg>`;
+  const step = campusObjective(state);
+  for (const m of mains) {
+    const current = m.def.id === 'main_survive_campus' ? step : undefined;
+    const title = current?.title ?? reg.t(m.def.titleKey);
+    const desc = current?.description ?? reg.t(m.def.descriptionKey);
+    parts.push(
+      `<li class="quest-item quest-item-main is-open" data-quest-id="${escapeHtml(m.def.id)}"><button type="button" class="quest-item-head" aria-expanded="true"><span class="quest-item-title">${escapeHtml(title)}</span>${chevron}</button><div class="quest-item-collapse"><div class="quest-item-desc">${renderInlineRichHtml(reg, desc, false)}</div></div></li>`,
+    );
+  }
+  if (mains.length === 0 && !state.player.flags.campus_restored) {
     const keys = state.objectiveKey ? [state.objectiveKey] : fallbackWorldObjectiveKeys;
     const plainParts = keys
       .map((k) => ({ key: k, text: k ? reg.t(k).trim() : '' }))
       .filter(({ text }) => text.length > 0 && !text.startsWith('[missing:'))
-      .map(({ text }) => `<li${timedParts.length > 0 ? ' class="objective-plain"' : ''}>${escapeHtml(text)}</li>`);
-    return [...timedParts, ...plainParts].join('');
+      .map(({ text }) => `<li${parts.length > 0 ? ' class="objective-plain"' : ''}>${escapeHtml(text)}</li>`);
+    return [...parts, ...plainParts].join('');
   }
 
   const others = visible.filter((x) => x.def.type !== 'main');
-  const parts: string[] = [...timedParts];
-  const chevron = `<svg class="quest-chevron" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square" aria-hidden="true"><path d="M6 4l4 4-4 4"/></svg>`;
-  for (const m of mains) {
-    parts.push(
-      `<li class="quest-item quest-item-main is-open" data-quest-id="${escapeHtml(m.def.id)}"><button type="button" class="quest-item-head" aria-expanded="true"><span class="quest-item-title">${escapeHtml(reg.t(m.def.titleKey))}</span>${chevron}</button><div class="quest-item-collapse"><div class="quest-item-desc">${renderInlineRichHtml(reg, reg.t(m.def.descriptionKey), false)}</div></div></li>`,
-    );
-  }
   for (const o of others) {
     const giver = o.def.giverNpcId ? reg.npcs.tryGet(o.def.giverNpcId) : undefined;
     const giverTag = giver ? `<span class="quest-giver">${escapeHtml(giver.name)}</span>` : '';

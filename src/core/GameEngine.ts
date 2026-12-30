@@ -40,9 +40,14 @@ import { ExploreDeckEngineV2 } from './systems/deckEngineV2';
 import { EXPLORE_REGION_IDS, regionMetaByNodeId, regionMetaById } from './systems/config';
 import { runPostSleepHooks, onEnterHallEvacCheck, checkEvacOmenProgress } from './systems/evacAndFoothold';
 import { emitNextSelfCareAilinLog } from './systems/ailinCare';
+import { canStartAilinVisit, startAilinVisit, withAilinPreview } from './systems/ailinPreview';
 import { discardPendingLoot, getAccessibleItemCount, takePendingLootItem } from './itemRouting';
+import { estimatePathMinutes, findWorldMapPath, isFreeWorldMap } from './systems/worldMap';
+import { campusChoice, creditCampusAction, missingMaterials, restoreCampusState } from './systems/campus';
+import { createPractice, practiceStep } from './systems/practice';
+import { awardExperience, spendPoint } from './systems/progression';
 import { resolveGiftAction } from './gifts';
-import { getPartyCandidateInfo } from './party';
+import { applyExploreRoundStartBuffs, getPartyCandidateInfo } from './party';
 import { FIND_AILIN_EVENT_CHAIN, checkAilinReturnToDorm, evaluateEventChainOnRegion } from './eventChain';
 import { DRESS_MORNING_WAKE_OFFSET_MINUTES, getNpcWakeMinutes, getTimeOfDayMinutes } from './npc/schedule';
 import {
@@ -90,12 +95,7 @@ function createEmptyState(seed: number): GameState {
       name: DEFAULT_PLAYER_NAME,
       gender: DEFAULT_PLAYER_GENDER,
       luck: 0,
-      flags: {
-        spell_radiant_ward: true,
-        spell_dispel_pulse: true,
-        passive_silent_step: true,
-        passive_field_salvage: true,
-      },
+      flags: {},
     },
     unlockedHud: createLockedHudMap(),
     objectiveKey: null,
@@ -113,7 +113,7 @@ function createEmptyState(seed: number): GameState {
     pendingLoot: [],
     noahDeepTalkCount: 0,
     noahCoopSurviveCount: 0,
-    learnedSpells: ['glimmer_bolt', 'glimmer_scout'],
+    learnedSpells: ['glimmer_bolt'],
     regionIntel: createInitialRegionIntel(),
     combat: null,
     exploreDeck: null,
@@ -207,6 +207,9 @@ export class GameEngine {
         }
       },
     };
+    this.bus.on('QUEST_UPDATED', ({ action, questId }) => {
+      if (action === 'completed') this.store.mutate(st => awardExperience(st, questId === 'main_survive_campus' ? 80 : 30));
+    });
     this.bus.on('COMBAT_ENDED', ({ result }) => {
       this.cardEngine.onCombatEnded(result);
       const curV2 = this.store.getState().exploreDeckV2;
@@ -271,8 +274,12 @@ export class GameEngine {
 
     // 地图节点移动事件：点击可通行周边区域或外部派发 MAP_NODE_TRAVEL 均经由此处统一加载目标剧情节点
     this.bus.on('MAP_NODE_TRAVEL', ({ targetNodeId }) => {
-      if (!this.reg.nodes.has(targetNodeId)) return;
-      if (this.store.getState().locationId === targetNodeId) return;
+      if (!this.travelableExits().some((exit) => exit.targetNodeId === targetNodeId)) return;
+      if (isFreeWorldMap(this.store.getState())) {
+        if (this.travelWorldMapPath(targetNodeId)) this.scheduleAutoSave();
+        return;
+      }
+      if (this.beginDeparture() !== 'travel') return;
       this.effects.dispatch([{ type: 'gotoNode', nodeId: targetNodeId }]);
       this.scheduleAutoSave();
     });
@@ -316,13 +323,12 @@ export class GameEngine {
       evaluateEventChainOnRegion(this, 'back_lot', FIND_AILIN_EVENT_CHAIN);
       refreshNpcDynamic(this);
     } else if (meta && EXPLORE_REGION_IDS.has(meta.id)) {
-      if (meta.requiredItemId && (this.store.getState().inventory[meta.requiredItemId] ?? 0) <= 0) {
+      if (meta.requiredItemId && getAccessibleItemCount(this.store.getState(), meta.requiredItemId) <= 0) {
         return;
       }
       if (evaluateEventChainOnRegion(this, meta.id, FIND_AILIN_EVENT_CHAIN)) {
         return;
       }
-      this.deckEngineV2.enterRegion(meta.id);
       refreshNpcDynamic(this);
     } else if (nodeId === 'dorm_hall') {
       checkAilinReturnToDorm(this);
@@ -364,23 +370,75 @@ export class GameEngine {
     return true;
   }
 
-  /** 进入宿舍 6 分区之一：带钥匙联动（307 寝室解锁标记） */
+  /** 旧目录命令也只走地图，不再为落点另外开一副牌。 */
   private openExploreRegionById(regionId: string): boolean {
     const meta = regionMetaById(regionId);
+    if (!meta?.listedInHall || this.store.getState().locationId !== 'dorm_hall') return false;
+    return this.travelWorldMapPath(meta.nodeId);
+  }
+
+  /** 地图可在移动演出前查询；查询本身不消耗一次性事件。 */
+  departureMode(): 'blocked' | 'event' | 'travel' {
     const s = this.store.getState();
-    if (!meta || s.combat || s.exploreDeckV2 || !this.reg.nodes.has(meta.nodeId)) return false;
-    if (meta.requiredItemId && getAccessibleItemCount(s, meta.requiredItemId) <= 0) return false;
-    if (s.locationId !== 'dorm_hall' || !meta.listedInHall || (s.evacStep ?? 0) >= 4) return false;
-    if (regionId === 'corridor_dorm' && getAccessibleItemCount(s, 'dorm_spare_key') > 0) {
+    if (s.combat || s.practice || s.exploreDeckV2 || s.pendingChoiceText || this.currentNode().mapChoicesOnly) return 'blocked';
+    return canStartAilinVisit(this) ? 'event' : 'travel';
+  }
+
+  /** 出口、寻路和主动离开地点的选项都在路线有效后、结算前经过这里。 */
+  private beginDeparture() {
+    const mode = this.departureMode();
+    if (mode === 'event') {
+      startAilinVisit(this);
+      this.scheduleAutoSave();
+    }
+    return mode;
+  }
+
+  private travelWorldMapPath(targetNodeId: string): boolean {
+    const s = this.store.getState();
+    if (!isFreeWorldMap(s)) return false;
+    const path = findWorldMapPath(s, s.locationId, targetNodeId);
+    if (!path || path.length < 2) return false;
+    const dest = path[path.length - 1];
+    if (!this.reg.nodes.has(dest.nodeId)) return false;
+    const departure = this.beginDeparture();
+    if (departure !== 'travel') return departure === 'event';
+
+    const mins = estimatePathMinutes(s, path);
+    if (path[0].group === 'dorm' && dest.group === 'campus') {
+      const day = Math.floor(s.time / 1440) + 1;
+      if (s.player.flags.campus_departure_day !== day) {
+        this.store.mutate(st => { st.player.flags.campus_departure_day = day; });
+        applyExploreRoundStartBuffs(s, this.rng, effects => this.effects.dispatch(effects));
+      }
+    }
+    if (dest.regionId === 'corridor_dorm' && getAccessibleItemCount(s, 'dorm_spare_key') > 0) {
       this.store.mutate((st) => { st.player.flags.can_unlock_307 = true; });
     }
-    // gotoNode 的进入钩子负责建牌，不在这里再抽一次。
-    this.effects.dispatch([{ type: 'gotoNode', nodeId: meta.nodeId }]);
-    return this.deckEngineV2.state?.regionId === regionId;
+    if (path.length > 2) {
+      this.store.mutate((st) => {
+        for (const hop of path.slice(1, -1)) {
+          if (!st.visitedNodes.includes(hop.nodeId)) st.visitedNodes.push(hop.nodeId);
+        }
+      });
+    }
+    const effects: Effect[] = [];
+    if (mins > 0) effects.push({ type: 'advanceTime', minutes: mins });
+    effects.push({ type: 'gotoNode', nodeId: dest.nodeId });
+    this.effects.dispatch(effects);
+    return true;
   }
 
   currentNode(): EventNode {
-    return this.reg.nodes.get(this.store.getState().locationId);
+    const state = this.store.getState();
+    const node = withAilinPreview(this.reg.nodes.get(state.locationId), state);
+    if (!isFreeWorldMap(state) || node.mapChoicesOnly) return node;
+    const restricted = node.id === 'dorm_hall' && ['horl_intro_open', 'vera_intro_open', 'lina_intro_open', 'lina_goods_open', 'lina_ailin_flow'].some(key => state.player.flags[key]);
+    return {
+      ...node,
+      mapChoicesOnly: restricted || (node.id === 'dorm_hall' && state.player.flags.horl_intro_stage === 'referred'),
+      choices: node.choices.flatMap(c => campusChoice(state, node.id, c)),
+    };
   }
 
   choiceViews(node: EventNode = this.currentNode()): Array<{
@@ -390,13 +448,16 @@ export class GameEngine {
   }> {
     const state = this.store.getState();
     const result: Array<{ choice: EventNode['choices'][number]; enabled: boolean; lockReason: string | null }> = [];
+    if (state.practice || state.combat || state.exploreDeckV2) return result;
     for (const choice of node.choices) {
-      if (state.combat) break;
-      // 永久离场 NPC 相关的同伴邀请/好感互动等选项直接跳过
       if (this.choiceBlockedByRemovedNpc(choice)) continue;
-      const enabled = choice.condition ? evaluateCondition(choice.condition, { state, reg: this.reg }) : true;
-      if (!enabled && !choice.showWhenLocked) continue;
-      const lockReason = enabled || !choice.condition ? null : explainCondition(choice.condition, state, this.reg);
+      const met = !choice.condition || evaluateCondition(choice.condition, { state, reg: this.reg });
+      if (!met && !choice.showWhenLocked) continue;
+      const mana = choice.manaCost ?? 0;
+      const enabled = met && (state.stats.aether ?? 0) >= mana;
+      const lockReason = !met && choice.condition
+        ? missingMaterials(choice, state, this.reg) ?? explainCondition(choice.condition, state, this.reg)
+        : enabled ? null : this.reg.t('campus.mana', { mana });
       result.push({ choice, enabled, lockReason });
     }
     return result;
@@ -436,7 +497,16 @@ export class GameEngine {
 
   private registerCommands(): void {
     this.commands.register('NEW_GAME', (cmd) => this.newGame(cmd.seed));
-    this.commands.register('CHOOSE', (cmd) => this.choose(cmd.choiceId, cmd.waitForText));
+    this.commands.register('CHOOSE', (cmd) => this.act(() => this.choose(cmd.choiceId, cmd.waitForText)));
+    this.commands.register('PRACTICE_INPUT', ({ input, waitForText }) => this.act(() => this.practiceInput(input, waitForText)));
+    this.commands.register('ALLOCATE_POINT', ({ attribute }) => {
+      const s = this.store.getState();
+      if (!isFreeWorldMap(s) || s.practice || s.combat || s.exploreDeckV2 || s.pendingChoiceText) return false;
+      let spent = false;
+      this.store.mutate(st => { spent = spendPoint(st, attribute); });
+      if (spent) this.scheduleAutoSave();
+      return spent;
+    });
     this.commands.register('FINISH_CHOICE_TEXT', () => this.finishChoiceText());
     this.commands.register('SAVE_SLOT', (cmd) => {
       this.saves.save(cmd.slotId, this.store.getState(), cmd.label);
@@ -565,10 +635,30 @@ export class GameEngine {
       if (ok) this.scheduleAutoSave();
       return ok;
     });
+    this.commands.register('WORLD_MAP_PATH_TRAVEL', (cmd) => {
+      const ok = this.travelWorldMapPath(cmd.targetNodeId);
+      if (ok) this.scheduleAutoSave();
+      return ok;
+    });
     this.commands.register('EXPLORE_V2_SCOUT', () => {
       const ok = this.deckEngineV2.scout();
       if (ok) this.scheduleAutoSave();
       return ok;
+    });
+    this.commands.register('EXPLORE_V2_MOVE', (cmd: { type: 'EXPLORE_V2_MOVE'; cardId: string }) => {
+      const ok = this.deckEngineV2.moveToMapNode(cmd.cardId);
+      if (ok) this.scheduleAutoSave();
+      return ok;
+    });
+    this.commands.register('EXPLORE_V2_INVESTIGATE', () => {
+      const r = this.deckEngineV2.investigateMap();
+      if (r.ok) this.scheduleAutoSave();
+      return r.ok;
+    });
+    this.commands.register('EXPLORE_V2_REST', () => {
+      const r = this.deckEngineV2.restOnMap();
+      if (r.ok) this.scheduleAutoSave();
+      return r.ok;
     });
     this.commands.register('EXPLORE_V2_CHOOSE', (cmd: { type: 'EXPLORE_V2_CHOOSE'; choiceId: string }) => {
       const ok = this.deckEngineV2.choose(cmd.choiceId);
@@ -585,11 +675,7 @@ export class GameEngine {
       this.scheduleAutoSave();
       return r.ok;
     });
-    this.commands.register('FOOTHOLD_DECK', () => {
-      const r = this.deckEngineV2.openFootholdDeck();
-      this.scheduleAutoSave();
-      return r;
-    });
+    this.commands.register('FOOTHOLD_DECK', () => false);
     this.commands.register('SET_VIGIL', (cmd: { type: 'SET_VIGIL'; mode: 'lit' | 'dim' | 'dark' }) => {
       this.store.mutate((s) => { s.vigilLight = cmd.mode; });
       return true;
@@ -731,29 +817,63 @@ export class GameEngine {
     this.store.batch(() => {
       this.store.mutate((s) => { delete s.pendingChoiceText; });
       if (choice?.afterTextEffects) this.effects.dispatch(choice.afterTextEffects);
+      this.simulation.syncLampBuffs();
     });
     this.scheduleAutoSave();
   }
 
-  private choose(choiceId: string, waitForText = false): boolean {
-    if (this.store.getState().combat || this.store.getState().pendingChoiceText) return false;
-    const node = this.currentNode();
-    const found = node.choices.find((c) => c.id === choiceId);
-    if (!found || this.choiceBlockedByRemovedNpc(found)) return false;
-    const state = this.store.getState();
-    const enabled = found.condition ? evaluateCondition(found.condition, { state, reg: this.reg }) : true;
-    if (choiceId === 'exile_go_drain_survey') {
-      this.deckEngineV2.enterRegion('drain_stone_room');
-      this.scheduleAutoSave();
-      return true;
+  private act(action: () => boolean): boolean {
+    let ok = false;
+    this.store.batch(() => { ok = action(); });
+    return ok;
+  }
+
+  private practiceInput(input: string, waitForText = false): boolean {
+    const s = this.store.getState();
+    if (!s.practice || s.combat || s.pendingChoiceText) return false;
+    if (input === 'cancel') {
+      this.store.mutate(st => { delete st.practice; });
+    } else {
+      const p = structuredClone(s.practice);
+      const outcome = practiceStep(p, input);
+      if (outcome === 'invalid') return false;
+      if (outcome === 'changed') {
+        this.store.mutate(st => { st.practice = p; });
+      } else {
+        // 材料、装配和队伍都可能变化，完成时再校验一次；取消、重试不消耗。
+        this.store.mutate(st => { delete st.practice; });
+        const choice = this.currentNode().choices.find(c => c.id === p.choiceId);
+        if (choice?.practice !== p.kind || !this.choose(p.choiceId, waitForText, outcome)) {
+          this.store.mutate(st => { st.practice = p; });
+          return false;
+        }
+      }
     }
-    if (!enabled) {
+    this.scheduleAutoSave();
+    return true;
+  }
+
+  private choose(choiceId: string, waitForText = false, practice?: 'solved' | 'assisted'): boolean {
+    const state = this.store.getState();
+    if (state.combat || state.practice || state.pendingChoiceText || state.exploreDeckV2) return false;
+    const node = this.currentNode();
+    const view = this.choiceViews(node).find(v => v.choice.id === choiceId);
+    if (!view?.enabled) {
       this.bus.emit('FEEDBACK_FLASH', { tone: 'warn' });
       return false;
     }
+    const found = view.choice;
+    if (found.practice && !practice) {
+      const kind = found.practice;
+      const variant = Number(state.player.flags[`practiced_${kind}`] ?? 0);
+      this.store.mutate(s => { s.practice = createPractice(kind, choiceId, variant); });
+      this.scheduleAutoSave();
+      return true;
+    }
 
-    // 带代价/高风险选项：通过事件总线发出震动与红闪反馈，由 UI 订阅呈现
     const resolvedEffects = this.getChoiceEffects(found);
+    if (practice === 'assisted') resolvedEffects.unshift({ type: 'advanceTime', minutes: 20 });
+    if (practice === 'solved' && found.practice === 'brew') resolvedEffects.push({ type: 'addItem', itemId: 'fog_cure', count: 1 });
     const hasHeavyCost = resolvedEffects.some(
       (e) =>
         (e.type === 'modifyStat' && ((e.target === 'corruption' && (e.delta ?? 0) >= 5) || (e.target === 'hp' && (e.delta ?? 0) < 0))) ||
@@ -766,11 +886,20 @@ export class GameEngine {
     }
 
     this.bus.emit('CHOICE_SELECTED', { nodeId: node.id, choiceId: found.id, risk: found.risk });
+    if (isFreeWorldMap(state) && !found.mapAction && resolvedEffects.every(e => e.type === 'gotoNode' || e.type === 'advanceTime')) {
+      const move = resolvedEffects.find(e => e.type === 'gotoNode');
+      if (move?.type === 'gotoNode') {
+        const ok = this.travelWorldMapPath(move.nodeId);
+        if (ok) this.scheduleAutoSave();
+        return ok;
+      }
+    }
     if (found.echoLog !== false) {
       this.appendLog('ui.log.choice_taken', 'system', { text: this.reg.t(found.labelKey) });
     }
     const beforeText = this.store.getState().logSeq;
     this.effects.dispatch(resolvedEffects);
+    creditCampusAction(this, node.id, found, practice === 'assisted');
     if (node.id === 'region_back_lot' && found.id === 'back_lot_explore') {
       evaluateEventChainOnRegion(this, 'back_lot', FIND_AILIN_EVENT_CHAIN, { isBackLotExploreAction: true });
     }
@@ -782,6 +911,7 @@ export class GameEngine {
         this.store.mutate((s) => { s.pendingChoiceText = { nodeId: node.id, choiceId }; });
       } else {
         this.effects.dispatch(found.afterTextEffects);
+        this.simulation.syncLampBuffs();
       }
     }
     const sleepEff = resolvedEffects.find((e): e is Extract<Effect, { type: 'sleepUntilMorning' }> => e.type === 'sleepUntilMorning');
@@ -817,12 +947,13 @@ export class GameEngine {
   /** 当前节点可通行的周边出口（校验 unlockedHud.map 或主世界阶段、条件满足且目标节点存在） */
   travelableExits(node: EventNode = this.currentNode()) {
     const state = this.store.getState();
-    if (state.combat) return [];
+    if (state.combat || state.practice || state.exploreDeckV2 || state.pendingChoiceText || node.mapChoicesOnly) return [];
     const mapAllowed = state.unlockedHud.map || state.phase === 'world';
     if (!mapAllowed || !node.world) return [];
     return node.world.exits.filter((ex) => {
       if (!ex.targetNodeId || ex.targetNodeId === node.id) return false;
       if (!this.reg.nodes.has(ex.targetNodeId)) return false;
+      if (isFreeWorldMap(state) && !findWorldMapPath(state, node.id, ex.targetNodeId)) return false;
       if (ex.condition && !evaluateCondition(ex.condition, { state, reg: this.reg })) return false;
       return true;
     });
@@ -1409,20 +1540,16 @@ export class GameEngine {
     next.partyPockets = normalizePartyPockets(next);
     next.stats.load = computeTotalLoad(this.reg, next);
     next.player.luck = getPlayerLuck(this.reg, next);
-    this.cardEngine.ensureInitialized();
-    this.simulation.syncLampBuffs();
     ensureAllNpcRuntimes(next.npcs, this.reg.npcs.all());
-    if (!next.learnedSpells) next.learnedSpells = [];
-    for (const sp of ['glimmer_bolt', 'glimmer_scout']) {
-      if (!next.learnedSpells.includes(sp)) next.learnedSpells.push(sp);
+    restoreCampusState(next);
+    const practice = next.practice;
+    if (practice && (next.combat || !this.reg.nodes.tryGet(next.locationId)?.choices.some(c => c.id === practice.choiceId && c.practice === practice.kind))) {
+      delete next.practice;
     }
-    next.player.flags.spell_radiant_ward = true;
-    next.player.flags.spell_dispel_pulse = true;
-    next.player.flags.passive_silent_step = true;
-    next.player.flags.passive_field_salvage = true;
     const loadedText = this.reg.t('ui.log.loaded');
     next.log = next.log.filter((e) => e.key !== 'ui.log.loaded' && e.text !== loadedText);
     this.store.replace(next);
+    this.simulation.syncLampBuffs();
     refreshNpcDynamic(this);
     this.rng.setState(next.rngState);
     this.bus.emit('LOAD_COMPLETED', { slotId });

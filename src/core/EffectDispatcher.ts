@@ -298,14 +298,12 @@ export class EffectDispatcher {
         s.phase = node.phase;
         s.objectiveKey = node.world?.objectives[0] ?? null;
       });
-      // 野外单卡事件流：离开旧区域清空卡堆，进入卡堆区域生成新卡堆
-      if (prev !== e.nodeId) {
-        rt.deckHooks?.onLeaveNode?.(prev, e.nodeId);
-        rt.deckHooks?.onEnterNode?.(e.nodeId, prev);
-      }
+      // 先建立新地点的阅读区，再追加抵达剧情。搜救可能再次改道，不能让旧目的地清空它。
+      if (prev !== e.nodeId) rt.deckHooks?.onLeaveNode?.(prev, e.nodeId);
       if (WILD_DECK_REGIONS.has(prev) && prev !== e.nodeId) rt.deckHooks?.onLeaveRegion?.(prev);
       if (WILD_DECK_REGIONS.has(e.nodeId) && prev !== e.nodeId) rt.deckHooks?.onEnterRegion?.(e.nodeId);
       rt.bus.emit('NODE_ENTERED', { nodeId: e.nodeId, previousId: prev });
+      if (prev !== e.nodeId && rt.store.getState().locationId === e.nodeId) rt.deckHooks?.onEnterNode?.(e.nodeId, prev);
     });
 
     this.registerHandler('emitLog', (raw, rt) => {
@@ -952,6 +950,19 @@ export class EffectDispatcher {
     this.registerHandler('showCg', (raw, rt) => {
       const e = raw as Extract<Effect, { type: 'showCg' }>;
       rt.bus.emit('CG_REQUESTED', { cgId: e.cgId });
+    });
+
+    this.registerHandler('peekMap', (raw, rt) => {
+      const e = raw as Extract<Effect, { type: 'peekMap' }>;
+      rt.bus.emit('MAP_PEEK_REQUESTED', {
+        nodeId: e.nodeId,
+        duration: e.duration,
+        returnAfter: e.returnAfter,
+      });
+    });
+
+    this.registerHandler('clearMapPeek', (_raw, rt) => {
+      rt.bus.emit('MAP_PEEK_CLEARED', {});
     });
   }
 

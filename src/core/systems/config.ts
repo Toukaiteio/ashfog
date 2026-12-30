@@ -302,7 +302,7 @@ export const REGIONS_META: RegionMetaDef[] = [
     requiredItemId: 'dorm_spare_key',
     trait: 'high_watch',
     traitName: '高处观望',
-    traitDesc: '室外探索前可看到当前区域危险倾向；撤离遇袭时增加安全绕行选项。',
+    traitDesc: '可以看清几处室外地点的危险，远处观测所需的时间减半。',
     landmarkLoot: [{ itemId: 'clean_water', count: 2 }, { itemId: 'stone_shard', count: 2 }, { itemId: 'mat_copper', count: 2 }],
     landmarkFragment: 'frag_tower_3',
     fiftySupply: [{ itemId: 'stone_shard', count: 1 }, { itemId: 'clean_water', count: 1 }],
@@ -591,50 +591,56 @@ export const CRAFT_RECIPES: CraftRecipeDef[] = [
 
 /* ================= 配置表：轻构筑术式 ================= */
 
+export const MICRO_BOLT_COST = 8;
+
 export const ARCHETYPE_SPELLS: ArchetypeSpellDef[] = [
   {
     id: 'micro_bolt',
     name: '微光冲击',
     kind: 'active',
-    mpCost: 8,
+    mpCost: MICRO_BOLT_COST,
     shortTag: '驱雾·破绽-1',
-    combatDesc: '驱雾重置雾气计数、削减破绽、打断蓄力。',
+    combatDesc: '驱散聚雾。命中雾蚀生物时削减 1 格破绽，可打断蓄力。',
     eventTag: '驱散暗雾',
   },
   {
     id: 'radiant_ward',
     name: '光耀护幕',
     kind: 'active',
+    unlockFlag: 'spell_radiant_ward',
     mpCost: 7,
     shortTag: '护幕减伤',
-    combatDesc: '本回合展开护幕，减伤并大幅降低受击污染。',
+    combatDesc: '净化 2 点污染，减轻本回合伤害与受击污染。贴身可用。',
     eventTag: '护幕穿雾',
   },
   {
     id: 'dispel_pulse',
     name: '驱雾震荡',
     kind: 'active',
+    unlockFlag: 'spell_dispel_pulse',
     mpCost: 12,
     shortTag: '破绽-2·清雾',
-    combatDesc: '对敌人造成破绽 -2 并清零雾气聚拢。',
+    combatDesc: '削减 2 格破绽，打断蓄力并驱散聚雾。',
     eventTag: '震荡碎晶',
   },
   {
     id: 'silent_step',
     name: '静默步',
     kind: 'passive',
+    unlockFlag: 'passive_silent_step',
     mpCost: 0,
     shortTag: '低噪',
-    combatDesc: '降低塞入追踪卡概率，提升撤退成功率。',
+    combatDesc: '减少追踪，普通撤退成功率由 80% 提高至 95%。',
     eventTag: '悄然绕行',
   },
   {
     id: 'field_salvage',
     name: '快速拆拣',
     kind: 'passive',
+    unlockFlag: 'passive_field_salvage',
     mpCost: 0,
     shortTag: '拾荒',
-    combatDesc: '探索翻找时间微降，更易发现废件与残页。',
+    combatDesc: '缩短探索翻找、拆解与修补的耗时。',
     eventTag: '快速拆拣',
   },
 ];
@@ -644,21 +650,43 @@ export const SPELL_UNLOCK_ALIASES: Record<string, string[]> = {
   spell_radiant_ward: ['spell_radiant_ward'],
 };
 
-export function isSpellUnlocked(s: { player: { flags: Record<string, unknown> }; learnedSpells?: string[] }, def: ArchetypeSpellDef): boolean {
+type SpellKnowledge = { player: { flags: Record<string, unknown> }; learnedSpells?: string[] };
+type ArchetypeSlots = { actives: string[]; passive: string };
+
+export function canonicalSpellId(id: string): string {
+  return id === 'glimmer_bolt' ? 'micro_bolt' : id;
+}
+
+export function isSpellUnlocked(s: SpellKnowledge, def: ArchetypeSpellDef): boolean {
   if (!def.unlockFlag) return true;
   const keys = SPELL_UNLOCK_ALIASES[def.unlockFlag] ?? [def.unlockFlag];
-  return keys.some((k) => Boolean(s.player.flags[k])) || (s.learnedSpells ?? []).includes(def.id);
+  return keys.some((k) => Boolean(s.player.flags[k])) || Boolean(s.learnedSpells?.some((id) => canonicalSpellId(id) === def.id));
 }
 
 export const DEFAULT_ACTIVE_SLOTS: string[] = ['micro_bolt', ''];
 export const DEFAULT_PASSIVE_SLOT = '';
+
+/** 读档、整备、卡牌与战斗共用。保留空位，避免把第二槽当成第一槽。 */
+export function equippedArchetypes(s: SpellKnowledge & { archetypeSlots?: ArchetypeSlots }): ArchetypeSlots {
+  const valid = (id: string, kind: ArchetypeSpellDef['kind']) => {
+    const spell = ARCHETYPE_SPELLS.find((def) => def.id === canonicalSpellId(id) && def.kind === kind);
+    return spell && isSpellUnlocked(s, spell) ? spell.id : '';
+  };
+  const slots = s.archetypeSlots?.actives ?? DEFAULT_ACTIVE_SLOTS;
+  const first = valid(slots[0], 'active');
+  const second = valid(slots[1], 'active');
+  return {
+    actives: [first, second === first ? '' : second],
+    passive: valid(s.archetypeSlots?.passive ?? DEFAULT_PASSIVE_SLOT, 'passive'),
+  };
+}
 
 /* ================= 配置表：残页线索组 ================= */
 
 export const LORE_FRAGMENT_SETS: LoreFragmentSetDef[] = [
   {
     setId: 'set_tower_night',
-    title: '魔力塔异变当晚',
+    title: '开学典礼上的异常读数',
     fragmentIds: ['frag_tower_1', 'frag_tower_2', 'frag_tower_3'],
     targetRegionId: 'teaching_corridor',
     unlockCardId: 'hidden_tower_record',

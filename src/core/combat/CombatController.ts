@@ -2,7 +2,9 @@ import type { CombatActionType, CombatIntent, CombatState } from './index';
 import type { CombatPresentationAction } from './presentation';
 import { CombatPresentationRecorder } from './presentation';
 import {
-  COMBAT_SPELLS,
+  combatAttack,
+  combatSpells,
+  defendedDamage,
   COAT_ABSORB_DURABILITY_COST,
   COAT_ABSORB_RATIO,
   COAT_BROKEN_THRESHOLD,
@@ -11,7 +13,6 @@ import {
   NOAH_PASSIVE_HP_RATIO,
   NOAH_PASSIVE_STAGES,
   NOAH_SUPPORT_COOLDOWN,
-  STAGGER_DAMAGE_BONUS,
 } from './index';
 import type { Effect, GameState } from '../types';
 import type { ContentRegistry } from '../Registry';
@@ -20,11 +21,9 @@ import type { EventBus } from '../EventBus';
 import type { EffectDispatcher } from '../EffectDispatcher';
 import type { RNG } from '../RNG';
 import { roundTo } from '../numeric';
-import { applyColdDamage } from '../climate';
 import { getTideInfo, isOutdoorNode } from '../exploration/tide';
-import { ARCHETYPE_SPELLS } from '../systems/config';
-import { effectiveSpellMpCost } from '../systems/deckEngineV2';
-import { analysisLevel } from '../systems/npcEco';
+import { canonicalSpellId, equippedArchetypes } from '../systems/config';
+import { attribute, awardExperience, readProgression, spellMpCost } from '../systems/progression';
 
 /** 战斗事件（供 UI 渲染受击微震 / 跳字 / 音效） */
 export interface CombatFeedback {
@@ -144,10 +143,6 @@ export class CombatController {
     return isOutdoorNode(c.originNodeId) ? baseDamage + getTideInfo(this.store.getState().time).enemyAtkBonus : baseDamage;
   }
 
-  private analysisMul(enemyId: string): number {
-    return analysisLevel(this.store.getState().enemyAnalysis[enemyId]) >= 3 ? 1.12 : 1.0;
-  }
-
   start(enemyId: string, initialDamage = 0, opts?: { distance?: 'far' | 'close'; poisePenalty?: number }): void {
     const s = this.store.getState();
     if (s.combat) return; // 战斗中不可重复开启
@@ -197,12 +192,10 @@ export class CombatController {
     combat.intent = this.rollIntent(combat);
     this.store.mutate((st) => {
       st.combat = combat;
+      const entry = st.enemyAnalysis[enemyId] ??= { enemyId, encounters: 0, defeats: 0, clueCount: 0 };
+      if (entry.encounters === 0) entry.clueCount += attribute(st, 'focus');
+      entry.encounters++;
     });
-    try {
-      const entry = this.store.getState().enemyAnalysis[enemyId] ?? { enemyId, encounters: 0, defeats: 0, clueCount: 0 };
-      entry.encounters += 1;
-      this.store.mutate((st) => { st.enemyAnalysis[enemyId] = entry; });
-    } catch { /* 容错：analysis 记录不影响战斗 */ }
     this.bus.emit('COMBAT_STARTED', { enemyId });
     this.bus.emit('COMBAT_TURN', { round: 1, log: [...log] });
   }
@@ -210,7 +203,7 @@ export class CombatController {
   /** 光耀护幕回合：撑盾结算敌方行动并推进回合计数 */
   private applySpellGuardTurn(c: CombatState, roundLog: string[]): void {
     this.presentation?.beginStep('enemy');
-    this.enemyTurn(c, roundLog, { defending: false, guardParried: false, riskyCast: false });
+    this.enemyTurn(c, roundLog, false);
     this.presentation?.beginStep('roundEnd');
     c.wardActive = false;
     const after = this.store.getState();
@@ -318,8 +311,6 @@ export class CombatController {
 
     let defending = false;
     let retreatSucceeded = false;
-    let riskyCast = false;
-    let guardParried = false;
     let feedback: CombatFeedback | null = null;
 
     if (action === 'retreat') {
@@ -327,7 +318,7 @@ export class CombatController {
       if (c.staggered) {
         retreatSucceeded = true;
         roundLog.push(this.format('explore.combat.log_retreat_safe'));
-      } else if (this.rng.next() < (s.archetypeSlots?.passive === 'silent_step' ? 0.95 : 0.8)) {
+      } else if (this.rng.next() < (equippedArchetypes(s).passive === 'silent_step' ? 0.95 : 0.8)) {
         retreatSucceeded = true;
         this.effects.dispatch([
           { type: 'modifyStat', target: 'hunger', delta: -3 },
@@ -338,24 +329,12 @@ export class CombatController {
         roundLog.push(this.format('explore.combat.log_retreat_fail'));
       }
     } else if (action === 'attack') {
-      const handId = s.equipment?.hand?.itemId ?? '';
-      const handItem = handId ? this.reg.items.tryGet(handId) : undefined;
-      const handAtk = handItem?.stats?.attack ?? 0;
-      const hasPolearm = Boolean(handItem?.tags?.includes('knockback')) || handId === 'wooden_stick' || handId === 'reinforced_stick' || handId === 'glimmer_staff';
-      let minD = 8;
-      let maxD = 11;
-      if (handId === 'wooden_stick') { minD = 11; maxD = 14; }
-      else if (handId === 'reinforced_stick') { minD = 14; maxD = 18; }
-      else if (handId === 'glimmer_staff') { minD = 17; maxD = 22; }
-      else if (handAtk > 3) { minD = 8 + Math.floor(handAtk / 2); maxD = 11 + Math.floor(handAtk / 2); }
-      let dmg = Math.round(this.rng.int(minD, maxD) * this.analysisMul(c.enemyId));
-      if (c.staggered) dmg = Math.round(dmg * (1 + STAGGER_DAMAGE_BONUS));
-      dmg = applyColdDamage(s, dmg);
-      const knockback = hasPolearm && c.distance === 'close' && !c.staggered;
+      const { damage, knockback, clearFog } = combatAttack(s, c, this.reg);
+      const dmg = damage.roll(this.rng);
       c.hp = Math.max(0, c.hp - dmg);
       roundLog.push(this.format('explore.combat.log_attack', { damage: dmg }));
       feedback = { shake: 'enemy', float: `-${dmg}`, sound: 'combat_hit' };
-      if (handItem?.tags?.includes('glimmer_weapon')) {
+      if (clearFog) {
         c.fogCounter = Math.max(0, c.fogCounter - 1);
         roundLog.push('微光导棍挥击时散出一圈柔光，雾气聚拢计数 -1。');
       }
@@ -366,22 +345,12 @@ export class CombatController {
         feedback = { shake: 'enemy', float: `-${dmg}`, sound: 'combat_hit' };
       }
     } else if (action === 'spell') {
-      const requested = opts?.spellId ?? COMBAT_SPELLS.glimmer_bolt.id;
-      const spellId = requested === 'glimmer_bolt' ? 'micro_bolt' : requested;
-      const actives = (s.archetypeSlots?.actives ?? ['micro_bolt', '']).filter(Boolean);
-      const allowed = spellId === 'micro_bolt'
-        ? (actives.includes('micro_bolt') || (s.learnedSpells ?? []).includes('glimmer_bolt'))
-        : actives.includes(spellId);
-      if (!allowed) return false;
-      const baseMp = ARCHETYPE_SPELLS.find((d) => d.id === spellId)?.mpCost ?? 8;
-      const mpCost = effectiveSpellMpCost(s, baseMp);
-      if ((s.stats.aether ?? 0) < mpCost) return false;
-
+      const spellId = canonicalSpellId(opts?.spellId ?? 'micro_bolt');
+      const spell = combatSpells(s, c).find((def) => def.id === spellId);
+      if (!spell || spell.disabled) return false;
+      const cost: Effect = { type: 'modifyStat', target: 'aether', delta: -spellMpCost(s, spell.mpCost) };
       if (spellId === 'radiant_ward') {
-        this.effects.dispatch([
-          { type: 'modifyStat', target: 'aether', delta: -mpCost },
-          { type: 'modifyStat', target: 'corruption', delta: -2 },
-        ]);
+        this.effects.dispatch([cost, { type: 'modifyStat', target: 'corruption', delta: -2 }]);
         this.emitFeedback({ sound: 'magic_cast' });
         roundLog.push('一层薄薄的暖白光幕在你身边展开，把灰雾和敌意都挡在了外面。');
         c.wardActive = true;
@@ -389,12 +358,11 @@ export class CombatController {
         return true;
       }
 
-      if (c.distance === 'close' && !c.staggered) {
-        riskyCast = true;
-        this.effects.dispatch([{ type: 'modifyStat', target: 'aether', delta: -mpCost }]);
+      this.effects.dispatch([cost]);
+      if (!spell.damage) {
         this.emitFeedback({ sound: 'magic_cast', shake: 'player' });
         this.presentation?.beginStep('enemy');
-        const counter = Math.max(1, Math.round(this.rng.int(c.minAtk, c.maxAtk) * 0.5));
+        const counter = defendedDamage(s, Math.round(this.rng.int(c.minAtk, c.maxAtk) * 0.5));
         this.effects.dispatch([{ type: 'modifyStat', target: 'hp', delta: -counter }]);
         roundLog.push(this.format('explore.combat.log_cast_interrupted', { damage: counter }));
         c.lastActionWasRiskyCast = true;
@@ -402,48 +370,24 @@ export class CombatController {
         this.bus.emit('COMBAT_TURN', { round: c.round, log: roundLog });
         return true;
       }
-      this.effects.dispatch([{ type: 'modifyStat', target: 'aether', delta: -mpCost }]);
       this.emitFeedback({ sound: 'magic_cast' });
-
-      if (spellId === 'dispel_pulse') {
-        let dmg = Math.round(this.rng.int(10, 14) * this.analysisMul(c.enemyId));
-        if (c.staggered) dmg = Math.round(dmg * (1 + STAGGER_DAMAGE_BONUS));
-        dmg = applyColdDamage(s, dmg);
-        if (c.intent?.kind === 'charge') {
-          c.chargeProgress = 0;
-          c.intent = this.rollIntent({ ...c, staggered: false });
-          roundLog.push(this.format('explore.combat.log_interrupt'));
-        }
-        this.reducePoise(c, 2, '驱雾震荡重击地面，冲击波震得对方立足不稳（破绽 -2）！');
-        c.hp = Math.max(0, c.hp - dmg);
-        c.fogCounter = 0;
-        roundLog.push(`驱雾震荡炸开一圈清光，造成 ${dmg} 点伤害并驱散了聚拢的灰雾。`);
-      } else {
-        const spell = COMBAT_SPELLS.glimmer_bolt;
-        const base = this.rng.int(spell.minDamage, spell.maxDamage);
-        let dmg = base + (c.fogCreature ? spell.bonusVsFogCreature : 0);
-        if (c.fogCreature) {
-          if (c.intent?.kind === 'charge' && c.chargeProgress > 0) {
-            c.chargeProgress = 0;
-            c.intent = this.rollIntent({ ...c, staggered: false });
-            roundLog.push(this.format('explore.combat.log_interrupt'));
-          }
-          this.reducePoise(c, 1, null);
-        }
-        dmg = Math.round(dmg * this.analysisMul(c.enemyId));
-        if (c.staggered) dmg = Math.round(dmg * (1 + STAGGER_DAMAGE_BONUS));
-        dmg = applyColdDamage(s, dmg);
-        c.hp = Math.max(0, c.hp - dmg);
-        c.fogCounter = 0;
-        roundLog.push(this.format('explore.combat.log_spell', { damage: dmg }));
+      const dmg = spell.damage.roll(this.rng);
+      if (spell.interrupts) {
+        c.chargeProgress = 0;
+        c.intent = this.rollIntent({ ...c, staggered: false });
+        roundLog.push(this.format('explore.combat.log_interrupt'));
       }
-      feedback = { shake: 'enemy', float: spellId === 'dispel_pulse' ? '破绽 -2' : '驱雾', sound: 'combat_hit' };
+      const pulse = spellId === 'dispel_pulse';
+      if (spell.poiseLoss) this.reducePoise(c, spell.poiseLoss, pulse ? '驱雾震荡重击地面，冲击波震得对方立足不稳（破绽 -2）！' : null);
+      c.hp = Math.max(0, c.hp - dmg);
+      c.fogCounter = 0;
+      roundLog.push(pulse ? `驱雾震荡炸开一圈清光，造成 ${dmg} 点伤害并驱散了聚拢的灰雾。` : this.format('explore.combat.log_spell', { damage: dmg }));
+      feedback = { shake: 'enemy', float: pulse ? '破绽 -2' : '驱雾', sound: 'combat_hit' };
     } else if (action === 'defend') {
       defending = true;
       this.effects.dispatch([{ type: 'modifyStat', target: 'aether', delta: 6 }]);
       // 敌方意图为攻击且玩家格挡成功：架开破绽 -1
       if (c.intent?.kind === 'attack') {
-        guardParried = true;
         this.reducePoise(c, 1, null);
         roundLog.push(this.format('explore.combat.log_defend', { parry: 1 }));
       } else {
@@ -497,7 +441,7 @@ export class CombatController {
 
     // 敌人回合结算
     this.presentation?.beginStep('enemy');
-    this.enemyTurn(c, roundLog, { defending, guardParried, riskyCast });
+    this.enemyTurn(c, roundLog, defending);
     this.presentation?.beginStep('roundEnd');
 
     const after = this.store.getState();
@@ -536,8 +480,8 @@ export class CombatController {
     return true;
   }
 
-  /** 敌方回合：贴身施法反击 / 普通攻击与雾蚀 / 蓄力释放 / 逼近切换距离 / 诺亚被动减伤 */
-  private enemyTurn(c: CombatState, roundLog: string[], ctx: { defending: boolean; guardParried: boolean; riskyCast: boolean }): void {
+  /** 敌方回合：普通攻击与雾蚀 / 蓄力释放 / 逼近切换距离 / 诺亚被动减伤 */
+  private enemyTurn(c: CombatState, roundLog: string[], defending: boolean): void {
     // 蓄力意图：本回合推进进度，蓄满释放重击
     if (c.intent?.kind === 'charge') {
       c.chargeProgress += 1;
@@ -560,15 +504,12 @@ export class CombatController {
       return;
     }
 
-    // 贴身施法已被反击打断，敌方本回合不再行动
-    if (ctx.riskyCast) return;
-
     const intent = c.intent;
     // 意图已含时段加成，只有缺少预告伤害时才临时计算。
     let dmg = intent?.damage ?? this.withTideBonus(c, this.rng.int(c.minAtk, c.maxAtk));
-    if (ctx.defending) dmg = Math.max(1, Math.floor(dmg / 2));
+    if (defending) dmg = Math.max(1, Math.floor(dmg / 2));
     if (c.wardActive) dmg = Math.max(1, Math.round(dmg * 0.45));
-    if (c.noahCovered && ctx.defending) dmg = Math.max(1, Math.round(dmg * 0.7));
+    if (c.noahCovered && defending) dmg = Math.max(1, Math.round(dmg * 0.7));
 
     // 诺亚态度被动保护：即将承受高伤重击或生命低于 30% 时减半（每场 1 次）
     const hpBefore = this.store.getState().stats.hp ?? 0;
@@ -584,6 +525,7 @@ export class CombatController {
       this.emitFeedback({ sound: 'toast_unlock' });
     }
 
+    dmg = defendedDamage(this.store.getState(), dmg);
     const effects: Effect[] = [{ type: 'modifyStat', target: 'hp', delta: -dmg }];
     this.effects.dispatch(effects);
     roundLog.push(this.format(intent?.kind === 'charge' ? 'explore.combat.log_enemy_heavy' : 'explore.combat.log_enemy_hit', { name: this.reg.t(c.nameKey), damage: dmg }));
@@ -631,9 +573,18 @@ export class CombatController {
 
   /** 胜利战利品 + 首胜成就 */
   private dispatchVictoryLoot(c: CombatState): void {
-    const entry = this.store.getState().enemyAnalysis[c.enemyId] ?? { enemyId: c.enemyId, encounters: 0, defeats: 0, clueCount: 0 };
-    entry.defeats += 1;
-    this.store.mutate((st) => { st.enemyAnalysis[c.enemyId] = entry; });
+    const before = readProgression(this.store.getState());
+    const experience = 20;
+    this.store.mutate((st) => {
+      const entry = st.enemyAnalysis[c.enemyId] ??= { enemyId: c.enemyId, encounters: 0, defeats: 0, clueCount: 0 };
+      entry.defeats++;
+      awardExperience(st, experience);
+    });
+    if (before.required) {
+      const after = readProgression(this.store.getState());
+      const gain = after.level > before.level ? `，升至 ${after.level} 级，可用点数 +${after.points - before.points}` : '';
+      this.pushLog(c, `战斗经验 +${experience}${gain}。`);
+    }
     const effects: Effect[] = [];
     if (c.lootItemId) effects.push({ type: 'addItem', itemId: c.lootItemId, count: c.lootCount || 1 });
     const alreadyWon = Boolean(this.store.getState().player.flags.first_combat_won);

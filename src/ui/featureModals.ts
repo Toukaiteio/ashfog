@@ -42,6 +42,7 @@ import {
   resolveDragMode,
   type DragMode,
 } from './dragControls';
+import { hallStatusLine } from './HallCommunityView';
 import { openSplitPrompt } from './splitPrompt';
 
 type ContainerId = ItemContainerId;
@@ -657,7 +658,6 @@ export function openBulletinModal(host: ModalHost, engine: GameEngine): void {
     const render = () => {
       refreshNpcDynamic(engine);
       const s = engine.store.getState();
-      const step = s.evacStep ?? 0;
       const notes = s.npcDynamic.bulletinNotes ?? [];
       const listHtml = notes
         .map((n) => {
@@ -685,9 +685,10 @@ export function openBulletinModal(host: ModalHost, engine: GameEngine): void {
         .join('');
       body.innerHTML = `
         <div class="modal-head">
-          <h2>${step >= 1 ? '公告栏 · 撤离通知' : '公告栏 · 今日纸条'}</h2>
+          <h2>${escapeHtml(engine.reg.t('expansion.hall.board_title'))}</h2>
           <button type="button" class="link-btn" data-close="1">关闭</button>
         </div>
+        <p class="hc-note-muted">${escapeHtml(hallStatusLine(engine))}</p>
         <div class="hc-notes">${listHtml || '<p class="hc-note-muted">暂无新纸条。</p>'}</div>
       `;
       body.querySelector('[data-close]')?.addEventListener('click', close);

@@ -461,7 +461,11 @@ const node: EventNode = {
       id: 'lina_ask_campus',
       labelKey: `${N}.lina.ask`,
       npcId: 'lina',
-      condition: withIdle({ hasFlag: 'lina_known' }, linaStallOpen, { not: { hasFlag: 'lina_asked_campus' } }),
+      condition: withIdle(
+        { hasFlag: 'lina_known' }, linaStallOpen,
+        { not: { any: [linaAilinActive, { timedObjective: 'find_ailin', status: 'active' }] } },
+        { not: { hasFlag: 'lina_asked_campus' } },
+      ),
       echoLog: false,
       hideEffectBadges: true,
       effects: [

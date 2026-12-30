@@ -1,5 +1,6 @@
 import { ContentRegistry } from '../core/Registry';
 import { I18n } from '../core/i18n';
+import { campusRevisits, campusStoryChoices } from './campus/story';
 import { validateContentIntegrity } from './validate';
 import { INITIAL_LOADOUT } from './config/initialLoadout';
 import { registerBundledLocales } from './locales';
@@ -77,7 +78,13 @@ export function createContentRegistry(locale = 'zh-CN'): ContentRegistry {
     reg.tags.register(def);
   }
   for (const raw of Object.values(nodeModules)) {
-    const def: EventNode = EventNodeSchema.parse(raw);
+    const source = raw as EventNode;
+    const extra = campusStoryChoices(source.id);
+    const def: EventNode = EventNodeSchema.parse({
+      ...source,
+      choices: [...extra, ...source.choices],
+      textVariants: [...(campusRevisits[source.id] ?? []), ...(source.textVariants ?? [])],
+    });
     reg.nodes.register(def);
   }
   for (const raw of Object.values(cgModules)) {

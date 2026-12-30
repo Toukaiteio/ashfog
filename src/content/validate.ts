@@ -2,6 +2,8 @@ import type { ContentRegistry } from '../core/Registry';
 import type { Condition, Effect } from '../core/types';
 import { richTextToPlain } from '../core/text/richTextParser';
 import { CRAFT_RECIPES } from '../core/systems/config';
+import { CAMPUS_WORKS } from '../core/systems/campus';
+import { STORY_MAP_LANDMARKS, WORLD_MAP_NODES } from './exploreMaps/worldGraph';
 
 /**
  * 内容引用完整性检查：在启动/自检阶段一次性捕获“引用了不存在的 ID 或漏写 i18n key”的错误，
@@ -186,6 +188,23 @@ export function validateContentIntegrity(reg: ContentRegistry, locale = 'zh-CN')
 
   if (!reg.nodes.has(reg.startNodeId)) errors.push(`起始节点不存在：${reg.startNodeId}`);
 
+  const mapIds = new Set(WORLD_MAP_NODES.map((point) => point.id));
+  for (const point of WORLD_MAP_NODES) {
+    if (point.group === 'town' || point.group === 'transit' || point.id === 'dorm_304') continue;
+    if (!reg.nodes.tryGet(point.nodeId)?.choices.length) errors.push(`地图地点 ${point.id} 没有可用行动定义`);
+  }
+  for (const [mapId, flag] of CAMPUS_WORKS) {
+    const point = WORLD_MAP_NODES.find(p => p.id === mapId);
+    const node = point && reg.nodes.tryGet(point.nodeId);
+    if (!node?.choices.some(c => c.effects.some(e => e.type === 'setFlag' && e.key === flag && e.value === true))) {
+      errors.push(`校园修复 ${mapId} 缺少设置 ${flag} 的行动`);
+    }
+  }
+  for (const [key, marker] of STORY_MAP_LANDMARKS) {
+    if (!hasKey(key) || !hasKey(marker.labelKey)) errors.push(`剧情地图标注缺少文案 ${key} / ${marker.labelKey}`);
+    if (!mapIds.has(marker.nodeId)) errors.push(`剧情地图标注 ${key} 引用未知地点 ${marker.nodeId}`);
+  }
+
   for (const node of reg.nodes.all()) {
     if (!hasKey(node.titleKey)) errors.push(`节点 ${node.id} 缺少标题 ${node.titleKey}`);
     if (node.world) {
@@ -240,6 +259,11 @@ export function validateContentIntegrity(reg: ContentRegistry, locale = 'zh-CN')
       if (!hasKey(c.labelKey)) errors.push(`节点 ${node.id} 选项缺少文案 ${c.labelKey}`);
       if (c.warningKey && !hasKey(c.warningKey)) errors.push(`节点 ${node.id} 选项缺少警告文案 ${c.warningKey}`);
       if (c.condition) checkCond(c.condition, `${node.id}.${c.id}`);
+      if (c.mapAction) {
+        if (!mapIds.has(c.mapAction.nodeId)) errors.push(`选项 ${c.id} 引用未知地图地点 ${c.mapAction.nodeId}`);
+        if (!hasKey(c.mapAction.labelKey)) errors.push(`选项 ${c.id} 缺少地图文案 ${c.mapAction.labelKey}`);
+        if (c.mapAction.condition) checkCond(c.mapAction.condition, `${node.id}.${c.id}.mapAction`);
+      }
       c.effects.forEach((e) => checkEffect(e, `${node.id}.${c.id}`));
       c.afterTextEffects?.forEach((e) => checkEffect(e, `${node.id}.${c.id}.afterTextEffects`));
       for (const ce of c.conditionalEffects ?? []) {

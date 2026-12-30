@@ -1,4 +1,11 @@
 import { z } from 'zod';
+import type { ContentRegistry } from '../Registry';
+import type { RNG } from '../RNG';
+import type { GameState } from '../types';
+import { applyColdDamage } from '../climate';
+import { ARCHETYPE_SPELLS, equippedArchetypes, MICRO_BOLT_COST } from '../systems/config';
+import { analysisLevel } from '../systems/npcEco';
+import { attribute, payableSpellMp, spellPower } from '../systems/progression';
 
 export type CombatActionType = 'attack' | 'spell' | 'defend' | 'item' | 'retreat';
 
@@ -131,12 +138,64 @@ export const COMBAT_SPELLS = {
   glimmer_bolt: {
     id: 'glimmer_bolt',
     nameKey: 'explore.spells.glimmer_bolt',
-    manaCost: 8,
+    manaCost: MICRO_BOLT_COST,
     minDamage: 16,
     maxDamage: 20,
     bonusVsFogCreature: 4,
   },
 } as const;
+
+/** 预览只计算边界；实际出手才消耗一次随机数。 */
+function damageRange(s: GameState, c: CombatState, min: number, max: number, bonus: number, staggered = c.staggered) {
+  const analysis = analysisLevel(s.enemyAnalysis[c.enemyId]) >= 3 ? 1.12 : 1;
+  const damage = (base: number) => {
+    const value = Math.round((base + bonus) * analysis);
+    return applyColdDamage(s, staggered ? Math.round(value * (1 + STAGGER_DAMAGE_BONUS)) : value);
+  };
+  return { min: damage(min), max: damage(max), roll: (rng: RNG) => damage(rng.int(min, max)) };
+}
+
+export function defendedDamage(s: GameState, damage: number): number {
+  return damage > 0 ? Math.max(1, damage - attribute(s, 'body')) : 0;
+}
+
+export function combatAttack(s: GameState, c: CombatState, reg: ContentRegistry) {
+  const id = s.equipment?.hand?.itemId ?? '';
+  const item = id ? reg.items.tryGet(id) : undefined;
+  const attack = item?.stats?.attack ?? 0;
+  const extra = attack > 3 ? Math.floor(attack / 2) : 0;
+  const [min, max] = id === 'glimmer_staff' ? [17, 22] : id === 'reinforced_stick' ? [14, 18]
+    : id === 'wooden_stick' ? [11, 14] : [8 + extra, 11 + extra];
+  const polearm = item?.tags?.includes('knockback') || ['wooden_stick', 'reinforced_stick', 'glimmer_staff'].includes(id);
+  return {
+    damage: damageRange(s, c, min, max, attribute(s, 'body')),
+    knockback: polearm && c.distance === 'close' && !c.staggered,
+    clearFog: item?.tags?.includes('glimmer_weapon'),
+  };
+}
+
+/** 普通战斗、卡牌战斗及命令校验使用相同的槽位顺序和施法条件。 */
+export function combatSpells(s: GameState, c: CombatState) {
+  return equippedArchetypes(s).actives.filter(Boolean).map((id) => {
+    const spell = ARCHETYPE_SPELLS.find((def) => def.id === id)!;
+    const cost = payableSpellMp(s, spell.mpCost);
+    const ward = id === 'radiant_ward';
+    const pulse = id === 'dispel_pulse';
+    const risky = !ward && c.distance === 'close' && !c.staggered;
+    const bolt = COMBAT_SPELLS.glimmer_bolt;
+    const bonus = spellPower(s);
+    // 微光先破绽再结算伤害，震荡则先造成伤害再削减破绽。
+    const damage = ward || risky ? null : pulse ? damageRange(s, c, 10, 14, bonus)
+      : damageRange(s, c, bolt.minDamage, bolt.maxDamage, bonus + (c.fogCreature ? bolt.bonusVsFogCreature : 0),
+          c.staggered || (c.fogCreature && c.poise <= 1));
+    return {
+      ...spell, cost, damage, risky,
+      disabled: (s.stats.aether ?? 0) < cost,
+      interrupts: Boolean(damage && c.intent?.kind === 'charge' && (pulse || (c.fogCreature && c.chargeProgress > 0))),
+      poiseLoss: !damage || c.staggered ? 0 : pulse ? 2 : c.fogCreature ? 1 : 0,
+    };
+  });
+}
 
 /** 雾蚀压迫：每满 N 回合触发一次环境雾蚀（仅室外入夜时缩短阈值） */
 export const FOG_COUNTER_MAX_DEFAULT = 4;

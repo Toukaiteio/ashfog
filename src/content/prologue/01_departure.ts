@@ -4,6 +4,8 @@ const node: EventNode = {
   id: 'prologue_departure',
   titleKey: 'prologue.node.prologue_departure.title',
   phase: 'prologue',
+  mapRegion: 'poplar_town',
+  mapNodeId: 'home',
   onEnterEffects: [{ type: 'unlockGlossary', entryId: 'loc:poplar_town' }],
   textKeys: [
     'prologue.node.prologue_departure.p1',

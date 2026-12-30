@@ -248,6 +248,7 @@ describe('五大战斗机制', () => {
     const { engine } = makeEngine();
     startCombat(engine);
     engine.store.mutate((s) => {
+      s.player.flags.spell_radiant_ward = true;
       s.archetypeSlots.actives = ['radiant_ward', ''];
       s.equipment.outerwear = { itemId: 'equip_uniform_coat', durability: 60, maxDurability: 60 };
       s.stats.corruption = 10.2;

@@ -1,19 +1,18 @@
 import type { GameEngine } from '../core/GameEngine';
-import { COAT_BROKEN_THRESHOLD, STAGGER_DAMAGE_BONUS, type CombatState, type CombatPresentationStep } from '../core/combat';
+import { combatAttack, combatSpells, defendedDamage, COAT_BROKEN_THRESHOLD, STAGGER_DAMAGE_BONUS, type CombatState, type CombatPresentationStep } from '../core/combat';
 import { combatPlaybackStatus, combatSummaryHtml } from './CombatPlayback';
 import type { CombatPlayback } from './CombatPlayback';
 import type { Command } from '../core/types';
-import { ARCHETYPE_SPELLS } from '../core/systems/config';
 import { regionMetaById, regionMetaByNodeId } from '../core/systems/config';
 import type { ExploreCardDefV2, ExploreChoiceDef } from '../core/systems/config';
 import type { ExploreDeckStateV2 } from '../core/systems/deckEngineV2';
-import { effectiveSpellMpCost, weightRatio } from '../core/systems/deckEngineV2';
+import { weightRatio } from '../core/systems/deckEngineV2';
+import { buildExploreMapGraph } from '../core/systems/exploreMap';
 import { analysisLevel } from '../core/systems/npcEco';
 import { CHOICE_NEXT_SHARDS_SVG } from './icons';
 import { escapeHtml } from './Modals';
 import { renderInlineRichHtml } from './richInlineHtml';
 import { getItemDisplayName } from '../core/equipment';
-import { getPartyManaCostMultiplier } from '../core/party';
 
 const SWAP_OUT_MS = 140;
 const REGION_STAT_ORDER = ['hp', 'aether', 'corruption', 'hunger', 'thirst', 'nutrition', 'outerwear'] as const;
@@ -82,7 +81,6 @@ function hintClass(label: string, tone: string): string {
 export class SingleCardStage {
   private root: HTMLElement | null = null;
   private lastSig = '';
-  private lastRegionTopSig = '';
   private lastRegionBodySig = '';
   private swapTimer: number | null = null;
   private combatMenu: CombatMenu | null = null;
@@ -147,7 +145,6 @@ export class SingleCardStage {
     this.root?.remove();
     this.root = null;
     this.lastSig = '';
-    this.lastRegionTopSig = '';
     this.lastRegionBodySig = '';
     this.hideItemTooltip();
     if (this.keyHandler) {
@@ -183,17 +180,6 @@ export class SingleCardStage {
 
   private visibleChoices(): ExploreChoiceDef[] {
     return this.engine.deckEngineV2.visibleChoices();
-  }
-
-  private combatCommandOrder(): Array<{ kind: 'attack' | 'defend' | 'spell'; spellId?: string }> {
-    const s = this.playback.getState();
-    const actives = (s.archetypeSlots?.actives ?? ['micro_bolt', '']).filter(Boolean).slice(0, 2);
-    const cmds: Array<{ kind: 'attack' | 'defend' | 'spell'; spellId?: string }> = [{ kind: 'attack' }];
-    for (const id of actives) {
-      if (ARCHETYPE_SPELLS.some((d) => d.id === id && d.kind === 'active')) cmds.push({ kind: 'spell', spellId: id });
-    }
-    cmds.push({ kind: 'defend' });
-    return cmds.slice(0, 4);
   }
 
   private bindKeys(): void {
@@ -370,7 +356,6 @@ export class SingleCardStage {
       if (this.root.innerHTML !== '') this.root.innerHTML = '';
       this.root.classList.remove('is-region');
       this.lastSig = '';
-      this.lastRegionTopSig = '';
       this.lastRegionBodySig = '';
       this.hideItemTooltip();
       return;
@@ -387,7 +372,6 @@ export class SingleCardStage {
         this.lastSig = '';
         this.hideItemTooltip();
       }
-      this.lastRegionTopSig = '';
       this.lastRegionBodySig = '';
     }
 
@@ -449,11 +433,6 @@ export class SingleCardStage {
     }
   }
 
-  private regionTotal(st: ExploreDeckStateV2): number {
-    const pending = !st.resultText && st.currentCardId ? 1 : 0;
-    return Math.max(st.total, st.done + st.queue.length + pending, st.done, 1);
-  }
-
   private regionExp(st: ExploreDeckStateV2): number {
     const raw = st.regionId ? (this.playback.getState().regionIntel[st.regionId]?.exploration ?? 0) : 0;
     return Math.max(0, Math.min(100, Math.round(raw)));
@@ -467,93 +446,120 @@ export class SingleCardStage {
   private renderRegion(st: ExploreDeckStateV2): void {
     const root = this.root;
     if (!root) return;
-    // 战斗退场时，旧舞台的延迟换卡不能再覆盖区域结算。
     if (this.swapTimer !== null) {
       window.clearTimeout(this.swapTimer);
       this.swapTimer = null;
     }
-    let top = root.querySelector<HTMLElement>('.sc-region-top');
-    if (!top) {
-      this.hideItemTooltip();
-      root.innerHTML = this.regionShellHtml();
-      top = root.querySelector<HTMLElement>('.sc-region-top')!;
-      this.bindActions(top);
-      this.lastRegionTopSig = '';
-      this.lastRegionBodySig = '';
-    } else if (st.actionStart && !st.resultText) {
-      // 一次行动会先后更新背包、探索度和结果，不用中间值重新展示选项。
-      return;
-    }
+    if (st.actionStart && !st.resultText) return;
 
     const isResult = Boolean(st.resultText);
     const isFinish = !isResult && !st.currentCardId;
     const exp = this.regionExp(st);
-    this.updateRegionTop(top, st, exp, !isFinish && !isResult);
-
     const card = this.engine.deckEngineV2.currentCard();
     const title = isFinish ? this.engine.reg.t('explore.deck.finished') : card?.title ?? '';
+    const mapHtml = this.regionMapBoardHtml(st);
     const bodyHtml = isFinish
       ? this.regionFinishHtml(st, exp)
       : isResult
         ? this.regionResultHtml(st, card)
         : card ? this.regionEventHtml(card) : '';
-    const sig = `${st.currentCardId}|${title}|${bodyHtml}`;
-    if (this.lastRegionBodySig === sig) return;
+
+    const sig = `${st.regionId}|${st.currentCardId}|${isResult ? 'R' : isFinish ? 'F' : 'E'}|${st.visitedCards?.length ?? 0}|${st.revealedCards?.length ?? 0}|${title}|${bodyHtml}`;
+    if (this.lastRegionBodySig === sig && root.querySelector('.emap-shell')) return;
     this.lastRegionBodySig = sig;
     this.hideItemTooltip();
-    const body = root.querySelector<HTMLElement>('.sc-region-body')!;
-    body.classList.toggle('is-result', isResult);
-    body.classList.toggle('is-finish', isFinish);
-    const heading = body.querySelector<HTMLElement>('.sc-region-title')!;
-    if (heading.textContent !== title) heading.textContent = title;
-    const content = body.querySelector<HTMLElement>('.sc-region-content')!;
-    content.innerHTML = bodyHtml;
-    this.bindActions(content);
+
+    root.innerHTML = `<div class="emap-shell is-unified">
+      ${mapHtml}
+      <div class="sc-region-body${isResult ? ' is-result' : ''}${isFinish ? ' is-finish' : ''}">
+        <h2 class="sc-region-title">${escapeHtml(title)}</h2>
+        <div class="sc-region-content">${bodyHtml}</div>
+      </div>
+    </div>`;
+
+    this.bindMapActions(root);
+    this.bindActions(root);
   }
 
-  private regionShellHtml(): string {
-    const reg = this.engine.reg;
-    const run = escapeHtml(reg.t('explore.deck.run'));
-    return `<div class="sc-region-shell">
-      <div class="sc-region-top">
-        <div class="sc-region-run">
-          <span class="sc-region-runlabel">${run}</span>
-          <span class="sc-region-count"></span>
-          <span class="sc-region-segments" role="progressbar" aria-label="${run}" aria-valuemin="0"></span>
-        </div>
-        <div class="sc-region-meta">
-          <span class="sc-region-exp-inline"><span class="sc-region-exp-label">${escapeHtml(reg.t('explore.deck.region_progress'))}</span><span class="sc-region-exp-val"></span></span>
-          <button type="button" class="sc-retreat-btn sc-region-retreat" data-sc-retreat="1">${escapeHtml(reg.t('explore.deck.retreat'))}</button>
-        </div>
-      </div>
-      <div class="sc-region-body">
-        <h2 class="sc-region-title"></h2>
-        <div class="sc-region-content"></div>
-      </div>
+  private regionMapBoardHtml(st: ExploreDeckStateV2): string {
+    const s = this.playback.getState();
+    const meta = regionMetaById(st.regionId);
+    const regionName = meta?.name ?? st.regionId;
+    const graph = buildExploreMapGraph(s, st);
+
+    const edgesSvg = graph.edges
+      .map((e) => {
+        const cls = [
+          'emap-edge',
+          `tier-${e.tier}`,
+          e.traversed ? 'is-traversed' : '',
+          e.dashed ? 'is-dashed' : '',
+        ].filter(Boolean).join(' ');
+        const attrs = `data-edge-from="${escapeHtml(e.from)}" data-edge-to="${escapeHtml(e.to)}"`;
+        if (e.style === 'elbow') {
+          return `<path class="${cls}" ${attrs} d="M ${e.x1} ${e.y1} L ${e.x1} ${e.y2} L ${e.x2} ${e.y2}" />`;
+        }
+        return `<line class="${cls}" ${attrs} x1="${e.x1}" y1="${e.y1}" x2="${e.x2}" y2="${e.y2}" />`;
+      })
+      .join('');
+
+    const nodesHtml = graph.nodes
+      .map((n) => {
+        const leftPct = ((n.x / 780) * 100).toFixed(2);
+        const topPct = ((n.y / 470) * 100).toFixed(2);
+        const cls = [
+          'emap-node',
+          `is-${n.status}`,
+          n.kind === 'landmark' ? 'is-landmark' : '',
+          n.kind === 'encounter' ? 'is-encounter' : '',
+          n.kind === 'ambient' ? 'is-ambient' : '',
+          n.kind === 'passage' ? 'is-passage' : '',
+        ].filter(Boolean).join(' ');
+        const dot = '<span class="emap-node-dot" aria-hidden="true"></span>';
+        if (!n.interactive) {
+          return `<div class="${cls}" style="left:${leftPct}%;top:${topPct}%" data-label-pos="${n.labelPos}" aria-hidden="true">${dot}<span class="emap-node-label">${escapeHtml(n.label)}</span></div>`;
+        }
+        const disabled = n.status === 'visited' || n.isCurrent || !n.reachable || Boolean(st.resultText);
+        return `<button type="button" class="${cls}" style="left:${leftPct}%;top:${topPct}%" data-label-pos="${n.labelPos}" data-emap-node="${escapeHtml(n.cardId)}" data-emap-current="${n.isCurrent ? '1' : '0'}"${disabled ? ' disabled' : ''}>${dot}<span class="emap-node-label">${escapeHtml(n.label)}</span></button>`;
+      })
+      .join('');
+
+    return `<div class="emap-board" role="region" aria-label="${escapeHtml(regionName)}探索地图">
+      <svg class="emap-lines" viewBox="0 0 780 470" preserveAspectRatio="xMidYMid meet" aria-hidden="true">${edgesSvg}</svg>
+      <div class="emap-nodes">${nodesHtml}</div>
     </div>`;
   }
 
-  private updateRegionTop(top: HTMLElement, st: ExploreDeckStateV2, exp: number, canRetreat: boolean): void {
-    const total = this.regionTotal(st);
-    const done = Math.min(st.done, total);
-    const sig = `${done}/${total}|${exp}|${canRetreat}`;
-    if (this.lastRegionTopSig === sig) return;
-    this.lastRegionTopSig = sig;
-    top.querySelector<HTMLElement>('.sc-region-count')!.textContent = `${done} / ${total}`;
-    top.querySelector<HTMLElement>('.sc-region-exp-val')!.textContent = `${exp}%`;
-    top.querySelector<HTMLButtonElement>('.sc-region-retreat')!.disabled = !canRetreat;
-
-    // 保留每一段，让当前段原位变为已完成；只有插入或移除事件才增减节点。
-    const bar = top.querySelector<HTMLElement>('.sc-region-segments')!;
-    bar.setAttribute('aria-valuemax', String(total));
-    bar.setAttribute('aria-valuenow', String(done));
-    while (bar.childElementCount > total) bar.lastElementChild!.remove();
-    if (bar.childElementCount < total) {
-      bar.insertAdjacentHTML('beforeend', '<span class="sc-region-segment" aria-hidden="true"></span>'.repeat(total - bar.childElementCount));
-    }
-    Array.from(bar.children).forEach((segment, idx) => {
-      segment.classList.toggle('is-done', idx < done);
-      segment.classList.toggle('is-current', idx === done && canRetreat);
+  private bindMapActions(root: HTMLElement): void {
+    const edges = Array.from(root.querySelectorAll<SVGElement>('.emap-edge'));
+    const setHot = (cardId: string | null) => {
+      for (const el of edges) {
+        const hit = Boolean(cardId && (el.dataset.edgeFrom === cardId || el.dataset.edgeTo === cardId));
+        el.classList.toggle('is-hot', hit);
+      }
+    };
+    root.querySelectorAll<HTMLButtonElement>('[data-emap-node]').forEach((btn) => {
+      const cardId = btn.dataset.emapNode ?? null;
+      btn.addEventListener('mouseenter', () => setHot(cardId));
+      btn.addEventListener('mouseleave', () => setHot(null));
+      btn.addEventListener('focus', () => setHot(cardId));
+      btn.addEventListener('blur', () => setHot(null));
+      btn.addEventListener('click', () => {
+        if (!cardId || btn.dataset.emapCurrent === '1') return;
+        this.engine.dispatch({ type: 'EXPLORE_V2_MOVE', cardId });
+        this.lastRegionBodySig = '';
+        this.render();
+      });
+    });
+    root.querySelector<HTMLButtonElement>('[data-emap-investigate]')?.addEventListener('click', () => {
+      this.engine.dispatch({ type: 'EXPLORE_V2_INVESTIGATE' });
+      this.lastRegionBodySig = '';
+      this.render();
+    });
+    root.querySelector<HTMLButtonElement>('[data-emap-rest]')?.addEventListener('click', () => {
+      this.engine.dispatch({ type: 'EXPLORE_V2_REST' });
+      this.lastRegionBodySig = '';
+      this.render();
     });
   }
 
@@ -836,7 +842,7 @@ export class SingleCardStage {
     const controls = this.playback.busy ? (this.playback.sequence?.before.combat ?? c) : c;
     setText(shell.querySelector('.sc-companion'), cooldown < 0 ? '' : cooldown === 0
       ? this.combatText('noah_ready') : this.combatText('noah_cooldown', { rounds: cooldown }));
-    this.updateCombatRows(shell.querySelector<HTMLElement>('.sc-commands')!, this.combatRows(c, lv), true);
+    this.updateCombatRows(shell.querySelector<HTMLElement>('.sc-commands')!, this.combatRows(c), true);
     const retreat = shell.querySelector<HTMLButtonElement>('[data-sc-cmd="retreat"]')!;
     setText(retreat, this.combatText(c.staggered ? 'retreat_safe' : 'retreat_normal'));
     retreat.classList.toggle('is-safe', c.staggered);
@@ -880,7 +886,7 @@ export class SingleCardStage {
     const kind = intent?.kind ?? '';
     const hint = !intent ? '' : kind === 'approach' ? this.combatText('closing')
       : kind === 'staggered' ? this.combatText('stagger_opening', { bonus: Math.round(100 * STAGGER_DAMAGE_BONUS) })
-      : lv >= 2 && intent.damage !== undefined ? this.combatText('incoming', { damage: intent.damage })
+      : lv >= 2 && intent.damage !== undefined ? this.combatText('incoming', { damage: defendedDamage(this.playback.getState(), intent.damage) })
       : this.combatText('unknown_damage');
     const sig = `${kind}:${intent?.label}:${hint}:${this.playback.busy}`;
     if (slot.dataset.sig === sig) return;
@@ -891,55 +897,32 @@ export class SingleCardStage {
       <strong>${escapeHtml(intent.label)}</strong><span class="sc-intent-hint">${escapeHtml(hint)}</span>` : '';
   }
 
-  private combatRows(c: CombatState, lv: number): CombatRow[] {
+  private combatRows(c: CombatState): CombatRow[] {
     const s = this.playback.getState();
-    const handId = s.equipment.hand?.itemId ?? '';
-    const hand = handId ? this.engine.reg.items.tryGet(handId) : undefined;
-    const close = c.distance === 'close' && !c.staggered;
-    const aether = s.stats.aether ?? 0;
-    const canParry = c.intent?.kind === 'attack';
-    const rows: CombatRow[] = [];
-    for (const { kind, spellId } of this.combatCommandOrder()) {
-      const tags: CombatTag[] = [];
-      if (kind === 'attack') {
-        const bonus = (hand?.stats?.attack ?? 0) > 3 ? Math.floor((hand?.stats?.attack ?? 0) / 2) : 0;
-        const [min, max] = handId === 'glimmer_staff' ? [17, 22] : handId === 'reinforced_stick' ? [14, 18]
-          : handId === 'wooden_stick' ? [11, 14] : [8 + bonus, 11 + bonus];
-        const damage = (base: number) => Math.round(Math.round(base * (lv >= 3 ? 1.12 : 1)) * (c.staggered ? 1 + STAGGER_DAMAGE_BONUS : 1));
-        if (close && (hand?.tags?.includes('knockback') || ['wooden_stick', 'reinforced_stick', 'glimmer_staff'].includes(handId))) {
-          tags.push({ text: this.combatText('repel'), tone: 'gain' });
-        }
-        if (hand?.tags?.includes('glimmer_weapon')) tags.push({ text: this.combatText('clear_fog'), tone: 'gain' });
-        tags.push({ text: this.combatText('attack_range', { min: damage(min), max: damage(max) }) });
-        rows.push({ command: { type: 'COMBAT_ACTION', action: kind }, label: this.combatText('attack'), tags });
-      } else if (kind === 'spell') {
-        const spell = ARCHETYPE_SPELLS.find((def) => def.id === spellId);
-        if (!spell) continue;
-        const cost = effectiveSpellMpCost(s, spell.mpCost);
-        const disabled = aether < cost;
-        const pulse = spell.id === 'dispel_pulse';
-        if (spell.id === 'radiant_ward') {
-          tags.push({ text: this.combatText('ward') });
-        } else if (close) {
-          tags.push({ text: this.combatText('counter_warning'), tone: 'loss' });
-        } else {
-          if (!disabled && c.intent?.kind === 'charge' && (pulse || (c.fogCreature && c.chargeProgress > 0))) {
-            tags.push({ text: this.combatText('spell_interrupt'), tone: 'gain' });
-          }
-          if (!c.staggered && (pulse || c.fogCreature)) tags.push({ text: this.combatText('poise_loss', { value: pulse ? 2 : 1 }) });
-          tags.push({ text: this.combatText('clear_fog') });
-        }
-        // 施法先检查门槛，同行减耗在实际扣魔时生效。
-        const paid = cost * getPartyManaCostMultiplier(s);
-        const costKey = disabled ? 'mp_short' : paid < cost ? 'mp_discount' : 'mp_use';
-        tags.push({ text: this.combatText(costKey, { cost, paid: unsignedNumber(paid) }), tone: disabled ? 'loss' : 'mana' });
-        rows.push({ command: { type: 'COMBAT_ACTION', action: kind, spellId: spell.id }, label: spell.name, tags, disabled });
+    const attack = combatAttack(s, c, this.engine.reg);
+    const tags: CombatTag[] = [];
+    if (attack.knockback) tags.push({ text: this.combatText('repel'), tone: 'gain' });
+    if (attack.clearFog) tags.push({ text: this.combatText('clear_fog'), tone: 'gain' });
+    tags.push({ text: this.combatText('attack_range', { min: attack.damage.min, max: attack.damage.max }) });
+    const rows: CombatRow[] = [{ command: { type: 'COMBAT_ACTION', action: 'attack' }, label: this.combatText('attack'), tags }];
+    for (const spell of combatSpells(s, c)) {
+      const hints: CombatTag[] = [];
+      if (spell.risky) {
+        hints.push({ text: this.combatText('counter_warning'), tone: 'loss' });
+      } else if (spell.damage) {
+        if (spell.interrupts && !spell.disabled) hints.push({ text: this.combatText('spell_interrupt'), tone: 'gain' });
+        if (spell.poiseLoss) hints.push({ text: this.combatText('poise_loss', { value: spell.poiseLoss }) });
+        hints.push({ text: this.combatText('spell_effect', { min: spell.damage.min, max: spell.damage.max }) });
       } else {
-        if (canParry) tags.push({ text: this.combatText('defend_parry'), tone: 'gain' });
-        tags.push({ text: this.combatText('guard') }, this.manaRestoreTag(6));
-        rows.push({ command: { type: 'COMBAT_ACTION', action: kind }, label: this.combatText('defend'), tags });
+        hints.push({ text: this.combatText('ward') });
       }
+      hints.push({ text: this.combatText(spell.disabled ? 'mp_short' : 'mp_use', { cost: spell.cost }), tone: spell.disabled ? 'loss' : 'mana' });
+      rows.push({ command: { type: 'COMBAT_ACTION', action: 'spell', spellId: spell.id }, label: spell.name, tags: hints, disabled: spell.disabled });
     }
+    const guard: CombatTag[] = [];
+    if (c.intent?.kind === 'attack') guard.push({ text: this.combatText('defend_parry'), tone: 'gain' });
+    guard.push({ text: this.combatText('guard') }, this.manaRestoreTag(6));
+    rows.push({ command: { type: 'COMBAT_ACTION', action: 'defend' }, label: this.combatText('defend'), tags: guard });
     return rows;
   }
 

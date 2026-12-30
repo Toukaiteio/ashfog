@@ -2,212 +2,169 @@ import type { GameEngine } from '../core/GameEngine';
 import type { ContentRegistry } from '../core/Registry';
 import type { GameState } from '../core/types';
 import { evaluateCondition, explainCondition } from '../core/ConditionEvaluator';
-import { REGIONS_META, regionMetaById, regionMetaByNodeId, type RegionMetaDef } from '../core/systems/config';
+import { regionMetaById } from '../core/systems/config';
+import { buildWorldMapGraph, isFreeWorldMap, type WorldMapNodeView } from '../core/systems/worldMap';
 import { escapeHtml } from './Modals';
 import { renderInlineRichHtml } from './richInlineHtml';
 import { iconMarkup } from './components/Icon';
 
-type LocAction = 'current' | 'travel' | 'region' | 'placeholder' | 'locked';
-type LocTone = 'safe' | 'polluted' | 'locked' | 'muted' | 'current' | 'rumored';
-type LocGroupKey = 'inner' | 'outer' | 'other';
+type LocAction = 'current' | 'travel' | 'pathfind' | 'survey' | 'placeholder' | 'locked';
+type LocGroupKey = 'inner' | 'outer' | 'exile' | 'other';
 
 interface LocationRow {
   nameHtml: string;
   infoHtml: string;
-  infoTone: LocTone;
+  infoTone: 'safe' | 'locked' | 'muted' | 'current' | 'rumored';
   action: LocAction;
-  targetNodeId?: string;
-  regionId?: string;
-  placeholderKey?: string;
+  target?: string;
+  current?: boolean;
+  safe?: boolean;
+  objective?: string;
   noteHtml?: string;
   title?: string;
 }
 
-interface RegionIntelView {
-  info: string;
-  tone: LocTone;
-  note?: string;
-}
-
-function regionIntelView(reg: ContentRegistry, state: GameState, regionId: string): RegionIntelView {
-  const intel = state.regionIntel?.[regionId];
-  if (!intel || intel.intelLevel === 'unknown') {
-    return { info: reg.t('ui.hud.loc_unexplored'), tone: 'muted' };
-  }
-  if (intel.intelLevel === 'rumored') {
-    const fog = intel.rumoredFog === 'high' ? 'high' : intel.rumoredFog === 'mid' ? 'mid' : 'low';
-    return {
-      info: reg.t(`explore.intel.rumored_fog_${fog}`),
-      tone: 'rumored',
-      note: intel.noteKey ? reg.t(intel.noteKey) : undefined,
-    };
-  }
-  const pct = Math.max(0, Math.min(100, Math.round(intel.exploration ?? 0)));
-  const meta = regionMetaById(regionId);
-  const note = meta && intel.exploration >= 25 ? `${meta.findings} · ${meta.risk}` : undefined;
-  return { info: `${pct}%`, tone: 'safe', note };
-}
-
-function regionMetaByLabelKey(reg: ContentRegistry, labelKey: string): RegionMetaDef | undefined {
-  for (const meta of REGIONS_META) {
-    const def = reg.nodes.tryGet(meta.nodeId);
-    if (def?.titleKey === labelKey) return meta;
-  }
-  return undefined;
-}
-
 function renderLocationRow(row: LocationRow): string {
-  const clickable = row.action === 'travel' || row.action === 'region' || row.action === 'placeholder';
+  const clickable = row.action !== 'current' && row.action !== 'locked';
   const tag = clickable ? 'button' : 'div';
   const classes = ['loc-row'];
-  if (row.action === 'current') classes.push('is-current');
+  if (row.current) classes.push('is-current');
+  if (row.safe) classes.push('is-sheltered');
+  if (row.objective) classes.push('has-objective');
+  if (row.action === 'survey') classes.push('is-survey');
   if (row.action === 'locked') classes.push('is-locked');
   if (row.action === 'placeholder') classes.push('is-placeholder');
   if (clickable) classes.push('is-travel');
   if (row.noteHtml) classes.push('has-note');
 
   let attrs = '';
-  if (clickable) {
-    attrs += ' type="button"';
-    if (row.action === 'travel' && row.targetNodeId) {
-      attrs += ` data-loc-action="travel" data-loc-node="${escapeHtml(row.targetNodeId)}"`;
-    } else if (row.action === 'region' && row.regionId) {
-      attrs += ` data-loc-action="region" data-loc-region="${escapeHtml(row.regionId)}"`;
-    } else if (row.action === 'placeholder' && row.placeholderKey) {
-      attrs += ` data-loc-action="placeholder" data-loc-placeholder="${escapeHtml(row.placeholderKey)}"`;
-    }
+  if (clickable && row.target) {
+    const attr = row.action === 'survey' ? 'site' : row.action === 'placeholder' ? 'placeholder' : 'node';
+    attrs += ` type="button" data-loc-action="${row.action}" data-loc-${attr}="${escapeHtml(row.target)}"`;
   } else if (row.action === 'locked') {
     attrs += ' aria-disabled="true"';
-  } else if (row.action === 'current') {
-    attrs += ' aria-current="true"';
   }
+  if (row.current) attrs += ' aria-current="true"';
   if (row.title) attrs += ` title="${escapeHtml(row.title)}"`;
 
   const noteHtml = row.noteHtml ? `<span class="loc-note">${row.noteHtml}</span>` : '';
   return `<${tag} class="${classes.join(' ')}"${attrs}><span class="loc-main"><span class="loc-head"><span class="loc-name">${row.nameHtml}</span><span class="loc-info is-${row.infoTone}">${row.infoHtml}</span></span>${noteHtml}</span></${tag}>`;
 }
 
-/**
- * 右栏 / 移动端区域页签共用的地点目录 HTML。
- * 结构：当前地点置顶 → 楼内分区 / 校园周边（按目标节点元数据分组）→ 其余周边。
- * 每个目的地只保留一个信息位：已探索显示探索度，传闻显示雾情与备注，未探索显示「未探索」，锁定显示原因。
- */
-export function renderLocationDirectoryHtml(engine: GameEngine, state: GameState = engine.store.getState()): string {
+function mapRow(reg: ContentRegistry, state: GameState, site: WorldMapNodeView, currentName?: string): LocationRow {
+  const survey = site.action === 'survey';
+  const action: LocAction = survey ? 'survey' : site.isCurrent ? 'current' : site.lockReason ? 'locked' : 'pathfind';
+  const name = currentName ?? site.label;
+  const info = survey ? reg.t('worldMap.survey')
+    : site.isCurrent ? reg.t('ui.hud.loc_current')
+    : site.lockReason ?? reg.t('explore.deck.explore_minutes', { minutes: site.travelMinutes });
+  const notes: string[] = [];
+  if (site.objective) notes.push(escapeHtml(reg.t('worldMap.objective', { title: site.objective })));
+  if (site.safe) notes.push(escapeHtml(reg.t('worldMap.sheltered')));
+
+  const intel = state.regionIntel?.[site.regionId ?? site.id];
+  const meta = site.regionId ? regionMetaById(site.regionId) : undefined;
+  if (action === 'pathfind' && intel?.intelLevel === 'rumored') {
+    const fog = intel.rumoredFog === 'high' ? 'high' : intel.rumoredFog === 'mid' ? 'mid' : 'low';
+    notes.push(escapeHtml(reg.t(`explore.intel.rumored_fog_${fog}`)));
+    if (intel.noteKey) notes.push(renderInlineRichHtml(reg, reg.t(intel.noteKey), false));
+  } else if (action === 'pathfind' && site.exploration !== null) {
+    notes.push(`${site.exploration}%`);
+    if (meta && site.exploration >= 25) notes.push(renderInlineRichHtml(reg, site.safe ? meta.findings : `${meta.findings} · ${meta.risk}`, false));
+  }
+  return {
+    nameHtml: escapeHtml(name),
+    infoHtml: escapeHtml(info),
+    infoTone: site.lockReason ? 'locked' : site.isCurrent ? 'current' : intel?.intelLevel === 'rumored' ? 'rumored' : 'safe',
+    action,
+    target: survey ? site.id : site.nodeId,
+    current: site.isCurrent,
+    safe: site.safe,
+    objective: site.objective,
+    noteHtml: notes.join(' · '),
+    title: [name, info, site.objective, meta?.risk].filter(Boolean).join(' · '),
+  };
+}
+
+/** 序章按节点实际开放的出口演出；觉醒抉择等未绑定目标的说明行不可点击。 */
+function storyRows(engine: GameEngine, state: GameState): LocationRow[] {
   const reg = engine.reg;
   const node = engine.currentNode();
-  const w = node.world;
-  const groups: Record<LocGroupKey, LocationRow[]> = { inner: [], outer: [], other: [] };
-  const seenNodes = new Set<string>([node.id]);
-  const seenRegions = new Set<string>();
-  const placeholderSet = new Set(engine.placeholderExits(node));
-  const travelableSet = new Set(engine.travelableExits(node));
-
-  for (const ex of w?.exits ?? []) {
-    const target = ex.targetNodeId;
-    if (target && seenNodes.has(target)) continue;
-    const meta = target ? regionMetaByNodeId(target) : regionMetaByLabelKey(reg, ex.labelKey);
+  const placeholders = new Set(engine.placeholderExits(node));
+  const exits = new Set(engine.travelableExits(node));
+  const rows: LocationRow[] = [];
+  for (const ex of node.world?.exits ?? []) {
     const label = reg.t(ex.labelKey);
     const nameHtml = ex.richLabelKey ? renderInlineRichHtml(reg, reg.t(ex.richLabelKey), false) : escapeHtml(label);
-    const groupKey: LocGroupKey = meta
-      ? meta.indoor
-        ? 'inner'
-        : 'outer'
-      : target === 'dorm_hub' || target === 'dorm_hall'
-        ? 'inner'
-        : 'other';
-
-    if (placeholderSet.has(ex)) {
-      if (!ex.placeholderKey) continue;
-      groups[groupKey].push({
+    if (ex.placeholderKey && placeholders.has(ex)) {
+      rows.push({
         nameHtml,
         infoHtml: escapeHtml(reg.t('ui.hud.loc_placeholder')),
         infoTone: 'muted',
         action: 'placeholder',
-        placeholderKey: ex.placeholderKey,
+        target: ex.placeholderKey,
         title: reg.t(ex.placeholderKey),
       });
-      continue;
-    }
-
-    if (travelableSet.has(ex) && target) {
-      seenNodes.add(target);
-      if (meta) seenRegions.add(meta.id);
-      const view = meta ? regionIntelView(reg, state, meta.id) : null;
-      groups[groupKey].push({
+    } else if (ex.targetNodeId && exits.has(ex)) {
+      rows.push({
         nameHtml,
-        infoHtml: view ? escapeHtml(view.info) : iconMarkup({ name: 'arrow-right', size: 12 }),
-        infoTone: view ? view.tone : 'muted',
+        infoHtml: iconMarkup({ name: 'arrow-right', size: 12 }),
+        infoTone: 'muted',
         action: 'travel',
-        targetNodeId: target,
-        noteHtml: view?.note ? renderInlineRichHtml(reg, view.note, false) : undefined,
-        title: meta?.risk ?? label,
+        target: ex.targetNodeId,
+        title: label,
       });
-      continue;
+    } else {
+      let reason: string | null = null;
+      if (ex.lockedLabelKey) reason = reg.t(ex.lockedLabelKey);
+      else if (ex.statusKey && ex.statusKey !== 'world.exitStatus.open') reason = reg.t(ex.statusKey);
+      else if (ex.condition && !evaluateCondition(ex.condition, { state, reg })) {
+        reason = explainCondition(ex.condition, state, reg);
+      }
+      rows.push({
+        nameHtml,
+        infoHtml: escapeHtml(reason ?? reg.t('ui.hud.loc_locked')),
+        infoTone: 'locked',
+        action: 'locked',
+        title: label,
+      });
     }
-
-    let reason: string | null = null;
-    const requiredItemId = meta?.requiredItemId;
-    if (ex.lockedLabelKey) reason = reg.t(ex.lockedLabelKey);
-    else if (ex.statusKey && ex.statusKey !== 'world.exitStatus.open') reason = reg.t(ex.statusKey);
-    else if (ex.condition && !evaluateCondition(ex.condition, { state, reg })) {
-      reason = explainCondition(ex.condition, state, reg);
-    } else if (requiredItemId && (state.inventory[requiredItemId] ?? 0) <= 0) {
-      const itemName = reg.items.has(requiredItemId) ? reg.t(reg.items.get(requiredItemId).nameKey) : requiredItemId;
-      reason = reg.t('ui.hud.loc_need_item', { name: itemName });
-    }
-    groups[groupKey].push({
-      nameHtml,
-      infoHtml: escapeHtml(reason ?? reg.t('ui.hud.loc_locked')),
-      infoTone: 'locked',
-      action: 'locked',
-      title: label,
-    });
   }
+  return rows;
+}
 
-  // 宿舍楼大厅：把 6 个楼内探索分区并入「楼内分区」分组，不再占用中栏选项。
-  if (node.id === 'dorm_hall' && (state.evacStep ?? 0) < 4) {
-    for (const meta of REGIONS_META.filter((m) => m.listedInHall)) {
-      if (seenRegions.has(meta.id) || seenNodes.has(meta.nodeId)) continue;
-      const nodeDef = reg.nodes.tryGet(meta.nodeId);
-      const name = nodeDef ? reg.t(nodeDef.titleKey) : meta.name;
-      const req = meta.requiredItemId;
-      if (req && (state.inventory[req] ?? 0) <= 0) {
-        const itemName = reg.items.has(req) ? reg.t(reg.items.get(req).nameKey) : req;
-        groups.inner.push({
-          nameHtml: escapeHtml(name),
-          infoHtml: escapeHtml(reg.t('ui.hud.loc_need_item', { name: itemName })),
-          infoTone: 'locked',
-          action: 'locked',
-          title: `${name} · ${meta.risk}`,
-        });
+/** 右栏和手机共用地图的准入、耗时与标记。304 等剧情选项仍从原行动区选择。 */
+export function renderLocationDirectoryHtml(engine: GameEngine, state: GameState = engine.store.getState()): string {
+  const reg = engine.reg;
+  const node = engine.currentNode();
+  const currentName = reg.t(node.world?.locationKey ?? node.titleKey);
+  let current: LocationRow = {
+    nameHtml: escapeHtml(currentName),
+    infoHtml: escapeHtml(reg.t('ui.hud.loc_current')),
+    infoTone: 'current',
+    current: true,
+    action: 'current',
+  };
+  const groups: Record<LocGroupKey, LocationRow[]> = { inner: [], outer: [], exile: [], other: [] };
+  if (isFreeWorldMap(state)) {
+    const graph = buildWorldMapGraph(engine, state);
+    for (const site of graph.nodes) {
+      if (site.isCurrent) {
+        current = mapRow(reg, state, site, currentName);
         continue;
       }
-      const view = regionIntelView(reg, state, meta.id);
-      groups.inner.push({
-        nameHtml: escapeHtml(name),
-        infoHtml: escapeHtml(view.info),
-        infoTone: view.tone,
-        action: 'region',
-        regionId: meta.id,
-        noteHtml: view.note ? renderInlineRichHtml(reg, view.note, false) : undefined,
-        title: `${name} · ${meta.risk}`,
-      });
+      if (site.action !== 'pathfind' && site.action !== 'survey' && !site.lockReason) continue;
+      const group = site.group === 'dorm' ? 'inner' : site.group === 'exile' ? 'exile' : 'outer';
+      groups[group].push(mapRow(reg, state, site));
     }
+  } else if (!state.combat && !state.exploreDeckV2 && !state.pendingChoiceText && !state.practice && !node.mapChoicesOnly) {
+    groups.other = storyRows(engine, state);
   }
-
-  const currentName = w ? reg.t(w.locationKey) : reg.t(node.titleKey);
-  const parts: string[] = [
-    renderLocationRow({
-      nameHtml: escapeHtml(currentName),
-      infoHtml: escapeHtml(reg.t('ui.hud.loc_current')),
-      infoTone: 'current',
-      action: 'current',
-    }),
-  ];
-
+  const parts = [renderLocationRow(current)];
   const groupDefs: Array<{ key: LocGroupKey; captionKey?: string }> = [
     { key: 'inner', captionKey: 'ui.hud.loc_group_inner' },
     { key: 'outer', captionKey: 'ui.hud.loc_group_outer' },
+    { key: 'exile', captionKey: 'worldMap.group_exile' },
     { key: 'other' },
   ];
   for (const def of groupDefs) {
@@ -221,21 +178,27 @@ export function renderLocationDirectoryHtml(engine: GameEngine, state: GameState
   return parts.join('');
 }
 
-/** 为地点目录中的可点击行绑定导航行为（TRAVEL / OPEN_EXPLORE_REGION / PLACEHOLDER_EXIT）。 */
 export function bindLocationDirectory(host: HTMLElement, engine: GameEngine, onNavigate?: () => void): void {
   host.querySelectorAll<HTMLButtonElement>('button[data-loc-action]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const action = btn.dataset.locAction;
-      if (action === 'travel' && btn.dataset.locNode) {
-        engine.dispatch({ type: 'TRAVEL', nodeId: btn.dataset.locNode });
-      } else if (action === 'region' && btn.dataset.locRegion) {
-        engine.dispatch({ type: 'OPEN_EXPLORE_REGION', regionId: btn.dataset.locRegion });
-      } else if (action === 'placeholder' && btn.dataset.locPlaceholder) {
-        engine.dispatch({ type: 'PLACEHOLDER_EXIT', placeholderKey: btn.dataset.locPlaceholder });
+      const state = engine.store.getState();
+      if (state.combat || state.exploreDeckV2 || state.pendingChoiceText || engine.currentNode().mapChoicesOnly) return;
+      const { locAction, locSite, locNode, locPlaceholder } = btn.dataset;
+      let result: unknown;
+      if (state.practice) {
+        if (locAction !== 'survey' || !locSite || !buildWorldMapGraph(engine).nodes.some((n) => n.id === locSite && n.action === 'survey')) return;
+        result = engine.dispatch({ type: 'PRACTICE_INPUT', input: `site:${locSite}`, waitForText: true });
+      } else if (isFreeWorldMap(state)) {
+        if (locAction !== 'pathfind' || !locNode) return;
+        result = engine.dispatch({ type: 'WORLD_MAP_PATH_TRAVEL', targetNodeId: locNode });
+      } else if (locAction === 'travel' && locNode) {
+        result = engine.dispatch({ type: 'TRAVEL', nodeId: locNode });
+      } else if (locAction === 'placeholder' && locPlaceholder) {
+        result = engine.dispatch({ type: 'PLACEHOLDER_EXIT', placeholderKey: locPlaceholder });
       } else {
         return;
       }
-      onNavigate?.();
+      if (result !== false) onNavigate?.();
     });
   });
 }

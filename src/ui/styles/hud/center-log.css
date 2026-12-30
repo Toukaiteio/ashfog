@@ -11,6 +11,35 @@
   padding: 0;
 }
 
+.ai-story-notice {
+  display: block;
+  margin: 0 0 8px;
+  color: #9AA3AC;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.log-entry.is-ai-story + .log-entry.is-ai-story:not(.is-beat-start) .ai-story-notice {
+  display: none;
+}
+
+#practice-host:not([hidden]) {
+  flex: 0 0 auto;
+  width: 100%;
+  padding-bottom: 32px;
+}
+
+#log-box[hidden], #decision-zone[hidden] { display: none; }
+
+@media (max-width: 767px) {
+  #mobile-progression .rpg-progress[open] {
+    max-height: 38dvh;
+    overflow-y: auto;
+  }
+  #mobile-progression { padding: 0 16px; }
+  #mobile-progression .rpg-progress { margin-top: 4px; }
+}
+
 .center-inner {
   width: 100%;
   max-width: 680px;
@@ -147,6 +176,10 @@
 .choice-row[data-lina-trade],
 .choice-row[data-lina-parcel] {
   flex-wrap: nowrap;
+}
+
+.choice-row[data-lina-trade='stone_for_dress_box'] {
+  border: 1px solid #CFA66B;
 }
 
 .choice-stream.is-held .choice-row {

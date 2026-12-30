@@ -33,6 +33,9 @@ const messages = {
   warning: {
     major_story_impact: "对剧情有重大影响",
   },
+  ai_story: {
+    generated: "此段剧情由 AI 生成，之后会发生改动。",
+  },
   quest_toast: {
     side_new: "新支线 · {name}",
     npc_new: "NPC 委托 · {name}",

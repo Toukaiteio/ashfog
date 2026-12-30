@@ -5,6 +5,8 @@ const node: EventNode = {
   id: 'prologue_dorm_meet',
   titleKey: 'prologue.node.prologue_dorm_meet.title',
   phase: 'prologue',
+  mapRegion: 'oran_campus',
+  mapNodeId: 'dorm_hub',
   world: {
     locationKey: 'prologue.node.prologue_dorm_meet.title',
     env: [],

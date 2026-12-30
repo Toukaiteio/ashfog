@@ -34,6 +34,7 @@ function makeEngine(temperature = 36.6) {
     s.equipment = {};
     s.partyMembers = [];
     s.learnedSpells = ['glimmer_bolt'];
+    s.player.flags.spell_dispel_pulse = true;
     s.archetypeSlots = { actives: ['micro_bolt', 'dispel_pulse'], passive: '' };
     s.stats.hp = 80;
     s.stats.aether = 80;

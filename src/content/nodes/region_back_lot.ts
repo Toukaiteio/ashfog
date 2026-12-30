@@ -1,41 +1,18 @@
-import type { EventNode } from '../../core/types';
+import { action, has, repair } from '../campus/actions';
+import { campusSite } from '../campus/site';
 
-/** 校园后的空地：寻找艾琳随机事件链阶段 2 / 3 发生地 */
-const node: EventNode = {
-  id: 'region_back_lot',
-  titleKey: 'expansion.map.back_lot',
-  phase: 'world',
-  bodyLogStyle: 'narrative',
-  world: {
-    locationKey: 'expansion.map.back_lot',
-    env: [],
-    intel: [],
-    objectives: ['world.obj.main_survive_campus'],
-    exits: [
-      { labelKey: 'explore.map.dorm_outskirts', targetNodeId: 'dorm_outskirts', statusKey: 'world.exitStatus.open' },
-      { labelKey: 'explore.map.dorm_hall', targetNodeId: 'dorm_hall', statusKey: 'world.exitStatus.open' },
-    ],
-  },
-  textKeys: ['expansion.node.back_lot.p1'],
+export default campusSite('region_back_lot', {
+  revisits: ['back_lot_patrolled'],
   choices: [
+    // 艾琳搜救链用这个 id 推进第三阶段，巡查后也必须保留。
+    action('back_lot_explore', 15, { labelKey: 'expansion.node.back_lot.c_explore', items: { herb: 1 } }),
+    action('back_lot_gather_wood', 15, { items: { scrap_wood: 1, mat_tape: 1 } }),
+    action('back_lot_check_wall', 10, { once: 'back_lot_wall_searched', items: { waxed_cloth: 1, bandage: 1 } }),
+    repair('back_lot_patrol', 25, 'back_lot_patrolled', { scrap_wood: 1, mat_tape: 1 }),
+    action('back_lot_follow_markers', 15, { condition: has('back_lot_patrolled'), items: { herb: 2, mint_pack: 1 } }),
     {
-      id: 'back_lot_explore',
-      labelKey: 'expansion.node.back_lot.c_explore',
-      echoLog: false,
-      hideEffectBadges: true,
-      effects: [
-        { type: 'advanceTime', minutes: 15 },
-      ],
-    },
-    {
-      id: 'back_lot_return_hall',
-      labelKey: 'explore.map.dorm_hall',
-      advancesStory: true,
-      echoLog: false,
-      hideEffectBadges: true,
-      effects: [{ type: 'gotoNode', nodeId: 'dorm_hall' }],
+      id: 'back_lot_return_hall', labelKey: 'explore.map.dorm_hall', advancesStory: true,
+      echoLog: false, hideEffectBadges: true, effects: [{ type: 'gotoNode', nodeId: 'dorm_hall' }],
     },
   ],
-};
-
-export default node;
+});

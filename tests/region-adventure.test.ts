@@ -22,6 +22,7 @@ function outskirts(currentCardId: string, ...queue: string[]) {
   const engine = makeEngine();
   engine.store.mutate((s) => {
     s.locationId = 'dorm_outskirts';
+    s.learnedSpells.push('glimmer_scout');
     s.exploreDeckV2 = {
       ...buildDeckV2('dorm_outskirts', s, () => 0, 'normal'),
       currentCardId, queue, total: queue.length + 1,
@@ -172,6 +173,7 @@ describe('区域冒险', () => {
     const revisit = () => {
       expect(engine.dispatch({ type: 'EXPLORE_V2_RETREAT' })).toBe(true);
       engine.effects.dispatch([{ type: 'gotoNode', nodeId: 'dorm_outskirts' }]);
+      engine.deckEngineV2.enterRegion('dorm_outskirts');
     };
     expect(choose('read')).toBe(true);
     advance('os_tail_cache');
@@ -184,13 +186,19 @@ describe('区域冒险', () => {
     expect([deck().currentCardId, ...deck().queue]).not.toContain('hidden_guard_stash');
   });
 
-  it('房间入口命令仅允许从大厅进入挂牌分区，不能借此直达外围', () => {
+  it('房间入口命令仅允许从大厅进入挂牌分区，移动耗时但不自动发牌', () => {
     const engine = makeEngine();
+    engine.store.mutate((s) => { s.player.flags.prologue_completed = true; });
     const open = (regionId: string) => engine.dispatch({ type: 'OPEN_EXPLORE_REGION', regionId });
     expect(open('water_room')).toBe(false);
     engine.effects.dispatch([{ type: 'gotoNode', nodeId: 'dorm_hall' }]);
     expect(open('dorm_outskirts')).toBe(false);
+    const before = engine.store.getState().time;
     expect(open('water_room')).toBe(true);
+    expect(engine.store.getState().locationId).toBe('region_water_room');
+    expect(engine.store.getState().time).toBe(before + 3);
+    expect(engine.store.getState().exploreDeckV2).toBeNull();
+    engine.deckEngineV2.enterRegion('water_room');
     expect(engine.store.getState().exploreDeckV2?.regionId).toBe('water_room');
   });
 });

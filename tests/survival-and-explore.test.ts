@@ -335,9 +335,18 @@ describe('宿舍储物箱、物品检视彩蛋与三位 NPC 交互', () => {
       const beforeRations = engine.store.getState().inventory.rations ?? 0;
       const beforeTape = engine.store.getState().inventory.mat_tape ?? 0;
 
-      expect(engine.dispatch({ type: 'CHOOSE', choiceId: 'lina_ask_campus' }), c.askKey).toBe(true);
-      expect(engine.store.getState().regionIntel.campus_shop.intelLevel).toBe('rumored');
-      expect(engine.store.getState().log.some((l) => l.key === c.askKey), c.askKey).toBe(true);
+      if (c.stage === 'active') {
+        expect(engine.choiceViews().map(v => v.choice.id)).not.toContain('lina_ask_campus');
+        expect(engine.choiceViews().some(v => v.enabled && v.choice.id === 'lina_open_barter')).toBe(true);
+        expect(engine.dispatch({ type: 'CHOOSE', choiceId: 'lina_ask_campus' })).toBe(false);
+        expect(engine.store.getState().player.flags.lina_asked_campus).toBeFalsy();
+        // 已经在接任务前打听过的玩家，后续仍沿用进行中分支。
+        engine.store.mutate(s => { s.player.flags.lina_asked_campus = true; });
+      } else {
+        expect(engine.dispatch({ type: 'CHOOSE', choiceId: 'lina_ask_campus' }), c.askKey).toBe(true);
+        expect(engine.store.getState().regionIntel.campus_shop.intelLevel).toBe('rumored');
+        expect(engine.store.getState().log.some((l) => l.key === c.askKey), c.askKey).toBe(true);
+      }
 
       expect(engine.dispatch({ type: 'CHOOSE', choiceId: 'lina_chat_snacks' }), c.chatKey).toBe(true);
       expect(engine.store.getState().log.some((l) => l.key === c.chatKey), c.chatKey).toBe(true);

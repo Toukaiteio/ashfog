@@ -136,7 +136,9 @@ export type Effect =
   | { type: 'unlockGlossary'; entryId: string }
   | { type: 'unlockGlossaryStage'; entryId: string; stageId: string }
   | { type: 'blackout'; duration?: number }
-  | { type: 'showCg'; cgId: string };
+  | { type: 'showCg'; cgId: string }
+  | { type: 'peekMap'; nodeId: string; duration?: number; returnAfter?: boolean }
+  | { type: 'clearMapPeek' };
 
 export interface BadgeView {
   text: string;
@@ -169,6 +171,11 @@ export interface EventChoice {
   conditionalEffects?: Array<{ condition: Condition; effects: Effect[] }>;
   /** 在本次选项的正文全部显示后生效，避免逐字播放时提前透露信息。 */
   afterTextEffects?: Effect[];
+  /** 完成实作才结算选项；耗魔在展示与执行时按当前队伍和专注计算。 */
+  practice?: import('./systems/practice').PracticeKind;
+  manaCost?: number;
+  /** 绑定地图地点的行动，仍由 CHOOSE 结算。多个行动在同一点时取首个可用项。 */
+  mapAction?: { nodeId: string; labelKey: string; condition?: Condition };
   /** 可选：点击后由 UI 打开对应功能面板（storage 储物箱 / barter 以物易物 / gift 赠礼 / bulletin 公告栏） */
   openPanel?: 'storage' | 'barter' | 'gift' | 'bulletin';
   effects: Effect[];
@@ -247,7 +254,12 @@ export interface EventNode {
   onEnterEffects?: Effect[];
   /** 行内命名交互：存在时在选项区原地渲染输入行，提交后进入 nextNodeId */
   naming?: NodeNaming;
-  /** 是否为框架最小沙盒节点（可选标记，供内容工具识别） */
+  hideWorldMap?: boolean;
+  /** 保留地图定位，只开放当前剧情选项所绑定的地点。 */
+  mapChoicesOnly?: boolean;
+  mapRegion?: 'poplar_town' | 'oran_campus';
+  mapNodeId?: string;
+  mapEffect?: 'none' | 'eruption' | 'ashfog';
   sandbox?: boolean;
 }
 
@@ -433,9 +445,12 @@ export type EventPayloadMap = {
   RECIPE_UNLOCKED: { recipeId: string };
   LORE_FRAGMENT_GAINED: { fragmentId: string };
   EXPLORE_CARD_ADVANCE: Record<string, never>;
+  CAMPUS_ACTION: { label: string; summary: string };
   REGION_INTEL_UPDATED: { regionId: string };
   CINEMATIC_BLACKOUT: { duration: number };
   CG_REQUESTED: { cgId: string };
+  MAP_PEEK_REQUESTED: { nodeId: string; duration?: number; returnAfter?: boolean };
+  MAP_PEEK_CLEARED: Record<string, never>;
   UI_TOAST: { textKey: string };
   NPC_ECO_CHANGED: Record<string, unknown>;
   BARTER_VIEW_REFRESH: Record<string, unknown>;
@@ -500,6 +515,8 @@ export const EVENT_TYPES: EventType[] = [
   'REGION_INTEL_UPDATED',
   'CINEMATIC_BLACKOUT',
   'CG_REQUESTED',
+  'MAP_PEEK_REQUESTED',
+  'MAP_PEEK_CLEARED',
   'UI_TOAST', 'NPC_ECO_CHANGED', 'EVAC_STAGE_CHANGED', 'EXILE_STARTED', 'SLEPT_WITH_VIGIL', 'BARTER_VIEW_REFRESH',
 ];
 
@@ -571,6 +588,7 @@ export interface GameState {
   player: PlayerState;
   /** 模块级 HUD 解锁状态：某模块为 true 时对应 HUD 模块平滑滑入 */
   unlockedHud: Record<HudModule, boolean>;
+  practice?: import('./systems/practice').PracticeState;
   /** 逐字播放期间只记录来源，读档后仍由节点定义提供效果。 */
   pendingChoiceText?: { nodeId: string; choiceId: string };
   /** 当前目标文案 key（支持运行期 setObjective 动态更新） */
@@ -669,6 +687,8 @@ export interface GameState {
 
 export type Command =
   | { type: 'NEW_GAME'; seed?: number }
+  | { type: 'PRACTICE_INPUT'; input: string; waitForText?: boolean }
+  | { type: 'ALLOCATE_POINT'; attribute: string }
   | { type: 'CHOOSE'; choiceId: string; waitForText?: boolean }
   | { type: 'FINISH_CHOICE_TEXT' }
   | { type: 'LOAD_SLOT'; slotId: string }
@@ -701,7 +721,11 @@ export type Command =
   | { type: 'CHOOSE_CARD'; cardId: string; choiceId: string }
   | { type: 'COLLECT_REGION' }
   | { type: 'OPEN_EXPLORE_REGION'; regionId: string }
+  | { type: 'WORLD_MAP_PATH_TRAVEL'; targetNodeId: string }
   | { type: 'EXPLORE_V2_SCOUT' }
+  | { type: 'EXPLORE_V2_MOVE'; cardId: string }
+  | { type: 'EXPLORE_V2_INVESTIGATE' }
+  | { type: 'EXPLORE_V2_REST' }
   | { type: 'EXPLORE_V2_CHOOSE'; choiceId: string }
   | { type: 'EXPLORE_V2_ADVANCE' }
   | { type: 'EXPLORE_V2_RETREAT' }

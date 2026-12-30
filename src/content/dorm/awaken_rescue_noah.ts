@@ -6,6 +6,9 @@ const node: EventNode = {
   id: 'awaken_rescue_noah',
   titleKey: `${P}.title`,
   phase: 'world',
+  mapRegion: 'oran_campus',
+  mapNodeId: 'central_plaza',
+  mapEffect: 'ashfog',
   bodyLogStyle: 'narrative',
   textKeys: Array.from({ length: 12 }, (_, i) => `${P}.p${i + 1}`),
   choices: [

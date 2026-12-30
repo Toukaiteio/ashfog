@@ -4,8 +4,7 @@ import type { TraitId } from './config';
 import { regionMetaById } from './config';
 import { restRecoveryMultiplier } from './portableCraft';
 import { hasTrait, isNoahComaPresent } from './deckEngineV2';
-import { getAccessibleItemCount } from '../itemRouting';
-import { refreshNpcDynamic } from './npcEco';
+import { currentDay, refreshNpcDynamic } from './npcEco';
 import { runPostSleepAilinCare } from './ailinCare';
 import { DEFAULT_WAKE_MINUTES, getForcedDressMorningWakeMinutes } from '../npc/schedule';
 
@@ -18,11 +17,10 @@ export const VIGIL_OPTIONS: Array<{
   desc: string;
   costItem: string | null;
   restoreRatio: number;
-  footholdChance: number;
 }> = [
-  { mode: 'lit', label: '亮灯', costText: '碎屑 ×1', desc: '恢复 100%', costItem: 'stone_shard', restoreRatio: 1, footholdChance: 0.22 },
-  { mode: 'dim', label: '微光', costText: '魔石粉 ×1', desc: '恢复 80%', costItem: 'mat_dust', restoreRatio: 0.8, footholdChance: 0.6 },
-  { mode: 'dark', label: '熄灯', costText: '无消耗', desc: '恢复 55% · 易出事', costItem: null, restoreRatio: 0.55, footholdChance: 0.95 },
+  { mode: 'lit', label: '亮灯', costText: '碎屑 ×1', desc: '恢复 100%', costItem: 'stone_shard', restoreRatio: 1 },
+  { mode: 'dim', label: '微光', costText: '魔石粉 ×1', desc: '恢复 80%', costItem: 'mat_dust', restoreRatio: 0.8 },
+  { mode: 'dark', label: '熄灯', costText: '无消耗', desc: '恢复 55%', costItem: null, restoreRatio: 0.55 },
 ];
 
 export function canAffordVigil(engine: GameEngine, mode: VigilMode): boolean {
@@ -35,7 +33,7 @@ export function hasTraitEngine(engine: GameEngine, trait: TraitId): boolean {
   return hasTrait(engine.store.getState(), trait);
 }
 
-/** 睡眠到次日清晨：应用守夜燃料消耗与恢复倍率，处理营养与驻地突发 */
+/** 睡眠到次日清晨：按日程起床，应用守夜燃料消耗与营养恢复倍率。 */
 export function sleepWithVigil(engine: GameEngine, mode: VigilMode, opts?: { noahCare?: boolean }): boolean {
   const s = engine.store.getState();
   if (s.combat) return false;
@@ -77,8 +75,8 @@ export function sleepWithVigil(engine: GameEngine, mode: VigilMode, opts?: { noa
   engine.effects.dispatch([{ type: 'setTime', minutes: target }]);
   engine.effects.dispatch(effects.filter((e) => e.type !== 'setFlag'));
 
-  // 流亡期庇护用锚灯燃料：从随身灯续航扣减或魔石碎屑自动补一点
-  if (s.locationId === 'exile_drain_room') {
+  // 仅旧撤离存档沿用锚灯庇护，正常调查石室不会凭空点灯。
+  if (s.locationId === 'exile_drain_room' && s.player.flags.evac_run_done) {
     engine.store.mutate((st) => {
       st.player.flags.exile_anchor_lit = true;
     });
@@ -89,29 +87,11 @@ export function sleepWithVigil(engine: GameEngine, mode: VigilMode, opts?: { noa
   return true;
 }
 
-/** 既有「睡到明早」选项执行后的统一后处理（驻守突发 / 结界征兆 / NPC 刷新） */
+/** 睡醒后照常刷新 NPC 和委托照护，不插入驻地事件。 */
 export function runPostSleepHooks(engine: GameEngine): void {
-  const s = engine.store.getState();
-  const day = Math.floor(s.time / 1440) + 1;
   refreshNpcDynamic(engine);
   runPostSleepAilinCare(engine);
-
-  // 结界征兆检查优先于普通驻地突发
-  checkEvacOmenProgress(engine, day);
-
-  // 只有在家/临时落脚点时才触发驻地突发卡
-  const footholdNode = isFootholdLocation(engine.store.getState().locationId, s.locationId);
-  if (footholdNode && s.player.flags.foothold_cards_suspended !== true && s.evacStep !== undefined && s.evacStep < 4) {
-    const mode: VigilMode = s.locationId === 'exile_drain_room' ? (s.player.flags.exile_anchor_lit ? 'dim' : 'dark') : (s.vigilLight ?? 'lit');
-    const chance = VIGIL_OPTIONS.find((o) => o.mode === mode)?.footholdChance ?? 0.25;
-    const lastDay = s.lastFootholdDeckDay ?? 0;
-    if (lastDay !== day && engine.rng.next() < chance) {
-      const opened = engine.deckEngineV2.openFootholdDeck();
-      if (opened) {
-        engine.store.mutate((st) => { st.lastFootholdDeckDay = day; });
-      }
-    }
-  }
+  checkEvacOmenProgress(engine, currentDay(engine.store.getState()));
 }
 
 export function isFootholdLocation(locationId: string, stateLocationId: string): boolean {
@@ -119,119 +99,27 @@ export function isFootholdLocation(locationId: string, stateLocationId: string):
   return stateLocationId === 'dorm_hub' || stateLocationId === 'exile_drain_room' || stateLocationId === 'evac_hall';
 }
 
-/** 结界衰减与撤离四阶段推进 */
-export function evaluateEvacStageTransition(engine: GameEngine): void {
-  const s = engine.store.getState();
-  const step = s.evacStep ?? 0;
-  const day = Math.floor(s.time / 1440) + 1;
-
-  if (step === 0) {
-    const initialDone = Boolean(
-      s.player.flags.prologue_completed ||
-      s.player.flags.noah_awake ||
-      s.player.flags.omen_frost_seen ||
-      s.visitedNodes.some((n) => n === 'dorm_outskirts' || n === 'campus_shop' || n === 'teaching_corridor') ||
-      Object.values(s.regionIntel).some((r) => r.exploration >= 25),
-    );
-    if (day >= 4 && initialDone) {
-      triggerEvacOmenStage(engine);
-    }
-  }
-}
-
-export function triggerEvacOmenStage(engine: GameEngine): void {
-  const s = engine.store.getState();
-  if ((s.evacStep ?? 0) >= 1 || s.combat || s.exploreDeckV2) return;
-  engine.store.mutate((st) => {
-    st.evacStep = 1;
-    st.evacOmenSeenCount = st.evacOmenSeenCount ?? 0;
-    st.evacOmenLastDay = Math.floor(st.time / 1440) + 1;
-  });
-  engine.bus.emit('EVAC_STAGE_CHANGED', { stage: 1 });
-  // 第 1 张征兆卡先以单卡形式在落脚点/大厅插入（仅非宿舍房间原地时也支持）
-  engine.deckEngineV2.openStoryDeck(['evac_omen_frost']);
-  engine.store.mutate((st) => {
-    if (st.exploreDeckV2) st.exploreDeckV2.mode = 'foothold'; // 征兆卡处理完自动回到大厅/房间，不阻塞剧情
-    st.player.flags.evac_omen_1_dealt = true;
-  });
-}
-
+/** 跨日、睡醒和进大厅可能重复检查。结霜只做标记，石室调查由玩家在炉房发起。 */
 export function checkEvacOmenProgress(engine: GameEngine, day: number): void {
-  const s = engine.store.getState();
-  const step = s.evacStep ?? 0;
-  if (step === 1) {
-    const firstSeen = Boolean(s.player.flags.evac_omen_1_dealt);
-    const lastDay = s.evacOmenLastDay ?? day;
-    if (firstSeen && !s.player.flags.evac_omen_2_dealt && (day > lastDay || s.player.flags.omen_frost_seen)) {
-      // 跨日时不覆盖正在结算的探索、战斗或前一张征兆。
-      if (s.combat || s.exploreDeckV2 || !engine.deckEngineV2.openStoryDeck(['evac_omen_flicker'])) return;
-      engine.store.mutate((st) => {
-        st.evacOmenLastDay = day;
-        st.player.flags.evac_omen_2_dealt = true;
-        if (st.exploreDeckV2) st.exploreDeckV2.mode = 'foothold';
-      });
-    } else if (s.player.flags.evac_omen_2_dealt && s.player.flags.omen_flicker_seen) {
-      advanceToEvacBrief(engine);
-    }
-  } else if (step === 0) {
-    evaluateEvacStageTransition(engine);
-  }
+  const { flags } = engine.store.getState().player;
+  if (day < 4 || flags.campus_restored || flags.campus_frost) return;
+  engine.store.mutate((st) => { st.player.flags.campus_frost = true; });
 }
 
-export function advanceToEvacBrief(engine: GameEngine): void {
-  engine.store.mutate((st) => {
-    st.evacStep = 2;
-    st.player.flags.ward_weak_notice = true;
-  });
-  engine.bus.emit('EVAC_STAGE_CHANGED', { stage: 2 });
-}
-
-/** 进入大厅时触发门外敲门声与大厅说明 */
 export function onEnterHallEvacCheck(engine: GameEngine): void {
-  const s = engine.store.getState();
-  const step = s.evacStep ?? 0;
-  if (step === 2 && !s.evacDoorKnockDone) {
-    engine.store.mutate((st) => { st.evacDoorKnockDone = true; });
-    engine.appendLog('expansion.evac.door_knock_1', 'narrative', undefined, true);
-    engine.appendLog('expansion.evac.door_knock_2', 'narrative');
-  }
+  checkEvacOmenProgress(engine, currentDay(engine.store.getState()));
 }
 
-/** 阶段 2：大厅说明并进入打包整备（附带随身锚灯） */
-export function startEvacBriefingModalCard(engine: GameEngine): void {
-  const s = engine.store.getState();
-  if (s.combat || s.exploreDeckV2) return;
-  engine.store.mutate((st) => {
-    st.evacStep = Math.max(st.evacStep ?? 2, 2);
-    st.evacBriefDone = true;
-  });
-  engine.appendLog('expansion.evac.hall_brief_1', 'narrative', undefined, true);
-  engine.appendLog('expansion.evac.hall_brief_2', 'narrative');
-  engine.appendLog('expansion.evac.hall_brief_3', 'narrative');
-  engine.deckEngineV2.openStoryDeck(['evac_hall_briefing']);
-}
+// 兼容旧调用方：检查只补结霜标记，不再推进撤离或替换当前剧情。
+export {
+  onEnterHallEvacCheck as evaluateEvacStageTransition,
+  onEnterHallEvacCheck as triggerEvacOmenStage,
+  onEnterHallEvacCheck as advanceToEvacBrief,
+  onEnterHallEvacCheck as startEvacBriefingModalCard,
+};
 
-/** 阶段 3 → 出发：霍尔递来便携式微型锚灯并进入 4 张撤离冲散卡 */
-export function startEvacMarch(engine: GameEngine): boolean {
-  const s = engine.store.getState();
-  if (s.combat) return false;
-  if (s.exploreDeckV2 && s.exploreDeckV2.currentCardId && !s.exploreDeckV2.resultText) {
-    // 先结束手上非撤离卡片再出发
-    if (s.exploreDeckV2.mode !== 'evac') return false;
-  }
-  const hasLamp = getAccessibleItemCount(s, 'anchor_lamp') > 0;
-  engine.effects.dispatch([
-    { type: 'addItem', itemId: 'anchor_lamp', count: 1 },
-    { type: 'setFlag', key: 'has_anchor_lamp_from_horl', value: true },
-  ]);
-  engine.appendLog(hasLamp ? 'expansion.evac.anchor_already' : 'expansion.evac.anchor_gift', 'narrative', undefined, true);
-  engine.store.mutate((st) => {
-    st.evacStep = 4;
-    st.exploreDeckV2 = null;
-  });
-  engine.deckEngineV2.openStoryDeck(['evac_run_1_leave']);
-  engine.bus.emit('EVAC_STAGE_CHANGED', { stage: 4 });
-  return true;
+export function startEvacMarch(_engine: GameEngine): boolean {
+  return false;
 }
 
 /** 诺亚照护（昏迷擦拭降温 / 喂温饮；清醒日常互动按 诺亚对你的态度 阶段开放） */

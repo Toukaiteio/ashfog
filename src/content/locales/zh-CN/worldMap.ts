@@ -1,0 +1,11 @@
+import type { LocaleTree } from '../../../core/i18n';
+
+export default {
+  title: '世界地图',
+  route: '经 {segments} 段 · {minutes} 分钟',
+  tower_locked: '塔门尚未开启',
+  group_exile: '地下通道',
+  sheltered: '已庇护',
+  objective: '目标 · {title}',
+  survey: '勘测此处',
+} satisfies LocaleTree;

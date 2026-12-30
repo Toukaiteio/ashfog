@@ -1,5 +1,6 @@
 import type { GameEngine } from '../core/GameEngine';
 import type { GameState } from '../core/types';
+import { protectedSite } from '../core/systems/campus';
 import { LAMP_SHELTER_BUFF_ID } from '../core/buffs';
 import { NOAH_CORRUPTION_MAX } from '../core/WorldSimulation';
 import { escapeHtml } from './Modals';
@@ -9,7 +10,10 @@ import { renderClimateStatusHtml } from './climateView';
 export function getBuffRemainingHours(engine: GameEngine, buffId: string, state: GameState = engine.store.getState()): number | null {
   const def = engine.reg.buffs.tryGet(buffId);
   const active = state.buffs.find((b) => b.id === buffId);
-  if (def?.fuel === 'dormLamp') return Math.max(0, state.dormLampFuelHours);
+  if (def?.fuel === 'dormLamp') {
+    if (protectedSite(state) || state.locationId === 'exile_drain_room') return null;
+    return Math.max(0, state.dormLampFuelHours);
+  }
   if (active?.expiresAt !== undefined) return Math.max(0, (active.expiresAt - state.time) / 60);
   return null;
 }

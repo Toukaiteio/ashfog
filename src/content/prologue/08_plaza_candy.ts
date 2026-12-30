@@ -10,6 +10,8 @@ const node: EventNode = {
   id: 'prologue_plaza_candy',
   titleKey: `${P}.title`,
   phase: 'prologue',
+  mapRegion: 'oran_campus',
+  mapNodeId: 'central_plaza',
   world: {
     locationKey: `${P}.title`,
     env: [],

@@ -1,5 +1,6 @@
 import type { GameEngine } from '../core/GameEngine';
-import { CRAFT_RECIPES, ARCHETYPE_SPELLS, isSpellUnlocked, REGIONS_META } from '../core/systems/config';
+import { CRAFT_RECIPES, REGIONS_META } from '../core/systems/config';
+import { renderSpellLoadout } from './ProgressionView';
 import { PortableCraftEngine, nutritionTier } from '../core/systems/portableCraft';
 import { formatWeight } from '../core/numeric';
 import type { ModalHost } from './Modals';
@@ -118,42 +119,13 @@ export function openPortableCraftModal(host: ModalHost, engine: GameEngine): voi
 
     const renderSpellsHtml = (): string => {
       const s = engine.store.getState();
-      const slots = craft.equippedSpells();
-      const slotName = (id: string) => ARCHETYPE_SPELLS.find((d) => d.id === id)?.name ?? '空';
-
-      const spellsHtml = ARCHETYPE_SPELLS.map((sp) => {
-        const unlocked = isSpellUnlocked(s, sp);
-        const equipped = sp.kind === 'passive' ? slots.passive === sp.id : slots.actives.includes(sp.id);
-        return `<button type="button" class="craft-spell${equipped ? ' is-equipped' : ''}${unlocked ? '' : ' is-locked'}" data-craft-spell="${sp.id}" data-spell-kind="${sp.kind}" ${unlocked ? '' : 'disabled'}>
-          <div class="craft-spell-head">
-            <span class="craft-spell-name">${escapeHtml(sp.name)}</span>
-            <span class="craft-spell-kind">${sp.kind === 'active' ? `耗魔 ${sp.mpCost}` : '被动'}</span>
-          </div>
-          <span class="craft-spell-desc">${escapeHtml(sp.combatDesc)}</span>
-        </button>`;
-      }).join('');
-
       const traits = REGIONS_META.filter((m) => m.trait && (s.playerTraits ?? []).includes(m.trait));
       const traitsHtml = traits.length
         ? traits.map((m) => `<span class="craft-trait-chip">${escapeHtml(m.traitName ?? '')}</span>`).join('')
         : '<span class="craft-trait-empty">暂无特质（任一区域探索满 100% 后获得）。</span>';
 
       return `
-        <div class="craft-slots-bar">
-          <div class="craft-slot-box${slots.actives[0] ? ' is-filled' : ''}">
-            <span class="craft-slot-k">主动 1</span>
-            <span class="craft-slot-v">${escapeHtml(slotName(slots.actives[0]))}</span>
-          </div>
-          <div class="craft-slot-box${slots.actives[1] ? ' is-filled' : ''}">
-            <span class="craft-slot-k">主动 2</span>
-            <span class="craft-slot-v">${escapeHtml(slotName(slots.actives[1]))}</span>
-          </div>
-          <div class="craft-slot-box${slots.passive ? ' is-filled' : ''}">
-            <span class="craft-slot-k">被动</span>
-            <span class="craft-slot-v">${escapeHtml(slotName(slots.passive))}</span>
-          </div>
-        </div>
-        <div class="craft-spell-list">${spellsHtml}</div>
+        <div data-craft-loadout></div>
         <div class="craft-traits-block">
           <div class="craft-section-label">已获得特质</div>
           <div class="craft-traits-list">${traitsHtml}</div>
@@ -213,33 +185,8 @@ export function openPortableCraftModal(host: ModalHost, engine: GameEngine): voi
           render();
         });
       });
-      body.querySelectorAll<HTMLButtonElement>('[data-craft-spell]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const spellId = btn.dataset.craftSpell!;
-          const kind = btn.dataset.spellKind as 'active' | 'passive';
-          const slots2 = craft.equippedSpells();
-          if (kind === 'passive') {
-            if (slots2.passive === spellId) {
-              engine.store.mutate((st) => {
-                st.archetypeSlots.passive = '';
-              });
-            } else {
-              craft.equipSpell(spellId, 'passive');
-            }
-          } else {
-            const target = slots2.actives.includes(spellId)
-              ? slots2.actives[0] === spellId
-                ? 'active0'
-                : 'active1'
-              : slots2.actives[0] === ''
-                ? 'active0'
-                : 'active1';
-            craft.equipSpell(spellId, target);
-          }
-          notice = { text: '术式已更新。', tone: 'good' };
-          render();
-        });
-      });
+      const loadout = body.querySelector<HTMLElement>('[data-craft-loadout]');
+      if (loadout) renderSpellLoadout(engine, loadout);
     };
 
     render();

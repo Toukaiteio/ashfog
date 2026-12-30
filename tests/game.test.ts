@@ -73,13 +73,10 @@ describe('序章沉浸流程（数据驱动端到端）', () => {
       name: '旅人',
       gender: 'male',
       luck: 0,
-      flags: {
-        spell_radiant_ward: true,
-        spell_dispel_pulse: true,
-        passive_silent_step: true,
-        passive_field_salvage: true,
-      },
+      flags: {},
     });
+    expect(start.learnedSpells).toEqual(['glimmer_bolt']);
+    expect(start.archetypeSlots).toEqual({ actives: ['micro_bolt', ''], passive: '' });
     expect(start.npcs.noah.met).toBe(false);
 
     // 阶段 2：车站 -> objective
@@ -347,12 +344,7 @@ describe('存档读写、迁移与导入导出', () => {
       name: '旅人',
       gender: 'male',
       luck: 0,
-      flags: {
-        spell_radiant_ward: true,
-        spell_dispel_pulse: true,
-        passive_silent_step: true,
-        passive_field_salvage: true,
-      },
+      flags: {},
     });
     engine.dispatch({ type: 'SUBMIT_NAME', name: '阿岚' });
     engine.dispatch({ type: 'CHOOSE', choiceId: 'dorm_chat_town' });

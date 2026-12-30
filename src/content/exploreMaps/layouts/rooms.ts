@@ -1,0 +1,50 @@
+import type { MapLayoutProfile } from '../../../core/systems/exploreMapTypes';
+import { ambientRef, slotRef } from './shared';
+
+export const roomsLayout: MapLayoutProfile = {
+  slots: [
+    { col: 1, row: 3, x: 390, y: 374, labelPos: 'bottom' },
+    { col: 1, row: 2, x: 390, y: 268, labelPos: 'right' },
+    { col: 0, row: 2, x: 186, y: 274, labelPos: 'bottom' },
+    { col: 2, row: 2, x: 586, y: 270, labelPos: 'bottom' },
+    { col: 0, row: 1, x: 188, y: 146, labelPos: 'top' },
+    { col: 2, row: 1, x: 588, y: 146, labelPos: 'top' },
+    { col: 1, row: 1, x: 390, y: 146, labelPos: 'top' },
+    { col: 1, row: 0, x: 390, y: 66, labelPos: 'right' },
+  ],
+  edges: [
+    { from: 0, to: 1, style: 'straight', tier: 'primary' },
+    { from: 1, to: 2, style: 'straight', tier: 'primary' },
+    { from: 1, to: 3, style: 'straight', tier: 'primary' },
+    { from: 2, to: 4, style: 'straight', tier: 'secondary' },
+    { from: 3, to: 5, style: 'straight', tier: 'secondary' },
+    { from: 1, to: 6, style: 'straight', tier: 'primary' },
+    { from: 4, to: 6, style: 'straight', tier: 'secondary' },
+    { from: 5, to: 6, style: 'straight', tier: 'secondary' },
+    { from: 6, to: 7, style: 'straight', tier: 'primary' },
+  ],
+  ambientSlots: [
+    { x: 256, y: 374, labelPos: 'left', kind: 'passage' },
+    { x: 112, y: 210, labelPos: 'left', kind: 'ambient' },
+    { x: 286, y: 214, labelPos: 'top', kind: 'ambient' },
+    { x: 492, y: 214, labelPos: 'top', kind: 'ambient' },
+    { x: 668, y: 206, labelPos: 'right', kind: 'ambient' },
+    { x: 288, y: 74, labelPos: 'left', kind: 'ambient' },
+    { x: 516, y: 74, labelPos: 'right', kind: 'passage' },
+  ],
+  ambientEdges: [
+    { from: ambientRef(0), to: slotRef(0), style: 'straight', tier: 'primary' },
+    { from: ambientRef(1), to: slotRef(2), style: 'diag', tier: 'ambient' },
+    { from: ambientRef(1), to: slotRef(4), style: 'diag', tier: 'ambient' },
+    { from: ambientRef(2), to: slotRef(1), style: 'diag', tier: 'ambient' },
+    { from: ambientRef(2), to: slotRef(6), style: 'diag', tier: 'ambient' },
+    { from: ambientRef(3), to: slotRef(1), style: 'diag', tier: 'ambient' },
+    { from: ambientRef(3), to: slotRef(5), style: 'diag', tier: 'ambient' },
+    { from: ambientRef(4), to: slotRef(3), style: 'diag', tier: 'ambient' },
+    { from: ambientRef(4), to: slotRef(5), style: 'diag', tier: 'ambient' },
+    { from: ambientRef(5), to: slotRef(7), style: 'straight', tier: 'ambient', dashed: true },
+    { from: slotRef(7), to: ambientRef(6), style: 'straight', tier: 'ambient', dashed: true },
+  ],
+  lamps: [],
+  blueprintSvg: '',
+};

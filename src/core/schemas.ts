@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { EVENT_TYPES } from './types';
+import { PracticeSchema } from './systems/practice';
 import { CLIMATE_RULES } from './climate';
 import type { Condition, Effect } from './types';
 import { DEFAULT_PLAYER_GENDER, DEFAULT_PLAYER_NAME, HUD_MODULES, PLAYER_NAME_MAX_LENGTH, createLockedHudMap } from './defaults';
@@ -184,6 +185,13 @@ export const EffectSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('unlockGlossaryStage'), entryId: z.string().min(1), stageId: z.string().min(1) }),
   z.object({ type: z.literal('blackout'), duration: z.number().int().positive().optional() }),
   z.object({ type: z.literal('showCg'), cgId: z.string().min(1) }),
+  z.object({
+    type: z.literal('peekMap'),
+    nodeId: z.string().min(1),
+    duration: z.number().int().positive().optional(),
+    returnAfter: z.boolean().optional(),
+  }),
+  z.object({ type: z.literal('clearMapPeek') }),
 ]).superRefine((e, ctx) => {
   if (e.type === 'modifyStat' && e.delta === undefined && e.set === undefined) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'modifyStat 需要 delta 或 set' });
@@ -216,7 +224,14 @@ export const EventChoiceSchema: z.ZodType<import('./types').EventChoice> = z.laz
     echoLog: z.boolean().optional(),
     warningKey: z.string().min(1).optional(),
     conditionalEffects: z.array(z.object({ condition: ConditionSchema, effects: z.array(EffectSchema) })).optional(),
+    practice: z.enum(['brew', 'relay', 'survey', 'tower']).optional(),
+    manaCost: z.number().int().positive().optional(),
     afterTextEffects: z.array(EffectSchema).optional(),
+    mapAction: z.object({
+      nodeId: z.string().min(1),
+      labelKey: z.string().min(1),
+      condition: ConditionSchema.optional(),
+    }).optional(),
     openPanel: z.enum(['storage', 'barter', 'gift', 'bulletin']).optional(),
     effects: z.array(EffectSchema),
   }),
@@ -274,6 +289,11 @@ export const EventNodeSchema = z
     choices: z.array(EventChoiceSchema),
     onEnterEffects: z.array(EffectSchema).optional(),
     naming: NodeNamingSchema.optional(),
+    hideWorldMap: z.boolean().optional(),
+    mapChoicesOnly: z.boolean().optional(),
+    mapRegion: z.enum(['poplar_town', 'oran_campus']).optional(),
+    mapNodeId: z.string().min(1).optional(),
+    mapEffect: z.enum(['none', 'eruption', 'ashfog']).optional(),
     sandbox: z.boolean().optional(),
   })
   .superRefine((node, ctx) => {
@@ -512,6 +532,7 @@ export const GameStateSchema = z.object({
   storagePositions: z.record(z.number()).default({}),
   questItems: z.record(z.number()).default({}),
   pendingLoot: z.array(z.object({ itemId: z.string().min(1), count: z.number().positive() })).default([]),
+  practice: PracticeSchema.optional(),
   learnedSpells: z.array(z.string()).default([]),
   regionIntel: RegionIntelMapSchema.default({}),
   combat: CombatStateSchema.nullable().default(null),
@@ -564,6 +585,10 @@ export const GameStateSchema = z.object({
       warningUsed: z.boolean().optional(),
       mistGuideUsed: z.boolean().optional(),
       shortcutUsed: z.boolean().optional(),
+      visitedCards: z.array(z.string()).optional(),
+      revealedCards: z.array(z.string()).optional(),
+      mapNodeIds: z.array(z.string()).optional(),
+      mapLastNote: z.string().nullable().optional(),
       pendingGotoNodeId: z.string().nullable(),
       pendingCombat: z.boolean(),
       pendingCombatLoot: z.array(z.object({ itemId: z.string(), count: z.number() })),

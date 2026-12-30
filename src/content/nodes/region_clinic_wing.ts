@@ -1,24 +1,20 @@
-import type { EventNode } from '../../core/types';
+import { action, has, regionAction, regionRepair } from '../campus/actions';
+import { campusSite } from '../campus/site';
 
-const node: EventNode = {
-  id: 'region_clinic_wing',
-  titleKey: 'expansion.map.clinic_wing',
-  phase: 'world',
-  guidanceKey: 'expansion.guidance',
-  bodyLogStyle: 'narrative',
-  world: {
-    locationKey: 'expansion.map.clinic_wing',
-    env: [],
-    intel: [],
-    objectives: ['world.obj.main_survive_campus'],
-    exits: [
-      { labelKey: 'explore.map.teaching_corridor', targetNodeId: 'teaching_corridor', statusKey: 'world.exitStatus.open' },
-      { labelKey: 'explore.map.campus_shop', targetNodeId: 'campus_shop', statusKey: 'world.exitStatus.open' }
-    ],
-  },
-  textKeys: ['expansion.node.clinic_wing.p1'],
+export default campusSite('region_clinic_wing', {
+  revisits: ['clinic_bench_fixed', 'frag_parcel_1'],
   choices: [
+    regionAction('clinic_search_herb', 15, { items: { bandage: 1, herb: 1 } }),
+    regionAction('clinic_search_water', 15, { items: { distilled_water: 2 } }),
+    action('clinic_sort_mint', 12, { items: { mint_pack: 1, clean_linen: 1 } }),
+    action('clinic_check_manifest', 10, { once: 'frag_parcel_1', items: { mat_paper: 1 } }),
+    action('clinic_open_cabinet', 15, {
+      once: 'landmark_clinic_cabinet_done', items: { mortar: 1, herb: 2, distilled_water: 2, bandage: 2 },
+    }),
+    regionRepair('clinic_fix_bench', 25, 'clinic_bench_fixed', { distilled_water: 1, bandage: 1 }),
+    action('clinic_dress_wound', 10, { condition: has('clinic_bench_fixed'), spend: { bandage: 1 }, stats: { hp: 32, corruption: -2 } }),
+    action('clinic_grind_powder', 8, {
+      condition: has('clinic_bench_fixed'), spend: { herb: 1, mat_dust: 2 }, items: { fog_powder: 1 },
+    }),
   ],
-};
-
-export default node;
+});

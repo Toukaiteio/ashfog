@@ -8,6 +8,9 @@ import { HUD_MODULES } from '../core/defaults';
 import type { HudModule } from '../core/defaults';
 import { deriveEffectBadges } from '../core/effectBadges';
 import { LogRenderer } from './LogRenderer';
+import { AiStoryNotice, isPreviewSceneKey, previewSceneLog } from './AiStoryNotice';
+import { renderPractice } from './PracticeView';
+import { renderProgression } from './ProgressionView';
 import { EntityDetailController } from './EntityDetailCard';
 import { renderInlineRichHtml } from './richInlineHtml';
 import { annotateRichTokens } from '../core/text/richAnnotations';
@@ -40,6 +43,9 @@ import { ClimateStageReminders, isClimateHudVisible, renderClimateTopbarHtml } f
 import { bindLocationDirectory, renderLocationDirectoryHtml } from './locationDirectory';
 import { CombatPanel } from './CombatPanel';
 import { CombatPlayback } from './CombatPlayback';
+import { getClimateView } from '../core/climate';
+import { regionMetaById } from '../core/systems/config';
+import { buildExploreMapGraph } from '../core/systems/exploreMap';
 import { openBulletinModal, openGiftModal, openOverflowLootModal, openStorageModal } from './featureModals';
 import { bindDragModeDelegation, renderDragModeSwitchHtml } from './dragControls';
 import { ensureAttitudeLockDelegation } from './attitudeView';
@@ -47,6 +53,7 @@ import { iconMarkup } from './components/Icon';
 import { bindChoiceWarning } from './choiceWarning';
 import { CHOICE_NEXT_SHARDS_SVG, iconMarkup as iconGeo } from './icons';
 import { SingleCardStage } from './SingleCardStage';
+import { CenterMapPanel } from './CenterMapPanel';
 import { HallCommunityView } from './HallCommunityView';
 import { openPortableCraftModal } from './PortableCraftModal';
 import { openPartyModal } from './PartyModal';
@@ -90,11 +97,13 @@ export class App implements ModalHost {
   private toastTimer: ReturnType<typeof setTimeout> | null = null;
   private currentToast: HTMLElement | null = null;
   private logRenderer: LogRenderer | null = null;
+  private aiStoryNotice: AiStoryNotice | null = null;
   private logHost: HTMLElement | null = null;
   private entityDetail: EntityDetailController | null = null;
   private codexToast: CodexToastQueue | null = null;
   private combatPanel: CombatPanel | null = null;
   private cardStage: SingleCardStage | null = null;
+  private centerMap: CenterMapPanel | null = null;
   private hallCommunity: HallCommunityView | null = null;
   private choiceHost: HTMLElement | null = null;
   private choiceWarningEvents?: AbortController;
@@ -228,10 +237,13 @@ export class App implements ModalHost {
       const state = this.engine.store.getState();
       if (this.screen !== 'game') {
         this.screen = 'game';
+        this.centerMap?.unmount();
         this.renderGameShell(Boolean(state.pendingChoiceText));
+      } else {
+        this.centerMap?.resetHistory();
       }
       this.choicesDirty = true;
-      if (this.logRenderer) this.logRenderer.reset(state.log.slice(-6), true);
+      this.restoreStoryLog(true);
       this.refreshGameView(true);
       if ((state.pendingLoot ?? []).length > 0) {
         openOverflowLootModal(this, this.engine);
@@ -271,6 +283,12 @@ export class App implements ModalHost {
     });
     this.engine.bus.on('CG_REQUESTED', ({ cgId }) => {
       this.cgDirector.request(cgId);
+    });
+    this.engine.bus.on('MAP_PEEK_REQUESTED', ({ nodeId, duration, returnAfter }) => {
+      this.centerMap?.peek(nodeId, { duration, returnAfter });
+    });
+    this.engine.bus.on('MAP_PEEK_CLEARED', () => {
+      this.centerMap?.clearPeek();
     });
 
     this.entityDetail = new EntityDetailController(
@@ -378,6 +396,8 @@ export class App implements ModalHost {
     this.combatPlayback.cancel();
     this.cardStage?.unmount();
     this.cardStage = null;
+    this.centerMap?.unmount();
+    this.centerMap = null;
     this.combatPanel?.unmount();
     this.combatPanel = null;
     this.choiceWarningEvents?.abort();
@@ -386,6 +406,7 @@ export class App implements ModalHost {
     this.codexToast?.clear();
     this.logRenderer?.dispose();
     this.logRenderer = null;
+    this.aiStoryNotice = null;
     this.statRefs.clear();
     this.packTooltip = null;
     this.cardItemTipId = null;
@@ -554,6 +575,7 @@ export class App implements ModalHost {
     this.entityDetail?.close();
     this.logRenderer?.dispose();
     this.logRenderer = null;
+    this.aiStoryNotice = null;
     this.choicesAwaitingText = false;
     this.clearChoiceRevealTimer();
     this.clearSaveFeedback();
@@ -613,12 +635,14 @@ export class App implements ModalHost {
         <div class="m-stat-strip" id="m-stat-strip"></div>
         <div class="m-survival-strip" id="m-survival-strip" hidden></div>
         <div class="m-info-bar" id="m-info-bar" hidden></div>
+        <div id="mobile-progression" hidden></div>
       </section>
 
       <div class="game-columns">
         <aside class="hud-col left-col" id="left-rail">
           <section class="col-section" id="vitals-section" data-hud-module="vitals" hidden>
             <div class="stat-list" id="stat-list"></div>
+            <div id="desktop-progression" hidden></div>
           </section>
           <section class="col-section" id="survival-section" data-hud-module="survival" hidden>
             <div class="survival-stats" id="survival-stats"></div>
@@ -651,6 +675,7 @@ export class App implements ModalHost {
           <div class="center-inner">
             <h1 class="scene-title" id="scene-title"></h1>
             <div class="log-stream" id="log-box"></div>
+            <div id="practice-host" hidden></div>
             <section class="action-dock" id="decision-zone">
               <div class="choice-stream" id="choice-list"></div>
             </section>
@@ -660,6 +685,10 @@ export class App implements ModalHost {
         </main>
 
         <aside class="hud-col right-col" id="right-rail">
+          <section class="col-section" id="region-map-meta-section" hidden>
+            <h2 class="col-caption">当前区域<span class="sec-rule"></span></h2>
+            <div class="region-map-meta" id="region-map-meta"></div>
+          </section>
           <section class="col-section" id="intel-section" data-hud-module="environment" hidden>
             <h2 class="col-caption">${escapeHtml(reg.t('ui.hud.panel_world'))}<span class="sec-rule"></span></h2>
             <div class="intel-cards" id="world-intel"></div>
@@ -721,8 +750,14 @@ export class App implements ModalHost {
     bindEquipmentDelegation(shell, this.engine);
     this.logHost = shell.querySelector('#log-box');
     this.choiceHost = shell.querySelector('#choice-list');
+    this.aiStoryNotice = new AiStoryNotice(reg);
     this.logRenderer = new LogRenderer(this.logHost!, {
+      decorateEntry: (el, entry) => this.aiStoryNotice?.decorate(el, entry),
+      onEntryStart: () => {
+        this.centerMap?.showStoryLandmark(this.logRenderer?.activeKey);
+      },
       onSettled: () => {
+        this.centerMap?.clearStoryLandmark();
         if (this.engine.store.getState().pendingChoiceText) {
           this.engine.dispatch({ type: 'FINISH_CHOICE_TEXT' });
         }
@@ -764,13 +799,33 @@ export class App implements ModalHost {
       runTitleTransition(this.settings.get().motion, () => this.renderTitle());
     });
 
-    if (replayRecent && this.engine.store.getState().log.length > 0) {
-      this.logRenderer.reset(this.engine.store.getState().log.slice(-6), true);
-    } else {
-      this.logRenderer.reset(this.engine.store.getState().log, false);
-    }
+    this.restoreStoryLog(replayRecent);
     this.refreshGameView(true);
     requestAnimationFrame(() => this.scrollMobileReadingToBottom(false));
+  }
+
+  private restoreStoryLog(replayRecent: boolean): void {
+    const { log } = this.engine.store.getState();
+    const scene = previewSceneLog(log);
+    if (scene) {
+      this.logRenderer?.reset(scene, false, scene.length);
+    } else {
+      this.logRenderer?.reset(replayRecent ? log.slice(-6) : log, replayRecent);
+    }
+  }
+
+  private syncPractice(state: GameState): void {
+    const host = document.getElementById('practice-host');
+    if (!host) return;
+    const p = state.practice;
+    host.hidden = !p;
+    if (!p) {
+      if (host.childElementCount) host.replaceChildren();
+      return;
+    }
+    this.logHost?.setAttribute('hidden', '');
+    document.getElementById('decision-zone')?.setAttribute('hidden', '');
+    renderPractice(this.engine, host, p);
   }
 
   private flashSaveButton(btn: HTMLButtonElement, originalText: string, savedText: string): void {
@@ -880,18 +935,35 @@ export class App implements ModalHost {
     }
     this.renderBuffAndNoahExtra(state);
     this.syncLocationCardsView(state);
+    if (!this.centerMap) {
+      this.centerMap = new CenterMapPanel(this.engine, (choiceId) => {
+        if (this.choicesAwaitingText || this.logRenderer?.isTyping()) return;
+        if (this.currentViews.some((v) => v.enabled && v.choice.id === choiceId)) this.performChoice(choiceId);
+      });
+    }
+    const sceneKey = state.log[state.log.length - 1]?.key;
+    this.centerMap.render(state.practice?.kind === 'survey' || (!state.combat && !state.practice && isPreviewSceneKey(sceneKey)));
     this.syncCombatPanel();
+    this.syncPractice(state);
+    for (const id of ['desktop-progression', 'mobile-progression']) {
+      const host = document.getElementById(id);
+      if (!host) continue;
+      host.hidden = !state.player.flags.prologue_completed || Boolean(state.combat || state.practice);
+      if (!host.hidden && !this.combatPlayback.busy) renderProgression(this.engine, host);
+    }
     document.body.classList.toggle('sc-in-combat', Boolean(state.combat));
     this.renderNpcSide(state);
     if (!this.combatPlayback.busy) this.syncCodexEntry();
     this.mobileHud.refresh(state, initial);
     this.syncHudLock(state, initial);
 
-    const nextViews = this.engine.choiceViews(node);
+    // 驻地卡接管输入时不保留底下的寝室快捷键；卡片结束后重新挂回地点选项。
+    const nextViews = state.exploreDeckV2 ? [] : this.engine.choiceViews(node);
     const goods = this.linaGoodsRows(state);
     // 兑换和拆包不会触发 CHOICE_SELECTED，库存与限购状态也要参与选项刷新。
-    const sig = `${node.id}:${node.guidanceKey ?? ''}:` + nextViews.map((v) => `${v.choice.id}:${v.enabled ? 1 : 0}`).join('|')
-      + (goods.length ? JSON.stringify(goods) : '');
+    const sig = `${node.id}:${node.guidanceKey ?? ''}:` + nextViews.map(v =>
+      `${v.choice.id}:${v.enabled ? 1 : 0}:${v.lockReason ?? ''}:${v.choice.manaCost ?? ''}:${v.choice.effects.find(e => e.type === 'advanceTime')?.minutes ?? ''}`,
+    ).join('|') + (goods.length ? JSON.stringify(goods) : '');
     if (this.choicesDirty || this.lastRenderedChoiceNode !== node.id || this.lastChoiceSig !== sig) {
       this.choicesDirty = false;
       this.choiceWarningEvents?.abort();
@@ -1365,6 +1437,51 @@ export class App implements ModalHost {
     const w = node.world;
 
     const intelHost = document.getElementById('world-intel');
+    const rmmSection = document.getElementById('region-map-meta-section');
+    const rmmHost = document.getElementById('region-map-meta');
+    if (rmmSection && rmmHost) {
+      const deck = state.exploreDeckV2;
+      if (deck && deck.mode === 'region') {
+        const meta = regionMetaById(deck.regionId);
+        const climate = getClimateView(reg, state);
+        const weatherText = climate.active
+          ? `${reg.t(`climate.weather.${climate.weather}`)} · ${climate.ambientTemperatureC}°C`
+          : '灰雾弥漫';
+        const day = Math.floor(state.time / 1440) + 1;
+        const minsOfDay = ((Math.floor(state.time) % 1440) + 1440) % 1440;
+        const hh = String(Math.floor(minsOfDay / 60)).padStart(2, '0');
+        const mm = String(minsOfDay % 60).padStart(2, '0');
+        const timeText = `第 ${day} 天 ${hh}:${mm}`;
+        const exp = Math.max(0, Math.min(100, Math.round(state.regionIntel[deck.regionId]?.exploration ?? 0)));
+        const graph = buildExploreMapGraph(state, deck);
+        const currentNode = graph.nodes.find((n) => n.isCurrent);
+        const nearbyText = currentNode
+          ? `${currentNode.label}${graph.unknownCount > 0 ? `（余 ${graph.unknownCount} 处未知）` : ''}`
+          : meta?.landmarkName ?? '—';
+        const intelText = deck.mapLastNote
+          ? deck.mapLastNote
+          : meta ? `物资：${meta.findings}；风险：${meta.risk}` : '暂无额外情报';
+        const rmmHtml = `<div class="rmm-grid">
+          <div class="rmm-row"><span class="rmm-label">区域</span><span class="rmm-value">${escapeHtml(meta?.name ?? deck.regionId)}</span></div>
+          <div class="rmm-row"><span class="rmm-label">天气</span><span class="rmm-value">${escapeHtml(weatherText)}</span></div>
+          <div class="rmm-row"><span class="rmm-label">时间</span><span class="rmm-value">${escapeHtml(timeText)}</span></div>
+          <div class="rmm-row"><span class="rmm-label">探索度</span><span class="rmm-value">${exp}%（${graph.visitedCount}/${graph.totalCount}）</span></div>
+        </div>
+        <div class="rmm-block"><div class="rmm-block-title">附近目标</div>${escapeHtml(nearbyText)}</div>
+        <div class="rmm-block"><div class="rmm-block-title">已知情报</div>${escapeHtml(intelText)}</div>`;
+        rmmSection.hidden = false;
+        if (rmmHost.dataset.sig !== rmmHtml) {
+          rmmHost.dataset.sig = rmmHtml;
+          rmmHost.innerHTML = rmmHtml;
+        }
+      } else {
+        rmmSection.hidden = true;
+        if (rmmHost.dataset.sig) {
+          rmmHost.dataset.sig = '';
+          rmmHost.innerHTML = '';
+        }
+      }
+    }
     if (intelHost) {
       const intelSig = JSON.stringify(w?.intel ?? []);
       if (intelHost.dataset.sig !== intelSig) {
@@ -1455,14 +1572,7 @@ export class App implements ModalHost {
   }
 
   private syncLocationCardsView(state: GameState): void {
-    const regionNodeIds = new Set([
-      'dorm_outskirts', 'campus_shop', 'teaching_corridor',
-      'region_water_room', 'region_corridor_dorm', 'region_keeper_room', 'region_boiler_room', 'region_study_room', 'region_rooftop',
-      'region_shed_yard', 'region_clinic_wing', 'region_bleachers', 'exile_drain_room',
-    ]);
-    const cardStageActive =
-      Boolean(state.exploreDeckV2) ||
-      Boolean(state.combat && (regionNodeIds.has(state.locationId) || state.exploreDeckV2?.mode !== undefined));
+    const cardStageActive = Boolean(state.exploreDeckV2);
 
     if (cardStageActive) {
       if (!this.cardStage) {
@@ -1499,9 +1609,7 @@ export class App implements ModalHost {
     const dock = document.getElementById('decision-zone');
     if (!dock) return;
     const st = this.combatPlayback.getState();
-    const cardStageActive =
-      Boolean(st.exploreDeckV2) ||
-      Boolean(st.combat && this.engine.currentNode()?.world && this.engine.currentNode().id !== 'dorm_hall' && this.engine.currentNode().id !== 'dorm_hub');
+    const cardStageActive = Boolean(st.exploreDeckV2);
     if (st.combat && !cardStageActive) {
       if (!this.combatPanel) this.combatPanel = new CombatPanel(this.engine, this.combatPlayback);
       this.combatPanel.mount(dock);
@@ -1621,10 +1729,12 @@ export class App implements ModalHost {
     }
 
     this.currentViews.forEach((view, idx) => {
+      const preview = view.choice.manaCost === undefined ? view.choice.effects : view.choice.effects.slice(1);
       const badges: BadgeView[] = [
-        ...(view.choice.hideEffectBadges ? [] : deriveEffectBadges(view.choice.effects, reg)),
+        ...(view.choice.hideEffectBadges ? [] : deriveEffectBadges(preview, reg)),
         ...(view.choice.badges ?? []),
       ];
+      if (view.choice.manaCost !== undefined) badges.push({ text: reg.t('campus.mp', { mana: view.choice.manaCost }), tone: 'arcane' });
       const seen = new Set<string>();
       const allBadges: Array<{ text: string; tone: ToneColor }> = [];
       for (const b of badges) {
@@ -1889,6 +1999,14 @@ export class App implements ModalHost {
       if (!hasRows) unlocked = false;
     }
 
+    if (module === 'map' && unlocked) {
+      const st = this.engine.store.getState();
+      const mapReplacesExits =
+        Boolean(this.centerMap?.isVisible()) ||
+        st.exploreDeckV2?.mode === 'region';
+      if (mapReplacesExits) unlocked = false;
+    }
+
     const targets: HTMLElement[] = [];
     if (explicitIds) {
       for (const id of explicitIds) {
@@ -2022,6 +2140,7 @@ export class App implements ModalHost {
     }
 
     const gs = this.engine.store.getState();
+    if (gs.practice || target?.closest('.rpg-progress, .rpg-loadout')) return;
     if (gs.locationId === 'dorm_hall' && gs.player.flags.lina_goods_open === true) {
       if (e.key === 'Escape') {
         e.preventDefault();

@@ -32,5 +32,8 @@ export function getTideInfo(timeMinutes: number): TideInfo {
 
 /** 室外区域判断：宿舍楼外围等户外地点受灰雾潮汐影响 */
 export function isOutdoorNode(nodeId: string): boolean {
-  return ['dorm_outskirts', 'campus_shop', 'teaching_corridor', 'region_shed_yard', 'region_clinic_wing', 'region_bleachers'].includes(nodeId);
+  return [
+    'dorm_outskirts', 'campus_shop', 'teaching_corridor', 'region_shed_yard', 'region_clinic_wing', 'region_bleachers',
+    'campus_boulevard', 'campus_fountain', 'oran_south_gate', 'campus_sports_field', 'central_plaza', 'region_back_lot',
+  ].includes(nodeId);
 }

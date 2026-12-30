@@ -10,6 +10,9 @@ const node: EventNode = {
   id: 'awaken_corridor',
   titleKey: 'prologue.node.awaken_corridor.title',
   phase: 'world',
+  mapRegion: 'oran_campus',
+  mapNodeId: 'teaching_corridor',
+  mapEffect: 'ashfog',
   world: {
     locationKey: 'world.loc.olarn_corridor',
     env: [

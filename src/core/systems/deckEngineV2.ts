@@ -4,7 +4,8 @@ import type { GameEngine } from '../GameEngine';
 import type { ExploreCardDefV2, ExploreChoiceDef, RegionDayModifier, TraitId } from './config';
 import { ARCHETYPE_SPELLS, EXPLORE_REGION_IDS, LORE_FRAGMENT_SETS, isSpellUnlocked, regionMetaById } from './config';
 import { EXPLORE_CARDS_V2 } from './cardsSeed';
-import { grantLoreFragment, recordEnemyClue, recordEnemyEncounter } from './npcEco';
+import { grantLoreFragment, recordEnemyClue } from './npcEco';
+import { spellMpCost } from './progression';
 import { getEffectiveCorruptionForPenalty } from '../equipment';
 import { applyExploreRoundStartBuffs } from '../party';
 
@@ -62,6 +63,14 @@ export interface ExploreDeckStateV2 {
   warningUsed?: boolean;
   mistGuideUsed?: boolean;
   shortcutUsed?: boolean;
+  /** 本趟区域探索已完成的节点 ID 顺序（用于区域地图显示已探索状态） */
+  visitedCards?: string[];
+  /** 本趟区域探索已揭示真实名称的节点 ID（其余保持「未知区域」） */
+  revealedCards?: string[];
+  /** 本趟区域探索地图固定的节点槽位顺序，避免点击移动时节点位置抖动 */
+  mapNodeIds?: string[];
+  /** 地图界面最近一次调查/休整的简短状态提示 */
+  mapLastNote?: string | null;
   /** 撤离/前往下一个节点：点击 [ 继续 ] 时执行 */
   pendingGotoNodeId: string | null;
   /** 是否因选项触发了卡内战斗（战斗结束后回填 resultText） */
@@ -335,6 +344,10 @@ export function buildDeckV2(regionId: string, s: GameState, rng: () => number, m
     resultText: null,
     resultItems: [],
     resultNotes: [],
+    visitedCards: [],
+    revealedCards: finalDeck.slice(0, Math.min(2, finalDeck.length)),
+    mapNodeIds: [...finalDeck],
+    mapLastNote: null,
     pendingGotoNodeId: null,
     pendingCombat: false,
     pendingCombatLoot: [],
@@ -436,7 +449,7 @@ export function equippedArchetypes(s: GameState): { actives: string[]; passive: 
 }
 
 export function effectiveSpellMpCost(s: GameState, baseMp: number): number {
-  return Math.max(2, baseMp - (hasTrait(s, 'mana_focus') ? 2 : 0));
+  return spellMpCost(s, baseMp);
 }
 
 /** 与行动结算共用耗时，遭遇战没有固定的探索耗时。 */
@@ -485,7 +498,7 @@ export function storyCardForEvacStep(step: number): string | null {
   }
 }
 
-/** 运行时双层事件卡堆引擎（统一接管 12 区域、驻地突发、撤离冲散） */
+/** 保留旧版卡组的独立初始化和存档结算；日常地图、睡眠与换日不依赖它。 */
 export class ExploreDeckEngineV2 {
   constructor(private readonly engine: GameEngine) {}
 
@@ -538,8 +551,112 @@ export class ExploreDeckEngineV2 {
       if (offer.cost === 0) deck.mistGuideUsed = true;
     });
     if (offer.cost > 0) this.engine.effects.dispatch([{ type: 'modifyStat', target: 'aether', delta: -offer.cost }]);
+    this.engine.store.mutate((s) => {
+      const deck = s.exploreDeckV2;
+      if (!deck) return;
+      const revealed = new Set(deck.revealedCards ?? []);
+      revealed.add(deck.queue[0]);
+      deck.revealedCards = [...revealed];
+      deck.mapLastNote = '微光探路：已探明相邻区域动向。';
+    });
     this.engine.bus.emit('MAGIC_CAST', {});
     return true;
+  }
+
+  /** 在区域探索地图上移动到相邻（或任意可达）的未完成节点，保持节点槽位稳定。 */
+  moveToMapNode(cardId: string): boolean {
+    const st = this.state;
+    if (!st || st.mode !== 'region' || st.resultText || st.pendingCombat || st.actionStart) return false;
+    if (this.engine.store.getState().combat) return false;
+    if (cardId === st.currentCardId) return true;
+    const queueIdx = st.queue.indexOf(cardId);
+    if (queueIdx < 0) return false;
+    const prevCurrent = st.currentCardId;
+    const moveMins = hasTrait(this.engine.store.getState(), 'route_savvy') ? 3 : 4;
+    this.engine.store.mutate((s) => {
+      const d = s.exploreDeckV2;
+      if (!d) return;
+      const nextQueue = d.queue.filter((id) => id !== cardId);
+      if (prevCurrent && !nextQueue.includes(prevCurrent)) nextQueue.splice(Math.min(queueIdx, nextQueue.length), 0, prevCurrent);
+      d.queue = nextQueue;
+      d.currentCardId = cardId;
+      const rev = new Set(d.revealedCards ?? []);
+      rev.add(cardId);
+      d.revealedCards = [...rev];
+      delete d.ahead;
+      const title = cardById(cardId)?.title ?? '该区域';
+      d.mapLastNote = `已移动至「${title}」（+${moveMins} 分钟）。`;
+    });
+    this.engine.effects.dispatch([{ type: 'advanceTime', minutes: moveMins }]);
+    this.engine.bus.emit('EXPLORE_CARD_ADVANCED', {});
+    return true;
+  }
+
+  /** 区域地图「调查」：若可用微光探路则直接施法，否则耗时观察并揭示一处未知节点。 */
+  investigateMap(): { ok: boolean; note: string } {
+    const st = this.state;
+    if (!st || st.mode !== 'region' || st.resultText || st.pendingCombat || st.actionStart) {
+      return { ok: false, note: '' };
+    }
+    if (this.engine.store.getState().combat) return { ok: false, note: '' };
+
+    const revealed = new Set(st.revealedCards ?? []);
+    if (st.currentCardId) revealed.add(st.currentCardId);
+    const ordered = st.mapNodeIds && st.mapNodeIds.length > 0 ? st.mapNodeIds : [st.currentCardId ?? '', ...st.queue].filter(Boolean);
+    const nextUnknown = ordered.find((id) => id && st.queue.includes(id) && !revealed.has(id));
+    if (nextUnknown) {
+      this.engine.effects.dispatch([{ type: 'advanceTime', minutes: 6 }]);
+      const card = cardById(nextUnknown);
+      const kindHint = card?.kind === 'encounter' ? '（可能遇敌）' : card?.kind === 'landmark' ? '（关键地点）' : '';
+      const note = `调查完成：发现「${card?.title ?? nextUnknown}」${kindHint}。`;
+      this.engine.store.mutate((s) => {
+        const d = s.exploreDeckV2;
+        if (!d) return;
+        const set = new Set(d.revealedCards ?? []);
+        set.add(nextUnknown);
+        d.revealedCards = [...set];
+        d.mapLastNote = note;
+      });
+      this.engine.bus.emit('EXPLORE_CARD_ADVANCED', {});
+      return { ok: true, note };
+    }
+
+    const cur = this.currentCard();
+    const note = cur
+      ? `周围已大致探明。当前位置「${cur.title}」可点击「搜索」继续。`
+      : '附近已经没有未探明的节点了。';
+    this.engine.store.mutate((s) => {
+      if (s.exploreDeckV2) s.exploreDeckV2.mapLastNote = note;
+    });
+    this.engine.bus.emit('EXPLORE_CARD_ADVANCED', {});
+    return { ok: true, note };
+  }
+
+  /** 区域地图「休整」：原地小憩 15 分钟，略微恢复状态（室外浓雾/入夜会轻微增加污染）。 */
+  restOnMap(): { ok: boolean; note: string } {
+    const st = this.state;
+    if (!st || st.mode !== 'region' || st.resultText || st.pendingCombat || st.actionStart) {
+      return { ok: false, note: '' };
+    }
+    const s = this.engine.store.getState();
+    if (s.combat) return { ok: false, note: '' };
+    const meta = regionMetaById(st.regionId);
+    const risky = meta?.indoor === false && (timePhase(s.time) === 'night' || st.dayModifier === 'dense_fog');
+    const fx: Effect[] = [
+      { type: 'advanceTime', minutes: 15 },
+      { type: 'modifyStat', target: 'hp', delta: 3 },
+      { type: 'modifyStat', target: 'aether', delta: 4 },
+    ];
+    if (risky) fx.push({ type: 'modifyStat', target: 'corruption', delta: 2 });
+    const note = risky
+      ? '原地休整了 15 分钟，生命 +3、魔力 +4，灰雾侵蚀 +2。'
+      : '原地休整了 15 分钟，生命 +3、魔力 +4。';
+    this.engine.effects.dispatch(fx);
+    this.engine.store.mutate((st2) => {
+      if (st2.exploreDeckV2) st2.exploreDeckV2.mapLastNote = note;
+    });
+    this.engine.bus.emit('EXPLORE_CARD_ADVANCED', {});
+    return { ok: true, note };
   }
 
   retreatMinutes(): number {
@@ -578,7 +695,7 @@ export class ExploreDeckEngineV2 {
     this.engine.bus.emit('EXPLORE_CARD_ADVANCED', {});
   }
 
-  /** 打开驻地突发卡小牌组（守夜低耗/熄灯时入夜触发） */
+  /** 兼容旧版显式调用；守夜和睡醒均不会自动发牌。 */
   openFootholdDeck(): boolean {
     const s = this.engine.store.getState();
     if (s.combat) return false;
@@ -676,7 +793,6 @@ export class ExploreDeckEngineV2 {
         distance: fx.startEncounter.startDistance,
         poisePenalty: fx.startEncounter.enemyPoisePenalty,
       });
-      recordEnemyEncounter(this.engine, fx.startEncounter.enemyId, false);
       this.engine.bus.emit('EXPLORE_CARD_RESOLVED', { cardId: card.id, choiceId });
       return true;
     }
@@ -730,8 +846,8 @@ export class ExploreDeckEngineV2 {
 
     if (fx.grantTrait) this.grantPlayerTrait(fx.grantTrait);
 
-    // 非战斗即时处理 / 撤离卡推进
-    if (fx.advanceEvacStage) {
+    // 仅接续旧存档中已打开的撤离剧情，不从普通区域触发撤离。
+    if (st?.mode === 'evac' && fx.advanceEvacStage) {
       const nextStep = fx.advanceEvacStage;
       engine.store.mutate((st) => {
         st.evacStep = nextStep;
@@ -835,11 +951,28 @@ export class ExploreDeckEngineV2 {
         d.queue = [...nextQueueOverride, ...d.queue.filter((id) => !nextQueueOverride.includes(id))];
       }
       if (d.mode === 'region') {
+        // 记录已完成的节点，供区域探索地图展示已走过路径。
+        const visited = new Set(d.visitedCards ?? []);
+        visited.add(card.id);
+        d.visitedCards = [...visited];
+        const revealed = new Set(d.revealedCards ?? []);
+        revealed.add(card.id);
+        d.revealedCards = [...revealed];
         // 同一块花坛只采一次，已排入队列但失效的事件也不能用来预览或领奖。
         d.queue = d.queue.filter((id) => {
           const queued = cardById(id);
           return queued && cardHardConditionMet(s, queued);
         });
+        // 同步地图槽位：保留既有槽位顺序，并补入本趟新注入的节点。
+        const ids = new Set(d.mapNodeIds ?? []);
+        const nextMapIds = [...(d.mapNodeIds ?? [])];
+        for (const id of [...visited, ...d.queue]) {
+          if (!ids.has(id) && nextMapIds.length < 8) {
+            ids.add(id);
+            nextMapIds.push(id);
+          }
+        }
+        d.mapNodeIds = nextMapIds;
         d.total = d.done + d.queue.length;
         if (d.actionStart?.choiceId === SHORTCUT_ID) d.shortcutUsed = true;
         delete d.ahead;
@@ -847,6 +980,9 @@ export class ExploreDeckEngineV2 {
         if (!gotoNodeId && next && ordinaryHazard(next) && !d.warningUsed && (s.regionIntel[d.regionId]?.exploration ?? 0) >= 75) {
           d.ahead = { cardId: next.id, source: 'warning', cost: 0 };
           d.warningUsed = true;
+          const rSet = new Set(d.revealedCards ?? []);
+          rSet.add(next.id);
+          d.revealedCards = [...rSet];
         }
       }
       d.resultText = resultText;
@@ -896,12 +1032,18 @@ export class ExploreDeckEngineV2 {
       d.resultNotes = [];
       delete d.actionResult;
       delete d.ahead;
+      d.mapLastNote = null;
+      if (next) {
+        const rev = new Set(d.revealedCards ?? []);
+        rev.add(next);
+        d.revealedCards = [...rev];
+      }
       d.pendingGotoNodeId = null;
       d.total = d.done + d.queue.length + (next ? 1 : 0);
     });
 
     if (gotoNode && this.engine.reg.nodes.has(gotoNode)) {
-      if (gotoNode === 'exile_drain_room') {
+      if (st.mode === 'evac' && gotoNode === 'exile_drain_room') {
         this.onEnterExile();
       } else {
         this.engine.effects.dispatch([{ type: 'gotoNode', nodeId: gotoNode }]);
@@ -916,8 +1058,9 @@ export class ExploreDeckEngineV2 {
     return next !== null;
   }
 
-  /** 进入灰雾流亡期：切换落脚点，校准启动便携式微型锚灯 */
+  /** 旧存档的撤离终点：保留原有结算，之后回到石室的普通地点操作。 */
   onEnterExile(): void {
+    if (this.state?.mode !== 'evac') return;
     const exileEffects: Effect[] = [
       { type: 'setFlag', key: 'exile_started', value: true },
       { type: 'setFlag', key: 'evac_run_done', value: true },
@@ -936,20 +1079,11 @@ export class ExploreDeckEngineV2 {
       st.evacStep = 8;
       st.player.flags.exile_anchor_lit = true;
       st.dormLampFuelHours = Math.max(st.dormLampFuelHours, 24);
-      st.locationId = 'exile_drain_room';
-      st.player.flags.current_foothold_name = '旧排水石室 · 临时死角';
-    });
-    this.engine.store.mutate((st) => {
       st.exploreDeckV2 = null;
     });
-    // 确保位置状态一致（若上方 gotoNode 尚未执行）
-    this.engine.store.mutate((st) => {
-      st.locationId = 'exile_drain_room';
-    });
-    // 写入流亡期两条叙事文本
     const keys = ['expansion.evac.exile_start', 'expansion.evac.exile_anchor'];
     keys.forEach((k, i) => this.engine.appendLog(k, 'narrative', undefined, i === 0));
-    this.enterRegion('drain_stone_room');
+    this.engine.effects.dispatch([{ type: 'gotoNode', nodeId: 'exile_drain_room' }]);
     this.engine.bus.emit('EXILE_STARTED', {});
   }
 

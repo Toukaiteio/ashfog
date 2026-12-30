@@ -1,7 +1,8 @@
 import type { GameEngine } from '../GameEngine';
 import type { Effect } from '../types';
 import type { CraftRecipeDef } from './config';
-import { CRAFT_RECIPES, ARCHETYPE_SPELLS, type ArchetypeSpellDef } from './config';
+import { CRAFT_RECIPES, ARCHETYPE_SPELLS, canonicalSpellId, equippedArchetypes, isSpellUnlocked } from './config';
+import { dexterityMinutes } from './progression';
 import { roundTo } from '../numeric';
 
 /** 营养状态派生 */
@@ -33,7 +34,7 @@ export class PortableCraftEngine {
   /** 配方是否可执行（解锁状态/材料/工具/耐久上限） */
   canCraft(recipe: CraftRecipeDef): { ok: boolean; reason?: string } {
     const s = this.engine.store.getState();
-    if (recipe.unlockFlag && !s.player.flags[recipe.unlockFlag]) {
+    if (s.practice || s.pendingChoiceText || (recipe.unlockFlag && !s.player.flags[recipe.unlockFlag])) {
       return { ok: false, reason: 'locked' };
     }
     if (recipe.portableToolReq) {
@@ -97,10 +98,11 @@ export class PortableCraftEngine {
     if (recipe.tab === 'disassemble' && (s.playerTraits ?? []).includes('dismantle_craft')) {
       mins = Math.max(3, Math.round(mins * 0.6));
     }
-    if (s.archetypeSlots?.passive === 'field_salvage' && recipe.tab !== 'alchemy') {
+    if (recipe.tab === 'alchemy') return mins;
+    if (equippedArchetypes(s).passive === 'field_salvage') {
       mins = Math.max(3, Math.round(mins * 0.85));
     }
-    return mins;
+    return dexterityMinutes(s, mins);
   }
 
   /** 拆解减重收益显示（拆前总重 → 拆后产物总重，消除浮点尾数） */
@@ -115,33 +117,30 @@ export class PortableCraftEngine {
     };
   }
 
-  /** 装备术式到槽位（2 主动 + 1 被动） */
+  /** 空字符串卸下指定槽；同一主动术式换槽时不保留副本。 */
   equipSpell(spellId: string, slot: 'active0' | 'active1' | 'passive'): boolean {
     const s = this.engine.store.getState();
-    const def: ArchetypeSpellDef | null = ARCHETYPE_SPELLS.find((d) => d.id === spellId) ?? null;
-    if (!def) return false;
-    if (def.unlockFlag && !s.player.flags[def.unlockFlag]) return false;
-    this.engine.store.mutate((st) => {
-      if (!st.archetypeSlots) st.archetypeSlots = { actives: ['micro_bolt', ''], passive: '' };
-      if (slot === 'passive') {
-        st.archetypeSlots.passive = def.kind === 'passive' ? spellId : st.archetypeSlots.passive;
-      } else if (def.kind === 'active') {
-        const idx = slot === 'active0' ? 0 : 1;
-        const other = slot === 'active0' ? 1 : 0;
-        // 同一术式不能重复装配
-        if (st.archetypeSlots.actives[other] === spellId) st.archetypeSlots.actives[other] = '';
-        st.archetypeSlots.actives[idx] = spellId;
-      }
-    });
+    if (s.combat || s.practice || !['active0', 'active1', 'passive'].includes(slot)) return false;
+    const id = canonicalSpellId(spellId);
+    const kind = slot === 'passive' ? 'passive' : 'active';
+    if (id !== '') {
+      const def = ARCHETYPE_SPELLS.find((d) => d.id === id && d.kind === kind);
+      if (!def || !isSpellUnlocked(s, def)) return false;
+    }
+    const slots = equippedArchetypes(s);
+    if (slot === 'passive') {
+      slots.passive = id;
+    } else {
+      const idx = slot === 'active0' ? 0 : 1;
+      if (slots.actives[1 - idx] === id) slots.actives[1 - idx] = '';
+      slots.actives[idx] = id;
+    }
+    this.engine.store.mutate((st) => { st.archetypeSlots = slots; });
     return true;
   }
 
   equippedSpells(): { actives: string[]; passive: string } {
-    const s = this.engine.store.getState();
-    return {
-      actives: (s.archetypeSlots?.actives ?? ['micro_bolt', '']).filter(Boolean),
-      passive: s.archetypeSlots?.passive ?? '',
-    };
+    return equippedArchetypes(this.engine.store.getState());
   }
 }
 

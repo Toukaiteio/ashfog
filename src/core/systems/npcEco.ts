@@ -25,12 +25,18 @@ export function refreshNpcDynamic(engine: GameEngine): void {
   const s = engine.store.getState();
   const day = currentDay(s);
   const dyn = s.npcDynamic;
-  const needBulletin = (dyn.bulletinDay ?? 0) !== day || !dyn.bulletinNotes;
+  const needBulletin = (dyn.bulletinDay ?? 0) !== day || !dyn.bulletinNotes || dyn.bulletinNotes.some((n) => n.kind === 'evac');
   const needHall = dyn.lastRefreshDay !== day;
   const needLina = (dyn.linaNextDemandDay ?? 0) <= day;
   if (!needBulletin && !needHall && !needLina) return;
 
   engine.store.mutate((st) => {
+    if (needBulletin) {
+      st.npcDynamic.bulletinDay = day;
+      st.npcDynamic.bulletinNotes = buildBulletinNotes(day);
+    }
+    // 只替换旧存档当日的撤离通知时，不重掷商店和巡查情报。
+    if (!needHall && !needLina) return;
     st.npcDynamic.lastRefreshDay = day;
     if (needLina || st.npcDynamic.linaDemandIds.length === 0) {
       const demandCount = 1 + Math.floor(engine.rng.next() * 2);
@@ -68,11 +74,6 @@ export function refreshNpcDynamic(engine: GameEngine): void {
       clinic_wing: rollModifier(engine.rng.next()),
       bleachers: rollModifier(engine.rng.next()),
     };
-
-    if (needBulletin) {
-      st.npcDynamic.bulletinDay = day;
-      st.npcDynamic.bulletinNotes = buildBulletinNotes(engine, day, (st.evacStep ?? 0) >= 1);
-    }
   });
 }
 
@@ -94,23 +95,8 @@ function rollVeraOrder(engine: GameEngine): VeraOrder {
   return { ...pick, completed: false };
 }
 
-/** 公告栏每天 2~3 张无名学生纸条（含以物换物与纯信息便签）；撤离期替换为霍尔集合通知 */
-function buildBulletinNotes(engine: GameEngine, day: number, evac: boolean): BulletinNote[] {
-  void engine;
-  if (evac) {
-    return [
-      {
-        id: `evac_note_main_${day}`,
-        text: '【霍尔】今晚之前全体在宿舍楼大厅集合，路线走校园后门到南侧旧街区。粗炭笔记：先走东侧小巷，听见两声铁钟再转弯。各自背好自己的东西，天黑前别迟到。',
-        kind: 'evac',
-      },
-      {
-        id: `evac_note_liu_${day}`,
-        text: '别忘了去叫一下 406 寝室的林涛，他昨晚睡在自习室里面了。他枕头底下还压着半包饼，别忘了提醒他带上。',
-        kind: 'info',
-      },
-    ];
-  }
+/** 公告栏每天轮换学生纸条，交换和信息不受旧撤离阶段影响。 */
+function buildBulletinNotes(day: number): BulletinNote[] {
   const pool: BulletinNote[] = [
     {
       id: 'bn_rope_water',
@@ -229,6 +215,7 @@ export function analysisDamageMultiplier(engine: GameEngine, enemyId: string): n
 export function grantLoreFragment(engine: GameEngine, fragmentId: string): void {
   engine.store.mutate((st) => {
     if (!st.loreFragments.includes(fragmentId)) st.loreFragments.push(fragmentId);
+    st.player.flags[fragmentId] = true;
     for (const set of LORE_FRAGMENT_SETS) {
       if (!set.fragmentIds.every((f) => st.loreFragments.includes(f))) continue;
       st.player.flags[`lore_${set.setId}_ready`] = true;

@@ -4,6 +4,8 @@ const node: EventNode = {
   id: 'prologue_station',
   titleKey: 'prologue.node.prologue_station.title',
   phase: 'prologue',
+  mapRegion: 'poplar_town',
+  mapNodeId: 'poplar_station',
   world: {
     locationKey: 'prologue.node.prologue_station.title',
     env: [],
