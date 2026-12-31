@@ -11,6 +11,7 @@ const node: EventNode = {
   mapRegion: 'oran_campus',
   mapNodeId: 'central_plaza',
   mapEffect: 'eruption',
+  mapEffectTrigger: { textKeys: [`${P}.a2`, `${P}.b2`], afterText: '雾气' },
   onEnterEffects: [
     { type: 'unlockGlossaryStage', entryId: 'loc:central_plaza', stageId: 'magic_tower_site' },
     { type: 'unlockGlossary', entryId: 'term:magic_tower' },

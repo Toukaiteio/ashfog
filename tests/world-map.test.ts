@@ -6,6 +6,7 @@ import { campusObjective, safeCampusNodes } from '../src/core/systems/campus';
 import { createPractice, surveyCandidates } from '../src/core/systems/practice';
 import { buildWorldMapGraph, canShowPersistentWorldMap, estimatePathMinutes, findWorldMapPath } from '../src/core/systems/worldMap';
 import { bindLocationDirectory, renderLocationDirectoryHtml } from '../src/ui/locationDirectory';
+import { buildWarFogSvg, storyMapViewBox } from '../src/ui/worldMapPresentation';
 
 function makeEngine() {
   const reg = createContentRegistry('zh-CN');
@@ -29,6 +30,64 @@ function directoryButton(engine: GameEngine, dataset: Record<string, string>) {
 }
 
 describe('统一世界地图与地点交互', () => {
+  it.each([false, true])('第二天早晨的剧情出口保持可见、进入镜头并能实际前往（读档：%s）', (reload) => {
+    const engine = makeEngine();
+    engine.store.mutate((s) => {
+      s.phase = 'prologue';
+      s.player.flags.prologue_completed = false;
+      s.visitedNodes = ['prologue_dorm_meet'];
+    });
+    engine.effects.dispatch([{ type: 'gotoNode', nodeId: 'prologue_day2_morning' }]);
+    if (reload) {
+      engine.saves.save('manual_1', engine.store.getState());
+      engine.dispatch({ type: 'LOAD_SLOT', slotId: 'manual_1' });
+    }
+    const graph = buildWorldMapGraph(engine);
+    const plaza = graph.nodes.find((n) => n.id === 'central_plaza')!;
+    expect(plaza.visited).toBe(false);
+    expect(plaza.action).toBe('travel');
+    expect(plaza.reachable).toBe(true);
+    const fog = buildWarFogSvg(graph.width, graph.height, graph.effect, graph.nodes, graph.edges, null);
+    expect(fog.foggedIds.has(plaza.id)).toBe(false);
+    expect(fog.foggedIds.has('shed_yard')).toBe(true);
+    const box = storyMapViewBox(graph)!;
+    expect(box).not.toBeNull();
+    for (const n of [plaza, graph.nodes.find((n) => n.isCurrent)!]) {
+      expect((n.x - box.x) / box.w).toBeGreaterThan(0.1);
+      expect((n.x - box.x) / box.w).toBeLessThan(0.9);
+      expect((n.y - box.y) / box.h).toBeGreaterThan(0.1);
+      expect((n.y - box.y) / box.h).toBeLessThan(0.9);
+    }
+    expect(engine.dispatch({ type: 'TRAVEL', nodeId: plaza.nodeId })).toBe(true);
+    expect(engine.currentNode().id).toBe('prologue_plaza_incident');
+  });
+
+  it('战争迷雾与红雾互斥，爆发、读档及红雾消退后都按当前状态重建', () => {
+    const engine = makeEngine();
+    const renderFog = () => {
+      const g = buildWorldMapGraph(engine);
+      return buildWarFogSvg(g.width, g.height, g.effect, g.nodes, g.edges, null);
+    };
+    engine.store.mutate((s) => {
+      s.phase = 'prologue';
+      s.player.flags.prologue_completed = false;
+      s.locationId = 'prologue_day2_morning';
+    });
+    expect(renderFog().svg).toContain('wmap-war-fog');
+    engine.store.mutate((s) => { s.locationId = 'prologue_day2_disaster'; });
+    expect(renderFog()).toEqual({ svg: '', foggedIds: new Set() });
+    engine.store.mutate((s) => {
+      s.phase = 'world';
+      s.player.flags.prologue_completed = true;
+      s.locationId = 'dorm_hall';
+    });
+    engine.saves.save('manual_1', engine.store.getState());
+    engine.dispatch({ type: 'LOAD_SLOT', slotId: 'manual_1' });
+    expect(renderFog()).toEqual({ svg: '', foggedIds: new Set() });
+    engine.store.mutate((s) => { s.player.flags.campus_restored = true; });
+    expect(renderFog().svg).toContain('wmap-war-fog');
+  });
+
   it('白杨镇家乡地图完整连通且序章列车节点隐藏地图', () => {
     const adj = new Map<string, string[]>();
     for (const n of POPLAR_TOWN_MAP.nodes) adj.set(n.id, []);

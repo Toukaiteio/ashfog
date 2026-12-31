@@ -7,11 +7,14 @@ import {
   findWorldMapPath,
   isFreeWorldMap,
   type WorldMapEdgeView,
+  type WorldMapEffect,
   type WorldMapNodeView,
   type WorldMapViewBox,
 } from '../core/systems/worldMap';
 import { escapeHtml } from './Modals';
 import { WorldMapSmokeLayer } from './worldMapFogCanvas';
+import { buildWarFogSvg, edgePath, storyMapViewBox } from './worldMapPresentation';
+import { StoryMapEffects } from './StoryMapEffects';
 
 export interface WorldMapPeekOptions {
   duration?: number;
@@ -42,162 +45,31 @@ function easeInOutCubic(t: number): number {
   return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
 }
 
-function hashSeed(input: string): number {
-  let h = 2166136261;
-  for (let i = 0; i < input.length; i++) {
-    h ^= input.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return (h >>> 0) / 4294967295;
-}
-
-function organicBlobPath(cx: number, cy: number, rx: number, ry: number, seedKey: string, points = 16): string {
-  const s1 = hashSeed(`${seedKey}:a`) * Math.PI * 2;
-  const s2 = hashSeed(`${seedKey}:b`) * Math.PI * 2;
-  const s3 = hashSeed(`${seedKey}:c`) * Math.PI * 2;
-  const s4 = hashSeed(`${seedKey}:d`) * Math.PI * 2;
-  const pts: Array<{ x: number; y: number }> = [];
-  for (let i = 0; i < points; i++) {
-    const a = (i / points) * Math.PI * 2;
-    const wobble =
-      1
-      + 0.16 * Math.sin(a * 3 + s1)
-      + 0.11 * Math.cos(a * 5 - s2)
-      + 0.065 * Math.sin(a * 7 + s3)
-      + 0.045 * Math.cos(a * 2 + s4);
-    pts.push({
-      x: cx + Math.cos(a) * rx * wobble,
-      y: cy + Math.sin(a) * ry * wobble,
-    });
-  }
-  const mx0 = (pts[points - 1].x + pts[0].x) / 2;
-  const my0 = (pts[points - 1].y + pts[0].y) / 2;
-  let d = `M ${mx0.toFixed(1)} ${my0.toFixed(1)}`;
-  for (let i = 0; i < points; i++) {
-    const p = pts[i];
-    const next = pts[(i + 1) % points];
-    const mx = (p.x + next.x) / 2;
-    const my = (p.y + next.y) / 2;
-    d += ` Q ${p.x.toFixed(1)} ${p.y.toFixed(1)} ${mx.toFixed(1)} ${my.toFixed(1)}`;
-  }
-  return `${d} Z`;
-}
-
 function smoothstep(edge0: number, edge1: number, x: number): number {
   const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
   return t * t * (3 - 2 * t);
 }
 
-function edgePath(e: WorldMapEdgeView): string {
-  const start = `M ${e.x1} ${e.y1}`;
-  const end = `${e.x2} ${e.y2}`;
-  if (e.bendY) return `${start} Q ${(e.x1 + e.x2) / 2} ${(e.y1 + e.y2) / 2 + e.bendY} ${end}`;
-  if (e.style === 'elbow') return `${start} L ${e.x1} ${e.y2} L ${end}`;
-  return `${start} L ${end}`;
-}
-
-function buildWarFogSvg(
-  worldW: number,
-  worldH: number,
-  campusRestored: boolean,
-  nodes: readonly WorldMapNodeView[],
-  edges: readonly WorldMapEdgeView[],
-  peekNodeId: string | null,
-): { svg: string; foggedIds: Set<string> } {
-  if (campusRestored) return { svg: '', foggedIds: new Set() };
-  const neighborIds = new Set<string>();
-  const activeNode = nodes.find((n) => n.isCurrent);
-  if (activeNode) {
-    for (const e of edges) {
-      if (e.from === activeNode.id) neighborIds.add(e.to);
-      else if (e.to === activeNode.id) neighborIds.add(e.from);
-    }
-  }
-  const peekNode = peekNodeId ? nodes.find((n) => n.id === peekNodeId) : undefined;
-
-  const holes = edges.filter((e) => e.safe)
-    .map((e) => `<path d="${edgePath(e)}" fill="none" stroke="black" stroke-width="140" />`);
-  const revealedIds = new Set<string>();
-
-  for (const n of nodes) {
-    let r = 0;
-    if (n.isCurrent) {
-      r = 340;
-    } else if (peekNode && n.id === peekNode.id) {
-      r = 380;
-    } else if (peekNode && Math.hypot(n.x - peekNode.x, n.y - peekNode.y) <= 320) {
-      r = 250;
-    } else if (n.safe || n.action === 'survey') {
-      r = 255;
-    } else if (n.choice || n.objective) {
-      r = 185;
-    } else if (n.visited) {
-      r = 255;
-    } else if (neighborIds.has(n.id)) {
-      r = 215;
-    } else if (n.group === 'town' && !n.id.startsWith('qinghe_')) {
-      r = 260;
-    }
-    if (r <= 0) continue;
-    revealedIds.add(n.id);
-    holes.push(`<path fill="black" d="${organicBlobPath(n.x, n.y, r, r * 0.88, `${n.id}:fog`)}" />`);
-  }
-
-  const foggedIds = new Set<string>();
-  for (const n of nodes) {
-    const isPoplarTown = n.group === 'town' && !n.id.startsWith('qinghe_');
-    if (
-      !isPoplarTown &&
-      !n.visited &&
-      !revealedIds.has(n.id) &&
-      !neighborIds.has(n.id) &&
-      n.id !== peekNodeId &&
-      !n.isCurrent
-    ) {
-      foggedIds.add(n.id);
-    }
-  }
-
-  const pad = 900;
-  const rx = -pad;
-  const ry = -pad;
-  const rw = worldW + pad * 2;
-  const rh = worldH + pad * 2;
-
-  const cloudDefs: Array<{ x: number; y: number; r1: number; r2: number; seed: string }> = [
-    { x: 1380, y: 820, r1: 380, r2: 260, seed: 'wisp1' },
-    { x: 1520, y: 1700, r1: 360, r2: 250, seed: 'wisp2' },
-    { x: 2800, y: 980, r1: 330, r2: 240, seed: 'wisp3' },
-    { x: 2820, y: 1680, r1: 340, r2: 240, seed: 'wisp4' },
-    { x: 4380, y: 780, r1: 280, r2: 210, seed: 'wisp5' },
-    { x: 4460, y: 1840, r1: 300, r2: 220, seed: 'wisp6' },
-  ];
-  for (const n of nodes) {
-    if (foggedIds.has(n.id)) {
-      cloudDefs.push({ x: n.x, y: n.y, r1: 185, r2: 145, seed: `fognode:${n.id}` });
-    }
-  }
-  const wisps = cloudDefs
-    .map((w, idx) => `<path class="wmap-fog-cloud wmap-cloud-${idx % 2}" d="${organicBlobPath(w.x, w.y, w.r1, w.r2, w.seed, 14)}" />`)
-    .join('');
-
-  const svg = `<defs class="wmap-fog-defs">
-      <mask id="wmap-fog-m" maskUnits="userSpaceOnUse" x="${rx}" y="${ry}" width="${rw}" height="${rh}">
-        <rect x="${rx}" y="${ry}" width="${rw}" height="${rh}" fill="white" />
-        ${holes.join('')}
-      </mask>
-    </defs>
-    <g class="wmap-war-fog" mask="url(#wmap-fog-m)">${wisps}</g>`;
-
-  return { svg, foggedIds };
-}
-
 function buildViewportMask(vb: WorldMapViewBox): string {
-  const rx = vb.w / 2;
-  const ry = vb.h / 2;
+  // 视口只做宽幅羽化，不用椭圆裁剪，避免连续雾层显出一圈硬轮廓。
   return `<defs class="wmap-edge-defs">
+      <linearGradient id="wmap-edge-x">
+        <stop offset="0" stop-color="white" stop-opacity="0" />
+        <stop offset="0.14" stop-color="white" />
+        <stop offset="0.86" stop-color="white" />
+        <stop offset="1" stop-color="white" stop-opacity="0" />
+      </linearGradient>
+      <linearGradient id="wmap-edge-y" x2="0" y2="1">
+        <stop offset="0" stop-color="white" stop-opacity="0" />
+        <stop offset="0.2" stop-color="white" />
+        <stop offset="0.8" stop-color="white" />
+        <stop offset="1" stop-color="white" stop-opacity="0" />
+      </linearGradient>
+      <mask id="wmap-edge-y-mask" maskUnits="userSpaceOnUse" x="${vb.x}" y="${vb.y}" width="${vb.w}" height="${vb.h}">
+        <rect x="${vb.x}" y="${vb.y}" width="${vb.w}" height="${vb.h}" fill="url(#wmap-edge-y)" />
+      </mask>
       <mask id="wmap-edge-mask" maskUnits="userSpaceOnUse" x="${vb.x}" y="${vb.y}" width="${vb.w}" height="${vb.h}">
-        <ellipse cx="${vb.x + rx}" cy="${vb.y + ry}" rx="${rx}" ry="${ry}" fill="white" />
+        <rect x="${vb.x}" y="${vb.y}" width="${vb.w}" height="${vb.h}" fill="url(#wmap-edge-x)" mask="url(#wmap-edge-y-mask)" />
       </mask>
     </defs>`;
 }
@@ -277,7 +149,8 @@ export class CenterMapPanel {
   private lastEdges: WorldMapEdgeView[] = [];
   private lastFoggedIds: Set<string> | null = null;
   private lastMapId = 'oran_campus';
-  private campusRestored = false;
+  private mapEffect: WorldMapEffect = 'none';
+  private lastStoryFocus = '';
   private travelAnim: TravelAnimState | null = null;
   private peekAnim: PeekAnimState | null = null;
   private peekNodeId: string | null = null;
@@ -296,6 +169,7 @@ export class CenterMapPanel {
   constructor(
     private readonly engine: GameEngine,
     private readonly onChoice: (choiceId: string) => void,
+    private readonly storyEffects = new StoryMapEffects(),
   ) {
     this.smokeLayer = new WorldMapSmokeLayer(
       () => this.viewBox,
@@ -320,6 +194,7 @@ export class CenterMapPanel {
     this.lastFogSig = '';
     this.lastFoggedIds = null;
     this.lastFocusMapId = '';
+    this.lastStoryFocus = '';
     this.lastCurrentId = null;
     this.lastLocId = null;
   }
@@ -336,6 +211,7 @@ export class CenterMapPanel {
     this.lastFogSig = '';
     this.lastFoggedIds = null;
     this.lastFocusMapId = '';
+    this.lastStoryFocus = '';
     this.lastCurrentId = null;
     this.lastLocId = null;
     this.lastNodesById.clear();
@@ -370,6 +246,7 @@ export class CenterMapPanel {
     this.lastSig = '';
     this.lastFogSig = '';
     this.lastFoggedIds = null;
+    this.lastStoryFocus = '';
   }
 
   showStoryLandmark(key?: string): void {
@@ -504,18 +381,20 @@ export class CenterMapPanel {
   private syncFogAndPeekVisuals(board: HTMLElement): void {
     const fogSig = JSON.stringify({
       mapId: this.lastMapId,
-      restored: this.campusRestored,
+      effect: this.mapEffect,
       peek: this.peekNodeId,
-      nodes: this.lastNodes.map((n) => [n.id, n.isCurrent, n.visited, n.safe, n.action === 'survey', Boolean(n.choice), Boolean(n.objective)]),
+      nodes: this.lastNodes.map((n) => [n.id, n.isCurrent, n.visited, n.safe, n.action, Boolean(n.choice), Boolean(n.objective)]),
+      edges: this.lastEdges.map((e) => [e.from, e.to, e.safe, e.style, e.bendY]),
     });
     const svgEl = board.querySelector<SVGSVGElement>('.wmap-svg');
-    const needFogRebuild = fogSig !== this.lastFogSig || (!this.campusRestored && !svgEl?.querySelector('.wmap-war-fog'));
+    const hasWarFog = Boolean(svgEl?.querySelector('.wmap-war-fog'));
+    const needFogRebuild = fogSig !== this.lastFogSig || hasWarFog !== (this.mapEffect === 'none');
     if (needFogRebuild || !this.lastFoggedIds) {
       this.lastFogSig = fogSig;
       const { svg: fogSvg, foggedIds } = buildWarFogSvg(
         this.worldW,
         this.worldH,
-        this.campusRestored,
+        this.mapEffect,
         this.lastNodes,
         this.lastEdges,
         this.peekNodeId,
@@ -807,6 +686,8 @@ export class CenterMapPanel {
     }
 
     const graph = buildWorldMapGraph(this.engine, state);
+    const presentation = this.storyEffects.presentation(state.runId, node, graph.effect);
+    graph.effect = presentation.effect;
     this.worldW = graph.width;
     this.worldH = graph.height;
     const mapChanged = this.lastFocusMapId !== graph.mapId;
@@ -845,6 +726,7 @@ export class CenterMapPanel {
     const sig = JSON.stringify({
       mapId: graph.mapId,
       effect: graph.effect,
+      animateIntro: presentation.animateIntro,
       restored: graph.campusRestored,
       lamp: state.dormLampFuelHours,
       loc: state.locationId,
@@ -859,7 +741,13 @@ export class CenterMapPanel {
     this.lastLocId = state.locationId;
     this.lastCurrentId = newCurrentId;
     this.lastMapId = graph.mapId;
-    this.campusRestored = graph.campusRestored;
+    this.mapEffect = graph.effect;
+    const storyFocus = `${state.locationId}:${graph.nodes.filter((n) => n.action === 'travel' || n.action === 'choice').map((n) => n.id).join(',')}`;
+    if (!isFreeWorldMap(state) && !this.peekNodeId && storyFocus !== this.lastStoryFocus) {
+      const focus = storyMapViewBox(graph);
+      if (focus) this.viewBox = this.clampViewBox(focus);
+    }
+    this.lastStoryFocus = storyFocus;
     this.lastNodes = graph.nodes;
     this.lastNodesById = new Map(graph.nodes.map((n) => [n.id, n]));
     this.lastEdges = graph.edges;
@@ -998,7 +886,7 @@ export class CenterMapPanel {
         ? 1
         : Math.max(0.3, Math.min(1, fuel / 24));
     if (smokeCanvas && towerNode && (graph.effect === 'eruption' || graph.effect === 'ashfog')) {
-      this.smokeLayer.attach(smokeCanvas, graph.effect, towerNode.x, towerNode.y, sanctuaries, lampStrength);
+      this.smokeLayer.attach(smokeCanvas, graph.effect, towerNode.x, towerNode.y, sanctuaries, lampStrength, presentation.animateIntro);
     } else {
       this.smokeLayer.stop();
     }

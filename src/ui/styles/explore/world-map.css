@@ -383,27 +383,8 @@
   background: #C94A4A;
 }
 
-.wmap-fog-cloud {
-  fill: rgba(145, 156, 168, 0.068);
+.wmap-war-fog {
   pointer-events: none;
-}
-
-.wmap-fog-cloud.wmap-cloud-0 {
-  animation: wmap-cloud-drift-a 16s ease-in-out infinite alternate;
-}
-
-.wmap-fog-cloud.wmap-cloud-1 {
-  animation: wmap-cloud-drift-b 21s ease-in-out infinite alternate;
-}
-
-@keyframes wmap-cloud-drift-a {
-  0% { transform: translate(-18px, -6px); opacity: 0.55; }
-  100% { transform: translate(22px, 8px); opacity: 0.85; }
-}
-
-@keyframes wmap-cloud-drift-b {
-  0% { transform: translate(16px, 8px); opacity: 0.45; }
-  100% { transform: translate(-20px, -10px); opacity: 0.78; }
 }
 
 .wmap-node.is-fogged {
@@ -459,13 +440,11 @@
   100% { transform: translate(-50%, -50%) scale(2.35); opacity: 0; }
 }
 
-html[data-motion='off'] .wmap-fog-cloud,
 html[data-motion='off'] .wmap-peek-ring {
   animation: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .wmap-fog-cloud,
   .wmap-peek-ring {
     animation: none;
   }

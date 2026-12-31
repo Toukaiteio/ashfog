@@ -29,3 +29,12 @@ coverage/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Paused portrait work stays local
+/art/portraits/noah/
+/demos/noah-pixel-lab/
+/scripts/export-noah-layered-rig.py
+/scripts/export-noah-matched-rig.py
+/scripts/export-noah-portrait-rig.py
+/scripts/noah_expression_assets.py
+__pycache__/

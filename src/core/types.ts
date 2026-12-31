@@ -32,6 +32,14 @@ export interface LogEntry {
   at: number;
 }
 
+/** 带正文演出的场景阅读位置；存档时从表现层采样，不随每个字刷新世界状态。 */
+export interface StoryReadingProgress {
+  nodeId: string;
+  entryId: string;
+  visibleChars: number;
+  mapEffectTriggered: boolean;
+}
+
 export type StatOp = 'eq' | 'neq' | 'gt' | 'gte' | 'lt' | 'lte';
 
 export type Condition =
@@ -260,6 +268,8 @@ export interface EventNode {
   mapRegion?: 'poplar_town' | 'oran_campus';
   mapNodeId?: string;
   mapEffect?: 'none' | 'eruption' | 'ashfog';
+  /** 表现层等正文实际显示到指定文字后才播放 mapEffect，不按日志入队时间触发。 */
+  mapEffectTrigger?: { textKeys: string[]; afterText: string };
   sandbox?: boolean;
 }
 
@@ -683,6 +693,7 @@ export interface GameState {
   visitedNodes: string[];
   log: LogEntry[];
   logSeq: number;
+  storyReading?: StoryReadingProgress;
 }
 
 export type Command =

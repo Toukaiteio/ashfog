@@ -1,4 +1,4 @@
-import type { LogEntry } from '../core/types';
+import type { LogEntry, StoryReadingProgress } from '../core/types';
 import type { RichTextToken } from '../core/text/richTextParser';
 import {
   countVisibleChars,
@@ -21,7 +21,11 @@ interface RenderItem {
   tokens: RichTextToken[];
   plainText: string;
   visibleTotal: number;
+  restored: boolean;
+  resumeChars: number;
 }
+
+export type TextPresentationMode = 'typing' | 'complete' | 'restore';
 
 interface Step {
   chars: number;
@@ -212,6 +216,8 @@ export class LogRenderer {
     private readonly callbacks?: {
       onSettled?: () => void;
       onEntryStart?: () => void;
+      /** 仅在正文真正显示后通知；预挂载占位和测量高度不触发。 */
+      onEntryProgress?: (entry: LogEntry, visibleCount: number, mode: TextPresentationMode) => void;
       decorateEntry?: (el: HTMLElement, entry: LogEntry) => void;
       onScroll?: () => void;
     },
@@ -249,6 +255,49 @@ export class LogRenderer {
     return this.active?.entry.key;
   }
 
+  readingProgress(): Pick<StoryReadingProgress, 'entryId' | 'visibleChars'> | undefined {
+    const item = this.active ?? this.queue.find((entry) => !entry.done) ?? this.queue.at(-1);
+    if (!item) return undefined;
+    return {
+      entryId: item.entry.id,
+      visibleChars: item.done ? item.visibleTotal : item === this.active ? this.cursor : item.resumeChars,
+    };
+  }
+
+  /** 已读部分直接恢复，当前段从保存的字继续，未读段落仍能首次触发演出。 */
+  restoreReading(log: readonly LogEntry[], progress?: StoryReadingProgress): void {
+    this.clearScheduler();
+    this.container.innerHTML = '';
+    this.queue = [];
+    this.active = null;
+    this.paraGapUntil = 0;
+    this.paused = false;
+    this.notifiedBatch = false;
+    this.renderedSeq = log.at(-1)?.seq ?? 0;
+    const found = progress ? log.findIndex((entry) => entry.id === progress.entryId) : -1;
+    const cursorIndex = found >= 0 ? found : 0;
+    for (const [index, entry] of log.entries()) {
+      const item = this.createItem(entry, false);
+      this.queue.push(item);
+      const count = index < cursorIndex ? item.visibleTotal
+        : index === cursorIndex && found >= 0 ? Math.min(progress!.visibleChars, item.visibleTotal) : 0;
+      if (count >= item.visibleTotal) {
+        item.restored = true;
+        this.mountFull(item);
+      } else if (index === cursorIndex) {
+        item.resumeChars = count;
+        this.mountPlaceholder(item);
+        this.paintTokens(item, count);
+        if (count > 0) this.callbacks?.onEntryProgress?.(entry, count, 'restore');
+      }
+    }
+    this.ensureLookahead();
+    this.resetScrollToTop();
+    if (this.speed === 'instant') this.completeAll();
+    else if (this.isTyping()) this.scheduleLoop();
+    else this.notifySettled();
+  }
+
   reset(log: readonly LogEntry[], replay = false, historyKeep = SCENE_HISTORY_KEEP): void {
     this.clearScheduler();
     this.container.innerHTML = '';
@@ -261,7 +310,7 @@ export class LogRenderer {
       // 只归档跨场景历史，当前场景正文完整保留在滚动区内可随时回看
       const initial = log.slice(-historyKeep);
       for (const entry of initial) {
-        const item = this.createItem(entry, true);
+        const item = this.createItem(entry, true, true);
         this.queue.push(item);
         this.mountFull(item);
       }
@@ -274,7 +323,7 @@ export class LogRenderer {
     const replayEntries = log.slice(-8);
     this.renderedSeq = replayEntries[replayEntries.length - 1]?.seq ?? 0;
     for (const entry of replayEntries) {
-      this.queue.push(this.createItem(entry, false));
+      this.queue.push(this.createItem(entry, false, true));
     }
     this.ensureLookahead();
     this.notifiedBatch = false;
@@ -434,6 +483,7 @@ export class LogRenderer {
     if (advanced) {
       // 纯增量字符追加：打字中途只改当前末尾文本节点内容，不做全量 slice/遍历，不触发重排
       this.appendTokensTo(item, this.cursor);
+      this.callbacks?.onEntryProgress?.(item.entry, this.cursor, item.restored ? 'restore' : 'typing');
       // 视口跟随降频到每 120ms 检查一次，避免每帧读写 DOM 布局（layout thrashing）
       if (now - this.lastScrollCheckAt > 120) {
         this.lastScrollCheckAt = now;
@@ -457,16 +507,16 @@ export class LogRenderer {
     if (!item.mounted) {
       this.mountPlaceholder(item);
     }
-    this.paintTokens(item, 0);
+    this.paintTokens(item, item.resumeChars);
     item.el.classList.add('is-typing');
-    this.cursor = 0;
+    this.cursor = item.resumeChars;
     this.callbacks?.onEntryStart?.();
     this.keepActiveVisible(true);
     this.lastScrollCheckAt = performance.now();
     this.cachedScroller = null;
 
     this.frameMs = detectedFrameMs;
-    this.steps = buildTypePlan(item.plainText, this.speed as TypingSpeed, this.frameMs);
+    this.steps = buildTypePlan(item.plainText.slice(this.cursor), this.speed as TypingSpeed, this.frameMs);
     this.stepIndex = 0;
     this.activeTimeMs = 0;
     this.nextStepAtMs = this.steps[0]?.delayMs ?? this.frameMs;
@@ -499,6 +549,7 @@ export class LogRenderer {
     item.el.classList.remove('is-typing');
     item.el.style.minHeight = '';
     this.paintTokens(item, item.visibleTotal);
+    this.callbacks?.onEntryProgress?.(item.entry, item.visibleTotal, item.restored ? 'restore' : 'complete');
   }
 
   /**
@@ -589,7 +640,7 @@ export class LogRenderer {
     return span;
   }
 
-  private createItem(entry: LogEntry, done: boolean): RenderItem {
+  private createItem(entry: LogEntry, done: boolean, restored = false): RenderItem {
     const raw = entry.richText ?? entry.text;
     const parsed = parseRichText(raw);
     const tokens = this.richContext?.annotateTokens ? this.richContext.annotateTokens(parsed) : parsed;
@@ -602,6 +653,8 @@ export class LogRenderer {
       tokens,
       plainText,
       visibleTotal: countVisibleChars(tokens),
+      restored,
+      resumeChars: 0,
     };
   }
 

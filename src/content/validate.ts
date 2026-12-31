@@ -244,6 +244,16 @@ export function validateContentIntegrity(reg: ContentRegistry, locale = 'zh-CN')
       for (const k of tv.textKeys) if (!hasKey(k)) errors.push(`节点 ${node.id} 分支正文缺少 ${k}`);
       checkCond(tv.condition, `${node.id}.textVariants`);
     }
+    if (node.mapEffectTrigger) {
+      const bodyKeys = new Set([...node.textKeys, ...(node.textVariants ?? []).flatMap((v) => v.textKeys)]);
+      if (!node.mapEffect || node.mapEffect === 'none') errors.push(`节点 ${node.id} 地图文字触发缺少效果`);
+      for (const key of node.mapEffectTrigger.textKeys) {
+        if (!bodyKeys.has(key)) errors.push(`节点 ${node.id} 地图触发引用非正文 ${key}`);
+        else if (!richTextToPlain(reg.t(key)).includes(node.mapEffectTrigger.afterText)) {
+          errors.push(`节点 ${node.id} 地图触发文字不在正文 ${key} 中`);
+        }
+      }
+    }
     node.onEnterEffects?.forEach((e) => checkEffect(e, `${node.id}.onEnter`));
     if (node.guidanceKey && !hasKey(node.guidanceKey)) errors.push(`节点 ${node.id} 缺少引导提示文案 ${node.guidanceKey}`);
     if (node.guidanceMobileKey && !hasKey(node.guidanceMobileKey)) errors.push(`节点 ${node.id} 缺少移动端引导提示文案 ${node.guidanceMobileKey}`);

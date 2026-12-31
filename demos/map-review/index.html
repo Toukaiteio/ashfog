@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="night">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>地图渲染与剧情出口检查</title>
+    <style>
+      #review-scenes { position: fixed; z-index: 10000; bottom: 4px; right: 4px; display: flex; gap: 8px; }
+      #review-scenes button { color: #c9d1d9; background: #262b30; border: 1px solid #555d66; padding: 4px 8px; cursor: pointer; }
+    </style>
+  </head>
+  <body>
+    <div id="app"></div>
+    <nav id="review-scenes" aria-label="检查场景">
+      <button data-scene="morning">第二天早晨</button>
+      <button data-scene="eruption">灾变爆发</button>
+      <button data-scene="ashfog">灾后红雾</button>
+      <button data-scene="restored">校园恢复</button>
+      <button id="review-reload">保存并读档</button>
+      <button id="review-load">读取检查点</button>
+    </nav>
+    <script type="module" src="./review.ts"></script>
+  </body>
+</html>

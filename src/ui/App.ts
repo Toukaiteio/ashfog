@@ -54,6 +54,7 @@ import { bindChoiceWarning } from './choiceWarning';
 import { CHOICE_NEXT_SHARDS_SVG, iconMarkup as iconGeo } from './icons';
 import { SingleCardStage } from './SingleCardStage';
 import { CenterMapPanel } from './CenterMapPanel';
+import { StoryMapEffects, storySceneLog } from './StoryMapEffects';
 import { HallCommunityView } from './HallCommunityView';
 import { openPortableCraftModal } from './PortableCraftModal';
 import { openPartyModal } from './PartyModal';
@@ -104,6 +105,7 @@ export class App implements ModalHost {
   private combatPanel: CombatPanel | null = null;
   private cardStage: SingleCardStage | null = null;
   private centerMap: CenterMapPanel | null = null;
+  private readonly storyMapEffects = new StoryMapEffects();
   private hallCommunity: HallCommunityView | null = null;
   private choiceHost: HTMLElement | null = null;
   private choiceWarningEvents?: AbortController;
@@ -145,6 +147,18 @@ export class App implements ModalHost {
     private readonly soundMgr?: SoundManager,
     storage: StorageAdapter = new MemoryStorageAdapter(),
   ) {
+    engine.saves.setStoryReadingProvider((state) => {
+      if (state !== engine.store.getState() || this.screen !== 'game') return undefined;
+      const node = engine.currentNode();
+      if (!node.mapEffectTrigger) return undefined;
+      const progress = this.logRenderer?.readingProgress();
+      if (!progress || !storySceneLog(node, state.log).some((entry) => entry.id === progress.entryId)) return undefined;
+      return {
+        ...progress,
+        nodeId: node.id,
+        mapEffectTriggered: this.storyMapEffects.presentation(state.runId, node, node.mapEffect ?? 'none').effect !== 'none',
+      };
+    });
     this.combatPlayback = new CombatPlayback(engine, () => this.screen === 'game');
     this.climateReminders = new ClimateStageReminders(engine.reg, (text) => this.notify(text, false, true));
     this.combatPlayback.subscribe(() => {
@@ -187,6 +201,7 @@ export class App implements ModalHost {
     // priority 高于引擎内置监听器（默认 0），在正文 push 之前就锁住选项区，
     // 避免先渲染出选项再被隐藏造成的闪烁
     this.engine.bus.on('NODE_ENTERED', () => {
+      this.storyMapEffects.reset();
       this.timedStoryVisible = false;
       this.choicesDirty = true;
       this.entityDetail?.close();
@@ -232,6 +247,7 @@ export class App implements ModalHost {
     });
     this.engine.bus.on('COMBAT_PRESENTATION_CANCELLED', () => this.resetClimateDisplay(), { priority: 110 });
     this.engine.bus.on('LOAD_COMPLETED', () => {
+      this.storyMapEffects.reset();
       this.resetClimateDisplay();
       this.timedStoryVisible = false;
       const state = this.engine.store.getState();
@@ -572,6 +588,7 @@ export class App implements ModalHost {
 
   /* ================= 游戏内：三栏 100vh 锁屏 ================= */
   private renderGameShell(replayRecent = false): void {
+    this.storyMapEffects.reset();
     this.entityDetail?.close();
     this.logRenderer?.dispose();
     this.logRenderer = null;
@@ -756,6 +773,12 @@ export class App implements ModalHost {
       onEntryStart: () => {
         this.centerMap?.showStoryLandmark(this.logRenderer?.activeKey);
       },
+      onEntryProgress: (entry, visibleCount, mode) => {
+        const state = this.engine.store.getState();
+        if (this.storyMapEffects.reveal(state.runId, this.engine.currentNode(), entry, visibleCount, mode)) {
+          this.refreshGameView();
+        }
+      },
       onSettled: () => {
         this.centerMap?.clearStoryLandmark();
         if (this.engine.store.getState().pendingChoiceText) {
@@ -805,7 +828,19 @@ export class App implements ModalHost {
   }
 
   private restoreStoryLog(replayRecent: boolean): void {
-    const { log } = this.engine.store.getState();
+    const state = this.engine.store.getState();
+    const { log } = state;
+    const node = this.engine.currentNode();
+    if (node.mapEffectTrigger) {
+      const scene = storySceneLog(node, log);
+      const reading = state.storyReading;
+      const progress = reading?.nodeId === node.id && scene.some((entry) => entry.id === reading.entryId) ? reading : undefined;
+      // 缺少阅读位置的旧存档从完整场景开头重读，未到触发文字前保持无扩散。
+      if (progress) this.storyMapEffects.restore(state.runId, node, progress);
+      else this.storyMapEffects.reset();
+      this.logRenderer?.restoreReading(scene, progress);
+      return;
+    }
     const scene = previewSceneLog(log);
     if (scene) {
       this.logRenderer?.reset(scene, false, scene.length);
@@ -939,7 +974,7 @@ export class App implements ModalHost {
       this.centerMap = new CenterMapPanel(this.engine, (choiceId) => {
         if (this.choicesAwaitingText || this.logRenderer?.isTyping()) return;
         if (this.currentViews.some((v) => v.enabled && v.choice.id === choiceId)) this.performChoice(choiceId);
-      });
+      }, this.storyMapEffects);
     }
     const sceneKey = state.log[state.log.length - 1]?.key;
     this.centerMap.render(state.practice?.kind === 'survey' || (!state.combat && !state.practice && isPreviewSceneKey(sceneKey)));

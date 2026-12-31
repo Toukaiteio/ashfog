@@ -1,6 +1,6 @@
 import { GameStateSchema, SaveEnvelopeSchema } from './schemas';
 import { CURRENT_SCHEMA_VERSION, SAVE_VERSION_TAG } from './version';
-import type { GameState } from './types';
+import type { GameState, StoryReadingProgress } from './types';
 import type { ContentRegistry } from './Registry';
 
 /** 旧版本 / 缺少版本 tag 的存档：因破坏性变动不可用 */
@@ -103,6 +103,8 @@ function fromBase64(b64: string): string {
 }
 
 export class SaveManager {
+  private storyReadingProvider?: (state: GameState) => StoryReadingProgress | undefined;
+
   constructor(
     private readonly storage: StorageAdapter,
     private readonly reg: ContentRegistry,
@@ -112,7 +114,15 @@ export class SaveManager {
     return `save:${slotId}`;
   }
 
+  /** 所有手动、自动存档共用此快照入口；导入等非当前游戏状态由提供方原样放行。 */
+  setStoryReadingProvider(provider: (state: GameState) => StoryReadingProgress | undefined): void {
+    this.storyReadingProvider = provider;
+  }
+
   save(slotId: string, state: GameState, label?: string): SaveEnvelope {
+    const snapshot = structuredClone(state);
+    const reading = this.storyReadingProvider?.(state);
+    if (reading) snapshot.storyReading = structuredClone(reading);
     const envelope: SaveEnvelope = {
       schemaVersion: CURRENT_SCHEMA_VERSION,
       versionTag: SAVE_VERSION_TAG,
@@ -128,7 +138,7 @@ export class SaveManager {
           ? this.reg.nodes.get(state.locationId).titleKey
           : state.locationId,
       },
-      state: structuredClone(state),
+      state: snapshot,
     };
     this.storage.setItem(this.key(slotId), JSON.stringify(envelope));
     return envelope;

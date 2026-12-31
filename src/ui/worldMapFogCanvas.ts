@@ -204,6 +204,7 @@ export class WorldMapSmokeLayer {
     primaryY: number,
     sanctuaries: SanctuaryLamp[],
     lampStrength = 1,
+    animateIntro = true,
   ): void {
     const effectChanged = this.effect !== effect;
     const canvasChanged = this.canvas !== canvas;
@@ -227,7 +228,7 @@ export class WorldMapSmokeLayer {
 
     if (effectChanged || canvasChanged) {
       if (effectChanged) {
-        this.eruptionElapsed = effect === 'eruption' ? 0 : 99;
+        this.eruptionElapsed = effect === 'eruption' && animateIntro ? 0 : 99;
         this.bolts = [];
         this.seepWisps = [];
       }
@@ -236,10 +237,12 @@ export class WorldMapSmokeLayer {
       this.fieldTimer = 1;
     }
 
+    if (effect === 'eruption' && !animateIntro) this.eruptionElapsed = 99;
+
     this.resizeIfNeeded();
     if (!this.motionEnabled()) {
       this.stopLoopOnly();
-      this.eruptionElapsed = effect === 'eruption' ? 3.8 : 99;
+      this.eruptionElapsed = effect === 'eruption' && animateIntro ? 3.8 : 99;
       this.renderSmokeField(2.1, 0);
       this.drawFrame();
       return;

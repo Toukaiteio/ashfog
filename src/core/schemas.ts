@@ -294,6 +294,7 @@ export const EventNodeSchema = z
     mapRegion: z.enum(['poplar_town', 'oran_campus']).optional(),
     mapNodeId: z.string().min(1).optional(),
     mapEffect: z.enum(['none', 'eruption', 'ashfog']).optional(),
+    mapEffectTrigger: z.object({ textKeys: z.array(z.string().min(1)).min(1), afterText: z.string().min(1) }).optional(),
     sandbox: z.boolean().optional(),
   })
   .superRefine((node, ctx) => {
@@ -655,6 +656,12 @@ export const GameStateSchema = z.object({
   visitedNodes: z.array(z.string()),
   log: z.array(LogEntrySchema),
   logSeq: z.number(),
+  storyReading: z.object({
+    nodeId: z.string().min(1),
+    entryId: z.string().min(1),
+    visibleChars: z.number().int().nonnegative(),
+    mapEffectTriggered: z.boolean(),
+  }).optional(),
 });
 
 export const SaveEnvelopeSchema = z.object({
