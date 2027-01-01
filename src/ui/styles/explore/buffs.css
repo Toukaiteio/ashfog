@@ -1,12 +1,21 @@
 /* Buff 状态栏、诺亚污染条与行内详情动作 */
 .buff-bar {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
   gap: 6px;
   margin-top: 12px;
   padding-top: 0;
   border: 0;
 }
+
+.buff-bar::-webkit-scrollbar { display: none; }
+.buff-bar > .buff-tag { flex: 0 0 auto; }
 
 .buff-bar:empty,
 .buff-bar[hidden] {

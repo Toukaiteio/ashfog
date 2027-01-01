@@ -1,94 +1,103 @@
-/* 属性栏与整备共用行式术式表。列宽始终由宿主决定。 */
+/* 与属性仪表共用细分隔线、低对比标签和等宽数值，不另加面板。 */
 .rpg-progress,
 .rpg-loadout {
-  --rpg-rule: 1px solid rgba(213, 219, 224, 0.15);
+  --rpg-rule: 1px solid rgba(255, 255, 255, 0.08);
   min-width: 0;
   max-width: 100%;
   color: var(--text-main);
   font-size: 12px;
-  line-height: 1.5;
+  line-height: 1.4;
   font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
 }
 
 .rpg-progress {
   grid-column: 1 / -1;
-  margin-top: 10px;
+  margin-top: 12px;
   border-top: var(--rpg-rule);
 }
 
 .rpg-progress > summary,
 .rpg-heading {
   display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 4px 8px;
-  padding: 7px 0;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
 }
 
 .rpg-progress > summary {
   cursor: pointer;
   list-style: none;
+  min-height: 30px;
+  padding: 3px 0;
+  color: #8B949E;
 }
 
 .rpg-progress > summary::-webkit-details-marker { display: none; }
-.rpg-progress > summary::before {
-  content: '';
+.rpg-chevron {
   width: 5px;
   height: 5px;
-  align-self: center;
+  flex: 0 0 5px;
+  margin: 0 2px 0 4px;
   border-right: 1px solid currentColor;
   border-bottom: 1px solid currentColor;
-  transform: rotate(-45deg);
+  transform: rotate(45deg);
 }
-.rpg-progress[open] > summary::before { transform: rotate(45deg); }
-.rpg-progress [data-rpg-points],
-.rpg-heading > span:last-child { margin-left: auto; }
-.rpg-heading { border-top: var(--rpg-rule); }
+.rpg-progress[open] .rpg-chevron { transform: rotate(225deg); }
+.rpg-level { white-space: nowrap; font-size: 11px; letter-spacing: 0.08em; }
+.rpg-level strong { margin-left: 4px; color: var(--text-main); font: 600 16px var(--font-num); }
+.rpg-xp { margin-left: auto; color: var(--text-sub); font: 11px var(--font-num); white-space: nowrap; }
+.rpg-progress [data-rpg-points] { color: #A5C9D6; font: 600 12px var(--font-num); }
+.rpg-progress [data-rpg-points][hidden] { display: none; }
+.rpg-xp-track { height: 2px; background: rgba(255, 255, 255, 0.06); }
+.rpg-xp-track > span { display: block; height: 100%; background: #7B9AA8; }
+.rpg-heading { padding: 7px 0 4px; color: #8B949E; font-size: 11px; letter-spacing: 0.08em; }
+.rpg-heading::after { content: ''; height: 1px; flex: 1; background: rgba(255, 255, 255, 0.08); }
 .rpg-heading > span:last-child,
-.rpg-note { font-size: 11px; color: #a1abb4; }
+.rpg-note { font-size: 10px; color: #8B949E; letter-spacing: 0; }
+.rpg-heading > span:last-child { order: 1; font-family: var(--font-num); }
 
-.rpg-attribute,
-.rpg-spell:not([hidden]) {
+.rpg-attributes,
+.rpg-spells {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 3px 8px;
-  align-items: center;
-  padding: 5px 0;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 14px;
 }
-.rpg-attribute { grid-template-columns: auto minmax(0, 1fr) auto; }
+.rpg-attributes { padding-top: 4px; }
+.rpg-attribute {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 26px;
+  gap: 4px;
+  align-items: center;
+  min-height: 30px;
+  min-width: 0;
+}
+.rpg-attribute-name { color: #8B949E; font-size: 11px; }
+.rpg-attribute-value { font: 600 14px var(--font-num); }
+.rpg-spell:not([hidden]) { display: flex; align-items: baseline; justify-content: space-between; gap: 4px; min-width: 0; padding: 4px 0; }
 .rpg-spell[hidden] { display: none; }
-.rpg-spell + .rpg-spell { border-top: var(--rpg-rule); }
-.rpg-description { grid-column: 1 / -1; }
-.rpg-mastery { white-space: nowrap; }
-.rpg-mastery-help { margin: 7px 0 0; padding-top: 7px; border-top: var(--rpg-rule); }
+.rpg-spell [data-name] { min-width: 0; font-size: 11px; }
+.rpg-spell [data-cost] { white-space: nowrap; flex-shrink: 0; font-family: var(--font-num); }
 .rpg-progress button,
 .rpg-loadout button {
-  min-height: 28px;
-  min-width: 32px;
-  padding: 3px 5px;
-  color: #aab4bc;
-  font-size: 12px;
+  min-height: 26px;
+  min-width: 26px;
+  padding: 0;
+  color: #A5C9D6;
+  font-size: 17px;
+  line-height: 1;
   background: transparent;
   border: 0;
-  border-bottom: 1px solid var(--text-dim);
   border-radius: 0;
 }
-.rpg-loadout button[aria-pressed='true'] {
-  color: #e6edf3;
-  font-weight: 600;
-  border-bottom-color: currentColor;
-}
 .rpg-progress button[aria-disabled='true'],
-.rpg-loadout button:disabled { color: var(--text-sub); cursor: default; }
+.rpg-loadout button:disabled { color: var(--text-dim); cursor: default; }
 .rpg-progress button[aria-disabled='false']:hover,
-.rpg-loadout button:enabled:hover { color: #e6edf3; border-bottom-color: currentColor; }
+.rpg-loadout button:enabled:hover { color: #E6EDF3; background: rgba(255, 255, 255, 0.06); }
 .rpg-progress summary:focus-visible,
 .rpg-progress button:focus-visible,
 .rpg-loadout button:focus-visible { outline: 1px solid #aab4bc; outline-offset: 1px; }
-.rpg-loadout [data-life-spells]:not(:empty) { border-top: var(--rpg-rule); padding: 6px 0; }
-[data-craft-loadout] .rpg-loadout { font-size: 14px; }
-[data-craft-loadout] .rpg-spell { padding: 10px 0; }
+[data-craft-loadout] .rpg-spell [data-name] { font-size: 14px; }
+[data-craft-loadout] .rpg-spell { padding: 8px 0; }
 [data-craft-loadout] .rpg-note { font-size: 12px; }
 
 /* 全部已学战斗法术自动换行，保持原有的行式操作区。 */
@@ -116,10 +125,10 @@
 @media (pointer: coarse) {
   .rpg-progress > summary,
   .rpg-progress button,
-  .rpg-loadout button { min-height: 40px; }
-  .rpg-progress > summary { align-items: center; }
+  .rpg-loadout button { min-height: 32px; }
   .rpg-progress button,
-  .rpg-loadout button { min-width: 40px; }
+  .rpg-loadout button { min-width: 32px; }
+  .rpg-attribute { grid-template-columns: minmax(0, 1fr) auto 32px; }
 }
-.rpg-academics { margin-top: 12px; border-top: 1px solid var(--border, #373b3d); padding-top: 8px; }
-.rpg-course { display: flex; justify-content: space-between; gap: 12px; margin: 6px 0; font-size: 12px; }
+.rpg-course { display: flex; justify-content: space-between; gap: 12px; padding: 3px 0; font-size: 11px; }
+.rpg-course > span:last-child { color: #8B949E; font-family: var(--font-num); }

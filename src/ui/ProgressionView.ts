@@ -1,7 +1,6 @@
 import type { GameEngine } from '../core/GameEngine';
 import type { GameState } from '../core/types';
 import { ARCHETYPE_SPELLS, isSpellUnlocked } from '../core/systems/config';
-import { spellMastery, spellMasteryDiscount } from '../core/systems/spellMastery';
 import {
   ATTRIBUTES, ATTRIBUTE_MAX, attribute, dexterityDiscount, manaRegenBonus,
   payableSpellMp, readProgression, spellPower, type AttributeId,
@@ -11,12 +10,12 @@ import { COURSES, courseProgress } from '../core/systems/academics';
 
 export function renderAcademicProgress(s: GameState): string {
   if (!s.player.flags.academy_enrolled) return '';
-  return `<div class="rpg-academics"><div class="rpg-heading">大学课程<span>知识 60 可考核</span></div>
+  return `<div class="rpg-academics"><div class="rpg-heading">大学课程</div>
     ${COURSES.map(c => {
       const p = courseProgress(s, c.id);
       return `<div class="rpg-course"><span>${c.title}</span><span>${p.passed ? '已通过' : `${p.knowledge} / 100`}</span></div>`;
     }).join('')}
-    <p class="rpg-note">阶梯教室 13:00–14:30 · 校医室 09:00–10:30 可开始上课或考核。自习在自习室；每日最多学习三次。课程不会限制主线进度。</p></div>`;
+    </div>`;
 }
 
 const names: Record<AttributeId, string> = { body: '体魄', magic: '魔力', focus: '专注', dexterity: '灵巧' };
@@ -41,26 +40,20 @@ export function renderSpellLoadout(engine: GameEngine, host: HTMLElement): void 
   const s = engine.store.getState();
   if (!host.querySelector('.rpg-spellbook')) {
     host.innerHTML = `<div class="rpg-loadout rpg-spellbook">
-      <div class="rpg-heading">已学法术<span>学会即可使用</span></div>
-      ${ARCHETYPE_SPELLS.map((spell) => `<div class="rpg-spell" data-rpg-spell="${spell.id}">
-        <div><span data-name></span> <span class="rpg-note" data-cost></span></div>
-        <span class="rpg-note rpg-mastery" data-mastery></span>
-        <div class="rpg-note rpg-description"></div>
-      </div>`).join('')}
-      <p class="rpg-note rpg-mastery-help">有效使用后熟练度 +0.5。每 20 点减少 2% 耗魔，最多 10%。学会即可解决对应的问题。</p>
+      <div class="rpg-heading">已学法术<span data-spell-count></span></div>
+      <div class="rpg-spells">${ARCHETYPE_SPELLS.map((spell) => `<div class="rpg-spell" data-rpg-spell="${spell.id}">
+        <span data-name></span><span class="rpg-note" data-cost></span>
+      </div>`).join('')}</div>
     </div>`;
   }
   for (const spell of ARCHETYPE_SPELLS) {
     const row = host.querySelector<HTMLElement>(`[data-rpg-spell="${spell.id}"]`)!;
     row.hidden = !isSpellUnlocked(s, spell);
     if (row.hidden) continue;
-    const mastery = spellMastery(s, spell.id);
     text(row, '[data-name]', spell.name);
-    text(row, '[data-cost]', spell.kind === 'passive' ? '学会后自动生效' : `耗魔 ${Number(payableSpellMp(s, spell.mpCost, spell.id).toFixed(2))}`);
-    text(row, '[data-mastery]', spell.kind === 'passive' ? '技巧' : `熟练度 ${Number(mastery.toFixed(1))} / 100`);
-    text(row, '.rpg-description', spell.combatDesc);
-    row.title = spell.kind === 'passive' ? spell.eventTag : `耗魔减少 ${Math.round(spellMasteryDiscount(s, spell.id) * 100)}%`;
+    text(row, '[data-cost]', spell.kind === 'passive' ? '被动' : `${Number(payableSpellMp(s, spell.mpCost, spell.id).toFixed(2))} 魔`);
   }
+  text(host, '[data-spell-count]', String(ARCHETYPE_SPELLS.filter(spell => isSpellUnlocked(s, spell)).length));
 }
 
 /** 两个 HUD 各自持有原生折叠状态；刷新只更新数值，不替换可聚焦节点。 */
@@ -68,12 +61,12 @@ export function renderProgression(engine: GameEngine, host: HTMLElement): void {
   let details = host.querySelector<HTMLDetailsElement>('details.rpg-progress');
   if (!details) {
     host.innerHTML = `<details class="rpg-progress">
-      <summary><span data-rpg-level></span><span data-rpg-points aria-live="polite"></span></summary>
-      <div class="rpg-heading"><span data-rpg-xp></span><span data-rpg-hint></span></div>
-      ${ATTRIBUTES.map((id) => `<div class="rpg-attribute" data-rpg-attribute="${id}">
-        <span>${names[id]} <span data-value></span></span><span class="rpg-note" data-bonus></span>
-        <button type="button" aria-label="${names[id]}加一点">+1</button>
-      </div>`).join('')}
+      <summary><span class="rpg-level">等级 <strong data-rpg-level></strong></span><span class="rpg-xp" data-rpg-xp></span><span data-rpg-points aria-live="polite"></span><span class="rpg-chevron" aria-hidden="true"></span></summary>
+      <div class="rpg-xp-track" role="progressbar" aria-label="升级经验" aria-valuemin="0"><span data-rpg-xp-fill></span></div>
+      <div class="rpg-attributes">${ATTRIBUTES.map((id) => `<div class="rpg-attribute" data-rpg-attribute="${id}">
+        <span class="rpg-attribute-name">${names[id]}</span><span class="rpg-attribute-value" data-value></span>
+        <button type="button" aria-label="${names[id]}加一点">+</button>
+      </div>`).join('')}</div>
       <div data-rpg-loadout></div>
       <div data-academic-progress></div>
     </details>`;
@@ -89,20 +82,28 @@ export function renderProgression(engine: GameEngine, host: HTMLElement): void {
   }
   const s = engine.store.getState();
   const { level, experience, required, points } = readProgression(s);
-  text(details, '[data-rpg-level]', `等级 ${level}`);
-  text(details, '[data-rpg-points]', `可用点数 ${points}`);
+  text(details, '[data-rpg-level]', String(level));
+  text(details, '[data-rpg-points]', points > 0 ? `+${points}` : '');
+  const pointsEl = details.querySelector<HTMLElement>('[data-rpg-points]')!;
+  pointsEl.hidden = points === 0;
+  pointsEl.setAttribute('aria-label', `可用属性点 ${points}`);
+  pointsEl.title = `可用属性点 ${points}`;
+  text(details, '[data-rpg-xp]', required ? `${experience} / ${required}` : '满级');
+  const xpTrack = details.querySelector<HTMLElement>('.rpg-xp-track')!;
+  xpTrack.setAttribute('aria-valuenow', String(required ? experience : 1));
+  xpTrack.setAttribute('aria-valuemax', String(required || 1));
+  details.querySelector<HTMLElement>('[data-rpg-xp-fill]')!.style.width = `${required ? Math.min(100, experience / required * 100) : 100}%`;
   if (!details.open) return;
   const canSpend = isFreeWorldMap(s) && !s.practice && !s.combat && !s.pendingChoiceText;
-  text(details, '[data-rpg-xp]', required ? `经验 ${experience} / ${required}` : '已满级');
-  text(details, '[data-rpg-hint]', canSpend ? `每项上限 ${ATTRIBUTE_MAX}` : '自由行动时可加点');
   for (const id of ATTRIBUTES) {
     const row = details.querySelector<HTMLElement>(`[data-rpg-attribute="${id}"]`)!;
     const value = attribute(s, id);
     text(row, '[data-value]', String(value));
-    text(row, '[data-bonus]', bonus(s, id));
+    row.title = `${bonus(s, id)} · 上限 ${ATTRIBUTE_MAX}`;
     const button = row.querySelector('button')!;
     const available = canSpend && points > 0 && value < ATTRIBUTE_MAX;
     button.setAttribute('aria-disabled', String(!available));
+    button.title = value >= ATTRIBUTE_MAX ? '已达上限' : !canSpend ? '自由行动时可加点' : points === 0 ? '暂无可用属性点' : `${names[id]}加一点`;
     button.tabIndex = available ? 0 : -1;
   }
   renderSpellLoadout(engine, details.querySelector<HTMLElement>('[data-rpg-loadout]')!);

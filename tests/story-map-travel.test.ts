@@ -167,6 +167,47 @@ describe('剧情移动解锁沿途地图记忆', () => {
     }
   });
 
+  it('魔力塔爆炸、救出诺亚及回寝存读档均不揭开未知地名，已到访和已介绍的地点仍保留', () => {
+    arrive(); choose('arrival_go_university', 'enrollment_go_dorm');
+    expect(engine.dispatch({ type: 'SUBMIT_NAME', name: '阿岚' })).toBe(true);
+    choose('dorm_chat_town');
+    const entry = engine.store.getState().log.find(e => e.key === 'prologue.node.prologue_dorm_chat.log_town_2')!;
+    expect(engine.dispatch({ type: 'REVEAL_STORY_TEXT', entryId: entry.id, visibleChars: entry.text.length })).toBe(true);
+    choose('dorm_chat_ask_lamp', 'dorm_rest');
+    expect(engine.dispatch({ type: 'TRAVEL', nodeId: 'prologue_plaza_incident' })).toBe(true);
+    choose('plaza_incident_cough', 'plaza_go_gather', 'candy_take', 'candy_wait');
+
+    const assertNames = () => {
+      const state = structuredClone(engine.store.getState());
+      const graph = buildWorldMapGraph(engine);
+      const fog = buildWarFogSvg(graph.width, graph.height, graph.effect, graph.nodes, graph.edges, null);
+      expect(graph.effect).not.toBe('none');
+      expect(fog.svg).toBe('');
+      for (const id of ['rooftop', 'shed_yard', 'back_lot', 'qinghe_station', 'road_gate_watch']) {
+        expect(graph.nodes.find(n => n.id === id), id).toMatchObject({ visited: false, revealed: false });
+        expect(fog.foggedIds.has(id), id).toBe(true);
+      }
+      for (const id of ['oran_station', 'south_gate', 'dorm_hub', 'central_plaza', 'qinghe_town']) {
+        expect(fog.foggedIds.has(id), id).toBe(false);
+      }
+      expect(engine.store.getState()).toEqual(state);
+    };
+
+    assertNames();
+    for (const choiceId of ['disaster_blackout', 'awaken_save_noah', 'rescue_return_dorm', 'arrive_rescue_settle']) {
+      choose(choiceId);
+      assertNames();
+      for (const slotId of ['manual_1', 'auto']) {
+        engine.dispatch({ type: 'SAVE_SLOT', slotId });
+        engine.dispatch({ type: 'LOAD_SLOT', slotId });
+        assertNames();
+        expect(engine.store.getState().revealedMapNodes).toEqual(['qinghe_town']);
+      }
+    }
+    expect(engine.currentNode().id).toBe('dorm_hub');
+    expect(engine.store.getState().npcs.noah.status).toBe('coma');
+  });
+
   it('旧档根据阅读位置补回已介绍的地点，未读关键词和后续排队对白不提前揭雾', () => {
     arrive(); choose('arrival_go_university', 'enrollment_go_dorm');
     engine.dispatch({ type: 'SUBMIT_NAME', name: '阿岚' });

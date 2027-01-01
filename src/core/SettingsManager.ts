@@ -8,6 +8,7 @@ export interface GameSettings {
   bgmVolume: number;
   sfxVolume: number;
   theme: 'night' | 'day';
+  mobileHudCollapsed: boolean;
 }
 
 export const DEFAULT_SETTINGS: GameSettings = {
@@ -18,6 +19,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
   bgmVolume: 60,
   sfxVolume: 80,
   theme: 'night',
+  mobileHudCollapsed: false,
 };
 
 type SettingsListener = (settings: GameSettings) => void;
@@ -48,6 +50,7 @@ export class SettingsManager {
         ...parsed,
         motion: booleanSetting(parsed.motion, DEFAULT_SETTINGS.motion),
         sound: booleanSetting(parsed.sound, DEFAULT_SETTINGS.sound),
+        mobileHudCollapsed: booleanSetting(parsed.mobileHudCollapsed, DEFAULT_SETTINGS.mobileHudCollapsed),
       };
     } catch {
       return { ...DEFAULT_SETTINGS };

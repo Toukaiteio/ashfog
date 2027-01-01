@@ -44,13 +44,7 @@
   min-width: 0;
 }
 
-.survival-name {
-  font-size: 11px;
-  line-height: 1.2;
-  letter-spacing: 0.14em;
-  color: #8B949E;
-  white-space: nowrap;
-}
+.survival-icon { width: 14px; height: 14px; }
 
 .survival-val {
   font-family: var(--font-num);

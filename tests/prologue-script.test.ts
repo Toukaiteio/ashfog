@@ -128,7 +128,7 @@ describe('定稿序章剧本（逐字校验）', () => {
     const morning = reg.nodes.get('prologue_day2_morning');
     expect(morning.choices).toEqual([]);
     expect(reg.t(morning.guidanceKey!)).toBe('点击上方地图中的「中央广场」出发');
-    expect(reg.t(morning.guidanceMobileKey!)).toBe('在底部「区域」中选择「中央广场」出发');
+    expect(reg.t(morning.guidanceMobileKey!)).toBe('点按上方地图中的「中央广场」出发');
     expect(morning.world!.exits[0]).toMatchObject({
       targetNodeId: 'prologue_plaza_incident',
       statusKey: 'world.exitStatus.open',

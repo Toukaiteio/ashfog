@@ -28,7 +28,7 @@ const messages = {
   },
   prologue_guide: {
     map_pc: "点击上方地图中的「中央广场」出发",
-    map_mobile: "在底部「区域」中选择「中央广场」出发",
+    map_mobile: "点按上方地图中的「中央广场」出发",
   },
   warning: {
     major_story_impact: "对剧情有重大影响",

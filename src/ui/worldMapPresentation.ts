@@ -57,9 +57,6 @@ export function buildWarFogSvg(
   edges: readonly WorldMapEdgeView[],
   peekNodeId: string | null,
 ): { svg: string; foggedIds: Set<string> } {
-  // 红雾（含爆发演出）接管整个雾层，不再叠加灰色战争迷雾或隐藏地点名。
-  if (effect !== 'none') return { svg: '', foggedIds: new Set() };
-
   // 已恢复的地点由 safe 节点和道路逐处让开雾气，远处未恢复的地区继续保留。
   const neighborIds = new Set<string>();
   const activeNode = nodes.find((n) => n.isCurrent);
@@ -115,6 +112,9 @@ export function buildWarFogSvg(
       foggedIds.add(n.id);
     }
   }
+
+  // 红雾（含爆发演出）只替换灰色雾层，未知地点仍沿用相同的名称遮蔽规则。
+  if (effect !== 'none') return { svg: '', foggedIds };
 
   const pad = 900;
   const rx = -pad;

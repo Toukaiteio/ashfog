@@ -639,6 +639,7 @@ export class App implements ModalHost {
           <div class="top-env" id="top-env" data-hud-module="environment" hidden></div>
         </div>
         <div class="m-menu-wrap">
+          <button type="button" class="top-link m-strip-toggle" id="btn-m-strip-toggle" aria-label="收起状态栏" aria-expanded="true" aria-controls="m-status-strip" hidden><svg class="ui-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg></button>
           <button type="button" class="top-link m-sound-btn" id="btn-m-sound-toggle" aria-label="声音"></button>
           <button type="button" class="top-link m-menu-trigger" id="btn-m-menu" aria-label="${escapeHtml(reg.t('ui.hud.act_menu'))}" aria-expanded="false" aria-controls="m-menu-pop">${iconMarkup({ name: 'list', size: 14 })}<span class="top-link-text">${escapeHtml(reg.t('ui.hud.act_menu'))}</span></button>
           <div class="m-menu-pop" id="m-menu-pop" hidden>
@@ -662,9 +663,11 @@ export class App implements ModalHost {
         </nav>
       </header>
 
-      <section class="m-strip-wrap">
-        <div class="m-stat-strip" id="m-stat-strip"></div>
-        <div class="m-survival-strip" id="m-survival-strip" hidden></div>
+      <section class="m-strip-wrap" id="m-status-strip">
+        <div class="m-stat-gauges">
+          <div class="m-stat-strip" id="m-stat-strip"></div>
+          <div class="m-survival-strip" id="m-survival-strip" hidden></div>
+        </div>
         <div class="m-info-bar" id="m-info-bar" hidden></div>
         <div id="mobile-progression" hidden></div>
       </section>
@@ -677,7 +680,7 @@ export class App implements ModalHost {
           </section>
           <section class="col-section" id="survival-section" data-hud-module="survival" hidden>
             <div class="survival-stats" id="survival-stats"></div>
-            <div class="buff-bar" id="buff-bar" hidden></div>
+            <div class="buff-bar" id="buff-bar" role="group" aria-label="当前状态效果" hidden></div>
           </section>
           <section class="col-section" id="traits-section" hidden>
             <h2 class="col-caption">${escapeHtml(reg.t('ui.hud.tags_title'))}<span class="sec-rule"></span></h2>
@@ -1084,10 +1087,15 @@ export class App implements ModalHost {
     row.className = survival ? 'survival-card' : 'stat-item';
     row.dataset.statId = def.id;
     const display = formatStatValue(def, val);
+    if (survival) {
+      row.title = reg.t(def.nameKey);
+      row.setAttribute('role', 'group');
+      row.setAttribute('aria-label', `${reg.t(def.nameKey)} ${display}`);
+    }
     row.innerHTML = survival
       ? `
         <div class="survival-main-row">
-          <span class="survival-name">${escapeHtml(reg.t(def.nameKey))}</span>
+          ${iconMarkup({ name: def.icon ?? 'leaf', size: 14, className: `survival-icon stat-icon tone-${def.tone}` })}
           <span class="survival-val"><span class="stat-num-text" data-val="${val}">${display}</span></span>
         </div>
         <div class="stat-bar survival-bar">
@@ -1173,6 +1181,7 @@ export class App implements ModalHost {
 
     this.cancelStatTimers(refs);
     refs.value = next;
+    if (def.group === 'survival') refs.root.setAttribute('aria-label', `${this.engine.reg.t(def.nameKey)} ${formatStatValue(def, next)}`);
 
     if (!this.motionEnabled() || initial) {
       refs.mainFill.style.transition = 'none';
@@ -1601,7 +1610,9 @@ export class App implements ModalHost {
       const html = state.unlockedHud.survival ? renderBuffBarHtml(this.engine, state) : '';
       buffHost.hidden = !html;
       if (buffHost.dataset.sig !== html) {
+        const scrollLeft = buffHost.scrollLeft;
         buffHost.innerHTML = html;
+        buffHost.scrollLeft = scrollLeft;
         buffHost.dataset.sig = html;
       }
     }
@@ -2191,7 +2202,7 @@ export class App implements ModalHost {
     }
 
     const gs = this.engine.store.getState();
-    if (gs.practice || target?.closest('.rpg-progress, .rpg-loadout')) return;
+    if (gs.practice || target?.closest('.rpg-progress, .rpg-loadout, #btn-m-strip-toggle')) return;
     if (gs.locationId === 'dorm_hall' && gs.player.flags.lina_goods_open === true) {
       if (e.key === 'Escape') {
         e.preventDefault();

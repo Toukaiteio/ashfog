@@ -62,7 +62,7 @@ describe('统一世界地图与地点交互', () => {
     expect(engine.currentNode().id).toBe('prologue_plaza_incident');
   });
 
-  it('战争迷雾与红雾互斥，爆发、读档及红雾消退后都按当前状态重建', () => {
+  it('红雾只替换战争迷雾的雾层，爆发、读档及消退都保留未知地点的名称遮蔽', () => {
     const engine = makeEngine();
     const renderFog = () => {
       const g = buildWorldMapGraph(engine);
@@ -75,7 +75,9 @@ describe('统一世界地图与地点交互', () => {
     });
     expect(renderFog().svg).toContain('wmap-war-fog');
     engine.store.mutate((s) => { s.locationId = 'prologue_day2_disaster'; });
-    expect(renderFog()).toEqual({ svg: '', foggedIds: new Set() });
+    expect(renderFog().svg).toBe('');
+    expect(renderFog().foggedIds.has('shed_yard')).toBe(true);
+    expect(renderFog().foggedIds.has('central_plaza')).toBe(false);
     engine.store.mutate((s) => {
       s.phase = 'world';
       s.player.flags.prologue_completed = true;
@@ -83,9 +85,13 @@ describe('统一世界地图与地点交互', () => {
     });
     engine.saves.save('manual_1', engine.store.getState());
     engine.dispatch({ type: 'LOAD_SLOT', slotId: 'manual_1' });
-    expect(renderFog()).toEqual({ svg: '', foggedIds: new Set() });
+    expect(renderFog().svg).toBe('');
+    expect(renderFog().foggedIds.has('shed_yard')).toBe(true);
+    expect(renderFog().foggedIds.has('dorm_hall')).toBe(false);
     engine.store.mutate((s) => { s.player.flags.campus_restored = true; });
     expect(renderFog().svg).toContain('wmap-war-fog');
+    expect(renderFog().foggedIds.has('shed_yard')).toBe(false);
+    expect(renderFog().foggedIds.has('qinghe_station')).toBe(true);
   });
 
   it('白杨镇家乡地图完整连通且序章列车节点隐藏地图', () => {

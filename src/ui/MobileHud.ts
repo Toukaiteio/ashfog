@@ -62,6 +62,7 @@ export class MobileHud {
   private seenAreaModules = new Set<HudModule>(['objective', 'npc', 'map', 'environment']);
   private seenPackModules = new Set<HudModule>();
   private glowTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private stripAnimation: Animation | null = null;
 
   constructor(
     private readonly engine: GameEngine,
@@ -74,6 +75,8 @@ export class MobileHud {
 
   reset(): void {
     this.removeDocClick();
+    this.stripAnimation?.cancel();
+    this.stripAnimation = null;
     this.activeView = 'action';
     this.menuOpen = false;
     this.infoText = '';
@@ -88,6 +91,11 @@ export class MobileHud {
   }
 
   bind(shell: HTMLElement): void {
+    shell.querySelector('#btn-m-strip-toggle')?.addEventListener('click', () => {
+      this.settings.update({ mobileHudCollapsed: !this.settings.get().mobileHudCollapsed });
+      this.hideInfo();
+      this.syncStripCollapse(true);
+    });
     const menuBtn = shell.querySelector<HTMLElement>('#btn-m-menu');
     menuBtn?.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -152,6 +160,7 @@ export class MobileHud {
 
     this.syncViews(false);
     this.syncMenu();
+    this.syncStripCollapse();
   }
 
   close(): void {
@@ -201,9 +210,15 @@ export class MobileHud {
       bar = document.createElement('div');
       bar.id = 'm-buff-bar';
       bar.className = 'buff-bar is-mobile';
-      wrap.insertAdjacentElement('afterend', bar);
+      bar.setAttribute('role', 'group');
+      bar.setAttribute('aria-label', '当前状态效果');
+      (wrap.closest('.m-stat-gauges') ?? wrap).insertAdjacentElement('afterend', bar);
     }
-    if (bar.innerHTML !== html) bar.innerHTML = html;
+    if (bar.innerHTML !== html) {
+      const scrollLeft = bar.scrollLeft;
+      bar.innerHTML = html;
+      bar.scrollLeft = scrollLeft;
+    }
   }
 
   private clearTabGlow(view: MobileView): void {
@@ -222,6 +237,9 @@ export class MobileHud {
     const stripWrap = document.querySelector<HTMLElement>('.m-strip-wrap');
     const hasTopStats = u.vitals || u.survival;
     if (stripWrap) stripWrap.hidden = !hasTopStats;
+    const stripToggle = document.getElementById('btn-m-strip-toggle');
+    if (stripToggle) stripToggle.hidden = !hasTopStats;
+    this.syncStripCollapse();
 
     const tabbar = document.querySelector<HTMLElement>('.m-tabbar');
     const packUnlocked = u.inventory;
@@ -281,6 +299,35 @@ export class MobileHud {
 
   private survivalHost(): HTMLElement | null {
     return document.getElementById('m-survival-strip');
+  }
+
+  private syncStripCollapse(animate = false): void {
+    const wrap = document.querySelector<HTMLElement>('.m-strip-wrap');
+    const button = document.getElementById('btn-m-strip-toggle');
+    if (!wrap || !button) return;
+    const collapsed = this.settings.get().mobileHudCollapsed;
+    const changed = wrap.classList.contains('is-collapsed') !== collapsed;
+    const shouldAnimate = changed && animate && this.motionAllowed() && typeof wrap.animate === 'function';
+    const from = shouldAnimate ? wrap.getBoundingClientRect().height : 0;
+    if (changed) {
+      this.stripAnimation?.cancel();
+      wrap.classList.toggle('is-collapsed', collapsed);
+      if (collapsed) {
+        const progression = wrap.querySelector<HTMLDetailsElement>('.rpg-progress');
+        if (progression) progression.open = false;
+      }
+    }
+    button.setAttribute('aria-expanded', String(!collapsed));
+    const label = collapsed ? '展开状态栏' : '收起状态栏';
+    button.setAttribute('aria-label', label);
+    button.title = label;
+    if (shouldAnimate) {
+      const to = wrap.getBoundingClientRect().height;
+      this.stripAnimation = wrap.animate([
+        { height: `${from}px`, overflow: 'clip' },
+        { height: `${to}px`, overflow: 'clip' },
+      ], { duration: 220, easing: EASE_STAT });
+    }
   }
 
   private playChromeReveal(el: HTMLElement | null, key: string): void {
@@ -359,6 +406,7 @@ export class MobileHud {
         el.type = 'button';
         el.className = 'm-stat-cell';
         el.dataset.statId = def.id;
+        el.setAttribute('aria-label', `${reg.t(def.nameKey)} ${display} / ${def.max}`);
         el.innerHTML = `
           <span class="m-stat-main-row">${iconMarkup({ name: def.icon ?? 'circle', size: 14, className: `stat-icon tone-${def.tone}` })}<span class="m-stat-name">${escapeHtml(reg.t(def.nameKey))}</span><span class="m-stat-val"><span class="stat-num-text" data-val="${val}">${display}</span><span class="m-stat-max">/${def.max}</span></span></span>
           <span class="m-stat-bar"><span class="stat-ghost" data-tone="${def.tone}"></span><span class="stat-main" data-tone="${def.tone}"></span></span>
@@ -406,6 +454,7 @@ export class MobileHud {
       const prev = refs.value;
       if (next === prev || (this.blackoutFrozen && !initial)) continue;
       refs.value = next;
+      refs.root.setAttribute('aria-label', `${reg.t(def.nameKey)} ${formatStatValue(def, next)} / ${def.max}`);
       const pct = statPercent(def, next);
       const prevPct = statPercent(def, prev);
       const delta = next - prev;
@@ -443,7 +492,7 @@ export class MobileHud {
     }
   }
 
-  /* ---------- 生存指标细条带（仅 survival 模块解锁后显示，无图标，支持残影与浮标） ---------- */
+  /* ---------- 生存指标细条带（图标、名称与数值，支持残影与浮标） ---------- */
   private survivalRefs = new Map<string, { root: HTMLElement; valText: HTMLElement; mainFill: HTMLElement; ghostFill: HTMLElement; value: number; ghostTimer: ReturnType<typeof setTimeout> | null }>();
 
   private renderSurvivalStrip(stats: Record<string, number>, unlocked: boolean, initial = false): void {
@@ -470,8 +519,12 @@ export class MobileHud {
         const cell = document.createElement('div');
         cell.className = 'm-survival-cell';
         cell.dataset.statId = def.id;
+        cell.title = reg.t(def.nameKey);
+        cell.setAttribute('role', 'group');
+        cell.setAttribute('aria-label', `${reg.t(def.nameKey)} ${display}`);
         cell.innerHTML = `
           <div class="m-survival-main">
+            ${iconMarkup({ name: def.icon ?? 'leaf', size: 14, className: `m-survival-icon stat-icon tone-${def.tone}` })}
             <span class="m-survival-name">${escapeHtml(reg.t(def.nameKey))}</span>
             <span class="m-survival-val"><span class="stat-num-text" data-val="${val}">${display}</span></span>
           </div>
@@ -503,6 +556,7 @@ export class MobileHud {
       const prevPct = statPercent(def, prev);
       const delta = next - prev;
       const isHarm = def.polarity === 'positive' && delta < 0;
+      refs.root.setAttribute('aria-label', `${reg.t(def.nameKey)} ${formatStatValue(def, next)}`);
 
       if (!this.motionAllowed()) {
         refs.mainFill.style.transition = 'none';

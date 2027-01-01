@@ -95,6 +95,24 @@
   flex-shrink: 0;
 }
 
+.cx-spell-entry { padding: 12px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.08); }
+.cx-spell-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.cx-spell-head h3,
+.cx-spell-notes h3 { margin: 0; font-size: 14px; font-weight: 600; color: var(--text-main); }
+.cx-spell-head > span,
+.cx-spell-meta { color: #8B949E; font-size: 12px; }
+.cx-spell-entry p,
+.cx-spell-notes p { margin: 6px 0; color: #B9C1C9; font-size: 13px; line-height: 1.7; }
+.cx-spell-meta { display: flex; flex-wrap: wrap; gap: 4px 18px; font-variant-numeric: tabular-nums; }
+.cx-spell-notes { padding-top: 18px; }
+
+@media (max-width: 767px) {
+  .codex-main-tabs { gap: 12px; }
+  .codex-main-tabs .codex-main-tab { font-size: 14px; }
+  .codex-head { gap: 12px; }
+  .codex-title-wrap { gap: 10px; }
+}
+
 .codex-main-tab {
   position: relative;
   min-height: 0;

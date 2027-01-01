@@ -6,11 +6,14 @@ import type { ModalHost } from './Modals';
 import { escapeHtml } from './Modals';
 import { renderAttitudeMeterHtml, renderPartnershipHtml } from './attitudeView';
 import { renderInlineRichHtml } from './richInlineHtml';
-import { LORE_FRAGMENT_SETS, REGIONS_META } from '../core/systems/config';
+import { knownSpells, LORE_FRAGMENT_SETS, REGIONS_META } from '../core/systems/config';
+import { spellMastery, spellMasteryDiscount } from '../core/systems/spellMastery';
+import { payableSpellMp } from '../core/systems/progression';
 import { analysisLevel, analysisProgress } from '../core/systems/npcEco';
 import { TOAST_SHARDS_SVG } from './icons';
 
 type FilterKey = 'all' | 'npc' | 'loc' | 'term' | 'item';
+type MainTab = 'glossary' | 'spells' | 'analysis' | 'lore';
 
 const TYPE_COLOR_VAR: Record<GlossaryType, string> = {
   loc: 'var(--rt-color-loc)',
@@ -46,7 +49,7 @@ export function openCodexModal(
       }
     }
 
-    let mainTab: 'glossary' | 'analysis' | 'lore' = 'glossary';
+    let mainTab: MainTab = 'glossary';
     let filter: FilterKey = 'all';
     let selectedId: string | null = initialEntryId && reg.glossary.has(initialEntryId) ? initialEntryId : null;
     let mobileDetailOpen = !!(initialEntryId && selectedId);
@@ -87,8 +90,9 @@ export function openCodexModal(
     };
 
     const renderMainTabsHtml = (): string => {
-      const tabs: Array<{ id: 'glossary' | 'analysis' | 'lore'; label: string }> = [
+      const tabs: Array<{ id: MainTab; label: string }> = [
         { id: 'glossary', label: reg.t('glossary.codex.title') },
+        { id: 'spells', label: '法术' },
         { id: 'analysis', label: '魔物解析' },
         { id: 'lore', label: '灾变残页' },
       ];
@@ -98,6 +102,24 @@ export function openCodexModal(
             `<button type="button" role="tab" aria-selected="${mainTab === t.id}" class="codex-main-tab${mainTab === t.id ? ' is-active' : ''}" data-main-tab="${t.id}">${escapeHtml(t.label)}</button>`,
         )
         .join('')}</div>`;
+    };
+
+    const renderSpellsTabHtml = (): string => {
+      const s = engine.store.getState();
+      return `<div class="cx-tab-scroll cx-spellbook">
+        ${knownSpells(s).map(spell => {
+          const passive = spell.kind === 'passive';
+          const cost = Number(payableSpellMp(s, spell.mpCost, spell.id).toFixed(2));
+          return `<article class="cx-spell-entry">
+            <div class="cx-spell-head"><h3>${escapeHtml(spell.name)}</h3><span>${passive ? '被动技巧' : spell.kind === 'utility' ? '生活法术' : '战斗法术'}</span></div>
+            <p>${escapeHtml(spell.combatDesc)}</p>
+            ${passive ? '<div class="cx-spell-meta">学会后自动生效</div>' : `<div class="cx-spell-meta"><span>当前耗魔 ${cost}</span><span>熟练度 ${Number(spellMastery(s, spell.id).toFixed(1))} / 100</span><span>熟练减耗 ${Math.round(spellMasteryDiscount(s, spell.id) * 100)}%</span></div>`}
+          </article>`;
+        }).join('')}
+        <section class="cx-spell-notes"><h3>施法与熟练度</h3><p>法术学会即可使用。有效施放或在事件中成功使用后，熟练度增加 0.5；每 20 点减少 2% 耗魔，最多减少 10%。初始微光冲击熟练度为 60，新学法术从 0 开始。熟练度不限制法术的剧情用途，被动技巧不参与熟练度计算。</p></section>
+        <section class="cx-spell-notes"><h3>成长与加点</h3><p>获得经验后提升等级，每级获得 1 点属性点。自由行动时可分配，每项上限 8 点。体魄提高近战伤害与减伤；魔力提高法术伤害与回魔；专注降低耗魔并增加魔物解析线索；灵巧缩短采集和施工耗时。</p></section>
+        ${s.player.flags.academy_enrolled ? '<section class="cx-spell-notes"><h3>大学课程</h3><p>阶梯教室 13:00–14:30、校医室 09:00–10:30 可找在场教师上课。自习在自习室进行，每日最多学习三次；知识达到 60 可参加考核。课程不限制主线进度。</p></section>' : ''}
+      </div>`;
     };
 
     const renderAnalysisTabHtml = (): string => {
@@ -224,7 +246,7 @@ export function openCodexModal(
     const renderInner = (): void => {
       pickFirstIfNeeded();
 
-      if (selectedId && (!isMobile || mobileDetailOpen)) {
+      if (mainTab === 'glossary' && selectedId && (!isMobile || mobileDetailOpen)) {
         const prog = engine.store.getState().codex?.entries[selectedId];
         if (prog?.unread) {
           engine.dispatch({ type: 'MARK_CODEX_READ', entryId: selectedId });
@@ -272,7 +294,7 @@ export function openCodexModal(
       modal.innerHTML = `
         <div class="codex-head">
           <div class="codex-title-wrap">
-            ${isMobile && mobileDetailOpen ? `<button type="button" class="codex-back-btn" data-codex-back="1">${escapeHtml(reg.t('glossary.codex.back'))}</button>` : ''}
+            ${mainTab === 'glossary' && isMobile && mobileDetailOpen ? `<button type="button" class="codex-back-btn" data-codex-back="1">${escapeHtml(reg.t('glossary.codex.back'))}</button>` : ''}
             ${renderMainTabsHtml()}
           </div>
           <div class="codex-head-right">
@@ -282,7 +304,9 @@ export function openCodexModal(
           </div>
         </div>
         ${
-          mainTab === 'analysis'
+          mainTab === 'spells'
+            ? renderSpellsTabHtml()
+            : mainTab === 'analysis'
             ? renderAnalysisTabHtml()
             : mainTab === 'lore'
               ? renderLoreTabHtml()
@@ -302,7 +326,7 @@ export function openCodexModal(
 
       modal.querySelectorAll<HTMLButtonElement>('[data-main-tab]').forEach((btn) => {
         btn.addEventListener('click', () => {
-          mainTab = btn.dataset.mainTab as 'glossary' | 'analysis' | 'lore';
+          mainTab = btn.dataset.mainTab as MainTab;
           render();
         });
       });

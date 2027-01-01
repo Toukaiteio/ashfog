@@ -5,6 +5,12 @@
  */
 
 export const ICONS = {
+  // 饱食 / 餐碗
+  food: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"><path d="M3 10h18a9 9 0 0 1-18 0zM7 21h10M8 3v3m4-4v4m4-3v3"/></svg>`,
+  // 水分 / 水滴
+  water: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"><path d="M12 3C9 7 5 11 5 15a7 7 0 0 0 14 0c0-4-4-8-7-12zM8 15a4 4 0 0 0 4 4"/></svg>`,
+  // 营养 / 叶片
+  leaf: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"><path d="M5 19C1 10 8 3 21 3c0 13-7 20-16 16zM3 21 16 8"/></svg>`,
   // 伴侣 / 爱心
   heart: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"><path d="M12 20 3.8 12a5.2 5.2 0 0 1 7.4-7.3l.8.8.8-.8a5.2 5.2 0 0 1 7.4 7.3L12 20z"/></svg>`,
   // 魔石灯 / Buff
@@ -93,9 +99,9 @@ export const ICON_ALIASES: Record<string, IconName> = {
   scissors: 'note',
   scissors2: 'note',
   vending: 'vending',
-  drop: 'vending',
+  drop: 'water',
   bread: 'vending',
-  'bowl-food': 'vending',
+  'bowl-food': 'food',
   beer: 'vending',
   mug: 'vending',
   beast: 'beast',
@@ -105,7 +111,7 @@ export const ICON_ALIASES: Record<string, IconName> = {
   check: 'check',
   'arrow-right': 'choice_next',
   scales: 'check',
-  leaf: 'check',
+  leaf: 'leaf',
   wind: 'lamp',
   skull: 'beast',
   tent: 'lamp',
