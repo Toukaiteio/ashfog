@@ -637,8 +637,11 @@ html[data-motion='off'] .wmap-peek-ring {
   font-variant-numeric: tabular-nums;
 }
 
-@media (max-width: 760px) {
-  .wmap-host {
-    display: none;
+@media (max-width: 767px) {
+  /* 扩大触摸范围，保留原来的节点外观与地图拖动。 */
+  .wmap-node::after {
+    content: '';
+    position: absolute;
+    inset: -18px;
   }
 }

@@ -729,6 +729,18 @@ export class CenterMapPanel {
 
     const currentNodeView = graph.nodes.find((n) => n.isCurrent) ?? null;
     const newCurrentId = currentNodeView?.id ?? null;
+    if (mapChanged && currentNodeView && window.matchMedia?.('(max-width: 767px)').matches) {
+      // 手机先看清当前位置附近，避免把桌面全景压缩成相互重叠的地名。
+      // 有明确目的地的剧情仍由下方的剧情镜头覆盖，保留完整路线提示。
+      const width = this.stage!.mapSurface.getBoundingClientRect().width;
+      const w = Math.min(graph.focusBox.w, Math.max(920, width * 3));
+      const h = w / BOARD_ASPECT;
+      cameraTarget = this.clampViewBox({
+        x: currentNodeView.x - w / 2,
+        y: currentNodeView.y - h / 2,
+        w, h,
+      });
+    }
 
     if (this.travelAnim) {
       const destId = this.travelAnim.pathIds[this.travelAnim.pathIds.length - 1];
