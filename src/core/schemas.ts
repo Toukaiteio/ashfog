@@ -642,6 +642,7 @@ export const GameStateSchema = z.object({
   flags: z.record(z.union([z.boolean(), z.number(), z.string()])),
   triggeredOnce: z.array(z.string()),
   visitedNodes: z.array(z.string()),
+  revealedMapNodes: z.array(z.string()).optional(),
   log: z.array(LogEntrySchema),
   logSeq: z.number(),
   storyReading: z.object({

@@ -9,6 +9,7 @@ export default {
   group_exile: '地下通道',
   sheltered: '已庇护',
   objective: '目标 · {title}',
+  partner_location: '伴侣 · {names}',
   survey: '勘测此处',
   scene: {
     journey: '列车行进中',

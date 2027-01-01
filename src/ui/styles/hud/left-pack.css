@@ -137,7 +137,7 @@
   min-height: 46px;
   padding: 8px 12px;
   gap: 4px;
-  background: #1A1F24;
+  background: var(--item-common-bg);
 }
 
 #pack-list .pack-slot.is-empty,
@@ -168,7 +168,7 @@
 @media (hover: hover) {
   #pack-list .pack-slot:not(.is-empty):hover,
   .m-panel .pack-slot:not(.is-empty):hover {
-    background: #232A31;
+    background: var(--item-common-hover-bg);
   }
 }
 

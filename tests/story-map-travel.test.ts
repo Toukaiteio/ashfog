@@ -3,7 +3,7 @@ import { createContentRegistry } from '../src/content';
 import { GameEngine, MemoryStorageAdapter, SaveManager } from '../src/core';
 import { UNIFIED_WORLD_NODES } from '../src/content/exploreMaps/worldGraph';
 import { buildWorldMapGraph } from '../src/core/systems/worldMap';
-import { findStoryMapPath } from '../src/core/systems/storyMapTravel';
+import { findStoryMapPath, storyMapPreviewNode } from '../src/core/systems/storyMapTravel';
 import { buildWarFogSvg, edgePath } from '../src/ui/worldMapPresentation';
 import { StoryMapEffects } from '../src/ui/StoryMapEffects';
 
@@ -130,6 +130,69 @@ describe('剧情移动解锁沿途地图记忆', () => {
     expect(new StoryMapEffects().revealFocus(engine.store.getState().runId, node, log, log.text.length, 'complete')?.nodeId).toBe('qinghe_town');
     expect(engine.store.getState().visitedNodes).toEqual(before);
     expect(buildWorldMapGraph(engine).nodes.find(n => n.id === 'qinghe_town')?.visited).toBe(false);
+  });
+
+  it('读到青河镇后持久保留相同揭雾范围，换场景与存读档不丢失，也不开放通行', () => {
+    arrive(); choose('arrival_go_university', 'enrollment_go_dorm');
+    engine.dispatch({ type: 'SUBMIT_NAME', name: '阿岚' });
+    choose('dorm_chat_town');
+    const entry = engine.store.getState().log.find(e => e.key === 'prologue.node.prologue_dorm_chat.log_town_2')!;
+    const threshold = entry.text.indexOf('青河镇') + '青河镇'.length;
+    const before = structuredClone(engine.store.getState());
+    expect(engine.dispatch({ type: 'REVEAL_STORY_TEXT', entryId: entry.id, visibleChars: threshold - 1 })).toBe(false);
+    expect(engine.store.getState().revealedMapNodes).toEqual([]);
+    expect(engine.dispatch({ type: 'REVEAL_STORY_TEXT', entryId: entry.id, visibleChars: threshold })).toBe(true);
+    expect(engine.dispatch({ type: 'REVEAL_STORY_TEXT', entryId: entry.id, visibleChars: entry.text.length })).toBe(false);
+    expect(engine.store.getState().revealedMapNodes).toEqual(['qinghe_town']);
+    for (const field of ['visitedNodes', 'locationId', 'time', 'stats', 'rngState', 'wallet', 'inventory', 'npcs', 'quests', 'regionIntel'] as const) {
+      expect(engine.store.getState()[field], field).toEqual(before[field]);
+    }
+    const assertPreview = () => {
+      const graph = buildWorldMapGraph(engine);
+      const target = graph.nodes.find(n => n.id === 'qinghe_town')!;
+      expect(target).toMatchObject({ revealed: true, visited: false, reachable: false, action: 'none', exploration: null });
+      const preview = buildWarFogSvg(graph.width, graph.height, 'none', graph.nodes, graph.edges, 'qinghe_town');
+      const ended = buildWarFogSvg(graph.width, graph.height, 'none', graph.nodes, graph.edges, null);
+      expect(ended.svg).toBe(preview.svg);
+      expect(ended.foggedIds.has('qinghe_town')).toBe(false);
+      expect(ended.foggedIds.has('qinghe_station')).toBe(true);
+    };
+    assertPreview();
+    choose('dorm_chat_ask_lamp', 'dorm_rest');
+    for (const slotId of ['manual_1', 'auto']) {
+      engine.dispatch({ type: 'SAVE_SLOT', slotId });
+      engine.dispatch({ type: 'LOAD_SLOT', slotId });
+      assertPreview();
+      expect(engine.store.getState().revealedMapNodes).toEqual(['qinghe_town']);
+    }
+  });
+
+  it('旧档根据阅读位置补回已介绍的地点，未读关键词和后续排队对白不提前揭雾', () => {
+    arrive(); choose('arrival_go_university', 'enrollment_go_dorm');
+    engine.dispatch({ type: 'SUBMIT_NAME', name: '阿岚' });
+    choose('dorm_chat_town');
+    const state = engine.store.getState();
+    const entry = state.log.find(e => e.key === 'prologue.node.prologue_dorm_chat.log_town_2')!;
+    const threshold = entry.text.indexOf('青河镇') + '青河镇'.length;
+    for (const read of [false, true]) {
+      engine.store.mutate(s => {
+        delete s.revealedMapNodes;
+        s.storyReading = { nodeId: s.locationId, entryId: entry.id, visibleChars: threshold - (read ? 0 : 1), mapEffectTriggered: false };
+      });
+      engine.dispatch({ type: 'SAVE_SLOT', slotId: 'manual_1' });
+      engine.dispatch({ type: 'LOAD_SLOT', slotId: 'manual_1' });
+      expect(engine.store.getState().revealedMapNodes).toEqual(read ? ['qinghe_town'] : []);
+      const graph = buildWorldMapGraph(engine);
+      const fog = buildWarFogSvg(graph.width, graph.height, 'none', graph.nodes, graph.edges, null);
+      expect(fog.foggedIds.has('qinghe_town')).toBe(!read);
+      expect(graph.nodes.find(n => n.id === 'qinghe_town')?.visited).toBe(false);
+    }
+  });
+
+  it('回忆中的临时物件只借用镜头，不揭开所依附地点的永久迷雾', () => {
+    const key = 'ai_ailin.account.lamp';
+    const entry = { id: 'lamp', seq: 1, key, text: '回忆中的魔石灯', at: 0, style: 'narrative' as const };
+    expect(storyMapPreviewNode(entry, entry.text.length)).toBeNull();
   });
 
   it('自由探索只记录实际结算的路段，行程被打断时不揭开剩余路线', () => {

@@ -5,6 +5,8 @@
  */
 
 export const ICONS = {
+  // 伴侣 / 爱心
+  heart: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"><path d="M12 20 3.8 12a5.2 5.2 0 0 1 7.4-7.3l.8.8.8-.8a5.2 5.2 0 0 1 7.4 7.3L12 20z"/></svg>`,
   // 魔石灯 / Buff
   lamp: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"><path d="M9 4h6M10 4v2h4V4M7 8h10l-1.5 10h-7L7 8zM8 21h8M12 11v4"/></svg>`,
   // 校医应急箱

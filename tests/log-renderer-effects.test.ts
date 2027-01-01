@@ -221,7 +221,10 @@ describe('选项对白的地图镜头与存档', () => {
     const createRenderer = () => new LogRenderer(new ElementNode() as unknown as HTMLElement, {
       onEntryProgress: (entry, count, mode) => {
         const cue = effects.revealFocus(engine.store.getState().runId, node, entry, count, mode);
-        if (cue) focused.push(cue.nodeId);
+        if (cue) {
+          engine.dispatch({ type: 'REVEAL_STORY_TEXT', entryId: entry.id, visibleChars: count });
+          focused.push(cue.nodeId);
+        }
       },
     });
     let renderer = createRenderer();
@@ -266,12 +269,14 @@ describe('选项对白的地图镜头与存档', () => {
     }
     renderer.completeAll();
     expect(focused).toEqual(['qinghe_town']);
+    expect(engine.store.getState().revealedMapNodes).toEqual(['qinghe_town']);
     engine.dispatch({ type: 'SAVE_SLOT', slotId: 'manual_2' });
     const after = renderer.readingProgress();
     reload('manual_2');
     expect(renderer.readingProgress()).toEqual(after);
     renderer.completeAll();
     expect(focused).toEqual(['qinghe_town']);
+    expect(engine.store.getState().revealedMapNodes).toEqual(['qinghe_town']);
     expect(engine.store.getState().locationId).toBe(location);
     expect(engine.store.getState().visitedNodes).toEqual(visited);
     renderer.dispose();

@@ -11,6 +11,7 @@ import {
   type WorldMapViewBox,
 } from '../core/systems/worldMap';
 import { escapeHtml } from './Modals';
+import { iconMarkup } from './components/Icon';
 import { WorldMapSmokeLayer } from './worldMapFogCanvas';
 import { buildWarFogSvg, edgePath, storyMapViewBox } from './worldMapPresentation';
 import { StoryMapEffects } from './StoryMapEffects';
@@ -386,7 +387,7 @@ export class CenterMapPanel {
       mapId: this.lastMapId,
       effect: this.mapEffect,
       peek: this.peekNodeId,
-      nodes: this.lastNodes.map((n) => [n.id, n.isCurrent, n.visited, n.safe, n.action, Boolean(n.choice), Boolean(n.objective)]),
+      nodes: this.lastNodes.map((n) => [n.id, n.isCurrent, n.visited, n.revealed, n.safe, n.action, Boolean(n.choice), Boolean(n.objective)]),
       edges: this.lastEdges.map((e) => [e.from, e.to, e.safe, e.style, e.bendY]),
     });
     const svgEl = board.querySelector<SVGSVGElement>('.wmap-svg');
@@ -755,7 +756,7 @@ export class CenterMapPanel {
       lamp: state.dormLampFuelHours,
       loc: state.locationId,
       combat: Boolean(state.combat),
-      nodes: graph.nodes.map((n) => [n.id, n.status, n.action, n.choice, n.objective, n.safe, n.visited, n.exploration, n.lockReason, n.travelMinutes, n.pathIds]),
+      nodes: graph.nodes.map((n) => [n.id, n.status, n.action, n.choice, n.objective, n.partners, n.safe, n.visited, n.revealed, n.exploration, n.lockReason, n.travelMinutes, n.pathIds]),
       edges: graph.edges.map((e) => [e.from, e.to, e.active, e.dashed, e.safe, e.bendY]),
     });
     if (this.lastSig === sig) return true;
@@ -800,6 +801,7 @@ export class CenterMapPanel {
           n.safe ? 'is-sheltered' : '',
           n.choice ? 'is-choice' : '',
           n.objective ? 'has-objective' : '',
+          n.partners.length ? 'has-partners' : '',
           storyDestination ? 'is-story-destination' : '',
           towerDanger ? 'is-tower-danger' : '',
         ].filter(Boolean).join(' ');
@@ -814,13 +816,19 @@ export class CenterMapPanel {
           : n.choice ? [n.choice.label, cost].filter(Boolean).join(' · ') : n.objective;
         const hintHtml = hint ? `<span class="wmap-hint">${escapeHtml(hint)}</span>` : '';
         const safe = n.safe ? this.engine.reg.t('worldMap.sheltered') : '';
-        const title = [n.label, n.lockReason ?? routeHint, safe, hint, storyDestination ? this.engine.reg.t('worldMap.proceed') : ''].filter(Boolean).join(' · ');
+        const partnerHint = n.partners.length
+          ? this.engine.reg.t('worldMap.partner_location', { names: n.partners.map(p => p.name).join('、') })
+          : '';
+        const partnerHtml = partnerHint
+          ? `<span class="wmap-partner" title="${escapeHtml(partnerHint)}" aria-hidden="true">${iconMarkup({ name: 'heart', size: 14 })}</span>`
+          : '';
+        const title = [n.label, partnerHint, n.lockReason ?? routeHint, safe, hint, storyDestination ? this.engine.reg.t('worldMap.proceed') : ''].filter(Boolean).join(' · ');
         const disabled = !n.reachable;
         const target = n.action === 'survey' ? n.id : n.choice?.id ?? n.nodeId;
         return `<button type="button" class="${cls}" data-wx="${n.x}" data-wy="${n.y}" data-label-pos="${n.labelPos}" data-wmap-id="${escapeHtml(n.id)}" data-wmap-action="${n.action}" data-wmap-target="${escapeHtml(target)}" data-wmap-path="${escapeHtml(n.pathIds.join(','))}" title="${escapeHtml(title)}" aria-label="${escapeHtml(title)}"${disabled ? ' disabled' : ''}>
           ${storyDestination ? '<span class="wmap-destination-cue" aria-hidden="true"></span>' : ''}
           <span class="wmap-dot" aria-hidden="true"></span>
-          <span class="wmap-label">${escapeHtml(n.label)}${expHtml}</span>${hintHtml}
+          <span class="wmap-label">${escapeHtml(n.label)}${partnerHtml}${expHtml}</span>${hintHtml}
         </button>`;
       })
       .join('');

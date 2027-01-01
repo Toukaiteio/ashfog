@@ -14,7 +14,7 @@ export interface WorldMapLandmark {
   dy: number;
 }
 
-/** 正文实际显示到指定词句时才定位；不会改变探索、解锁或剧情状态。 */
+/** 正文实际显示到指定词句时才定位；真实地点保留揭雾，不改变探索度、通行或剧情。 */
 export interface WorldMapTextCue {
   afterText: string;
   nodeId: string;
@@ -72,6 +72,8 @@ export interface WorldMapNodeView {
   action: WorldMapAction;
   choice?: { id: string; label: string; minutes: number };
   objective?: string;
+  /** 已建立关系且当前位于此处的角色；仅为位置提示，不改变探索与通行。 */
+  partners: { npcId: string; name: string }[];
   safe: boolean;
   exploration: number | null;
   lockReason: string | null;
@@ -79,6 +81,7 @@ export interface WorldMapNodeView {
   travelMinutes: number;
   isCurrent: boolean;
   visited: boolean;
+  revealed: boolean;
   reachable: boolean;
 }
 

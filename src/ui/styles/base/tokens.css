@@ -12,6 +12,8 @@ html[data-theme='night'] {
   --text-main: #D5DBE0;
   --text-sub: #7C858E;
   --text-dim: #4A5158;
+  --item-common-bg: #2D343B;
+  --item-common-hover-bg: #3A444D;
 
   --danger: #C94A4A;
   --arcane: #4A8F99;

@@ -69,7 +69,7 @@ export function buildWarFogSvg(
       else if (e.to === activeNode.id) neighborIds.add(e.from);
     }
   }
-  const peekNode = peekNodeId ? nodes.find((n) => n.id === peekNodeId) : undefined;
+  const previewNodes = nodes.filter(n => n.revealed || n.id === peekNodeId);
 
   // 地点记忆与道路一起保留，避免离开后两个已到访地点之间又浮出一截雾。
   const knownIds = new Set(nodes.filter(n => n.visited || n.isCurrent).map(n => n.id));
@@ -81,9 +81,9 @@ export function buildWarFogSvg(
     let r = 0;
     if (n.isCurrent) {
       r = 340;
-    } else if (peekNode && n.id === peekNode.id) {
+    } else if (previewNodes.some(preview => preview.id === n.id)) {
       r = 380;
-    } else if (peekNode && Math.hypot(n.x - peekNode.x, n.y - peekNode.y) <= 320) {
+    } else if (previewNodes.some(preview => Math.hypot(n.x - preview.x, n.y - preview.y) <= 320)) {
       r = 250;
     } else if (n.safe || n.action === 'survey') {
       r = 255;

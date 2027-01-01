@@ -793,6 +793,7 @@ export class App implements ModalHost {
         }
         const cue = this.storyMapEffects.revealFocus(state.runId, node, entry, visibleCount, mode);
         if (cue) {
+          this.engine.dispatch({ type: 'REVEAL_STORY_TEXT', entryId: entry.id, visibleChars: visibleCount });
           if (!this.centerMap) this.refreshGameView();
           this.centerMap?.showStoryCue(cue);
         }

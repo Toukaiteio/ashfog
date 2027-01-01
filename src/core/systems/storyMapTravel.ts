@@ -1,6 +1,6 @@
-import { UNIFIED_WORLD_EDGES, UNIFIED_WORLD_NODES } from '../../content/exploreMaps/worldGraph';
+import { STORY_MAP_TEXT_CUES, UNIFIED_WORLD_EDGES, UNIFIED_WORLD_NODES } from '../../content/exploreMaps/worldGraph';
 import type { ContentRegistry } from '../Registry';
-import type { EventNode, GameState } from '../types';
+import type { EventNode, GameState, LogEntry } from '../types';
 import type { WorldMapNodeDef } from './worldMapTypes';
 
 const byId = new Map(UNIFIED_WORLD_NODES.map(n => [n.id, n]));
@@ -8,6 +8,30 @@ const neighbors = new Map(UNIFIED_WORLD_NODES.map(n => [n.id, [] as string[]]));
 for (const edge of UNIFIED_WORLD_EDGES) {
   neighbors.get(edge.from)?.push(edge.to);
   neighbors.get(edge.to)?.push(edge.from);
+}
+
+/** 读到真实地点的介绍后记住预览范围，物件的临时标注不写入地点记忆。 */
+export function storyMapPreviewNode(entry: LogEntry, visibleChars: number): string | null {
+  const cue = STORY_MAP_TEXT_CUES.get(entry.key);
+  if (!cue || cue.landmark || !byId.has(cue.nodeId)) return null;
+  const index = entry.text.indexOf(cue.afterText);
+  if (index < 0 || visibleChars < index + cue.afterText.length) return null;
+  return cue.nodeId;
+}
+
+/** 旧档仅从明确保存的阅读位置补回已读地点，不把提前排入日志的对白当作已读。 */
+export function restoreStoryMapPreviews(state: GameState): void {
+  if (state.revealedMapNodes !== undefined) return;
+  state.revealedMapNodes = [];
+  const progress = state.storyReading;
+  if (!progress || progress.nodeId !== state.locationId) return;
+  const cursor = state.log.findIndex(entry => entry.id === progress.entryId);
+  if (cursor < 0) return;
+  for (let i = 0; i <= cursor; i++) {
+    const entry = state.log[i];
+    const id = storyMapPreviewNode(entry, i === cursor ? progress.visibleChars : entry.text.length);
+    if (id && !state.revealedMapNodes.includes(id)) state.revealedMapNodes.push(id);
+  }
 }
 
 /** 固定剧情沿地图连线行进；演出、目的地预览和到访记录共用同一条路径。 */

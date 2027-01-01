@@ -45,7 +45,7 @@ import { emitNextSelfCareAilinLog } from './systems/ailinCare';
 import { canStartAilinVisit, startAilinVisit, withAilinPreview } from './systems/ailinPreview';
 import { discardPendingLoot, getAccessibleItemCount, takePendingLootItem } from './itemRouting';
 import { findWorldMapPath, isFreeWorldMap } from './systems/worldMap';
-import { rememberStoryMapTravel, restoreStoryMapTravel } from './systems/storyMapTravel';
+import { rememberStoryMapTravel, restoreStoryMapPreviews, restoreStoryMapTravel, storyMapPreviewNode } from './systems/storyMapTravel';
 import { campusChoice, creditCampusAction, missingMaterials, restoreCampusState } from './systems/campus';
 import { roadServiceChoice } from './systems/roadStory';
 import { currentFestival, festivalFreeTime, festivalKey } from './systems/festivals';
@@ -143,6 +143,7 @@ function createEmptyState(seed: number): GameState {
     flags: {},
     triggeredOnce: [],
     visitedNodes: [],
+    revealedMapNodes: [],
     log: [],
     logSeq: 0,
   };
@@ -731,6 +732,11 @@ export class GameEngine {
     const entry = state.log.find(e => e.id === entryId);
     if (!entry) return false;
     let changed = false;
+    const previewId = storyMapPreviewNode(entry, visibleChars);
+    if (previewId && !state.revealedMapNodes?.includes(previewId)) {
+      this.store.mutate(s => { (s.revealedMapNodes ??= []).push(previewId); });
+      changed = true;
+    }
     for (const cue of node.textEffects ?? []) {
       const id = storyTextEffectId(node.id, cue.id);
       if (cue.textKey !== entry.key || state.triggeredOnce.includes(id)) continue;
@@ -1519,6 +1525,7 @@ export class GameEngine {
     ensureAllNpcRuntimes(next.npcs, this.reg.npcs.all());
     restoreCampusState(next);
     restoreStoryMapTravel(next, this.reg);
+    restoreStoryMapPreviews(next);
     const practice = next.practice;
     if (practice && (next.combat || !this.reg.nodes.tryGet(next.locationId)?.choices.some(c => c.id === practice.choiceId && c.practice === practice.kind))) {
       delete next.practice;

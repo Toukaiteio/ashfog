@@ -52,7 +52,7 @@
   min-height: 44px;
   padding: 8px 10px;
   gap: 4px;
-  background: #22282E;
+  background: var(--item-common-bg);
 }
 
 .storage-grid .pack-slot.is-empty {
@@ -67,7 +67,7 @@
 @media (hover: hover) {
   .storage-grid .pack-slot:not(.is-empty):not(.is-ghost):hover,
   .storage-grid .pack-slot:not(.is-empty):not(.is-ghost):focus-visible {
-    background: #2B323A;
+    background: var(--item-common-hover-bg);
   }
 }
 .storage-grid-scroll {

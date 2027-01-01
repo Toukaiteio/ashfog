@@ -699,6 +699,8 @@ export interface GameState {
   flags: Record<string, FlagValue>;
   triggeredOnce: string[];
   visitedNodes: string[];
+  /** 剧情介绍过的地图地点；只保留揭雾，不代表到访或开放通行。 */
+  revealedMapNodes?: string[];
   log: LogEntry[];
   logSeq: number;
   storyReading?: StoryReadingProgress;

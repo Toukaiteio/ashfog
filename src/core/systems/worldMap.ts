@@ -9,6 +9,7 @@ import {
 import type { GameEngine } from '../GameEngine';
 import { evaluateCondition } from '../ConditionEvaluator';
 import { getAccessibleItemCount } from '../itemRouting';
+import { getNpcLocation } from '../npc/schedule';
 import type { ContentRegistry } from '../Registry';
 import type { EventNode, GameState } from '../types';
 import { campusObjective, towerOpen } from './campus';
@@ -218,6 +219,21 @@ export function buildWorldMapGraph(engine: GameEngine, state: GameState = engine
   const visibleDefs = UNIFIED_WORLD_NODES.filter((d) => isNodeVisible(state, d));
   const currentKey = currentNode.mapNodeId ?? currentNode.id;
   const startDef = defByKey(visibleDefs, currentKey);
+  const partnersByMapId = new Map<string, WorldMapNodeView['partners']>();
+  for (const npcId of Object.keys(state.partnerships?.partners ?? {}).sort()) {
+    if (!state.npcs[npcId]) continue;
+    const npc = reg.npcs.tryGet(npcId);
+    const locationId = getNpcLocation(state, reg, npcId);
+    if (!npc || !locationId) continue;
+    // 家中卧室未作为独立地图节点开放，仍标在其所属的青河镇。
+    const mapKey = reg.nodes.tryGet(locationId)?.mapNodeId
+      ?? (locationId === 'noah_family_room' ? 'qinghe_town' : locationId);
+    const def = defByKey(visibleDefs, mapKey);
+    if (!def) continue;
+    const partners = partnersByMapId.get(def.id) ?? [];
+    partners.push({ npcId, name: npc.name });
+    partnersByMapId.set(def.id, partners);
+  }
   const visitedMapIds = new Set<string>();
   for (const vid of state.visitedNodes) {
     visitedMapIds.add(vid);
@@ -275,6 +291,7 @@ export function buildWorldMapGraph(engine: GameEngine, state: GameState = engine
       action,
       choice,
       objective: goal?.mapNodeId === def.id ? goal.title : undefined,
+      partners: partnersByMapId.get(def.id) ?? [],
       // 青河节点代表整镇；河边街局部庇护不等于全镇驱雾。
       safe: def.id !== 'qinghe_town' && hasLampShelterAt(state, def.nodeId),
       exploration,
@@ -283,6 +300,7 @@ export function buildWorldMapGraph(engine: GameEngine, state: GameState = engine
       travelMinutes: path && action === 'pathfind' ? estimatePathMinutes(state, path) : 0,
       isCurrent,
       visited,
+      revealed: state.revealedMapNodes?.includes(def.id) ?? false,
       reachable,
     };
   });
