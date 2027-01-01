@@ -1,23 +1,10 @@
 import type { GameEngine } from '../GameEngine';
 import type { Effect, GameState } from '../types';
-import type { BulletinNote, RegionDayModifier, VeraOrder } from './config';
-import { HORL_MODIFIER_LABEL, LINA_DEMAND_POOL, LINA_OFFER_POOL, LORE_FRAGMENT_SETS } from './config';
+import type { BulletinNote } from './config';
+import { LINA_DEMAND_POOL, LINA_OFFER_POOL, LORE_FRAGMENT_SETS } from './config';
 
 export function currentDay(s: GameState): number {
   return Math.floor(s.time / 1440) + 1;
-}
-
-function attitudeValue(engine: GameEngine, npcId: string): { value: number; stage: string } {
-  const npc = engine.store.getState().npcs[npcId];
-  if (!npc) return { value: 0, stage: 'friend' };
-  return { value: npc.attitude ?? npc.affection ?? 0, stage: npc.attitudeStage ?? 'friend' };
-}
-
-export function npcAttitudeReached(engine: GameEngine, npcId: string, targetStage: string): boolean {
-  const { value, stage } = attitudeValue(engine, npcId);
-  const rank: Record<string, number> = { friend: 1, above_friend: 2, like: 3, adore: 4 };
-  if (rank[stage]) return rank[stage] >= (rank[targetStage] ?? 1);
-  return targetStage === 'above_friend' ? value >= 60 : value >= 40;
 }
 
 /** 换日/进入大厅时刷新动态生态（随身记录，不绑家具） */
@@ -25,20 +12,20 @@ export function refreshNpcDynamic(engine: GameEngine): void {
   const s = engine.store.getState();
   const day = currentDay(s);
   const dyn = s.npcDynamic;
-  const needBulletin = (dyn.bulletinDay ?? 0) !== day || !dyn.bulletinNotes || dyn.bulletinNotes.some((n) => n.kind === 'evac');
-  const needHall = dyn.lastRefreshDay !== day;
-  const needLina = (dyn.linaNextDemandDay ?? 0) <= day;
-  if (!needBulletin && !needHall && !needLina) return;
+  const needBulletin = (dyn.bulletinDay ?? 0) !== day || !dyn.bulletinNotes;
+  const needOffers = dyn.lastRefreshDay !== day || dyn.linaOfferIds.length === 0;
+  const needLina = (dyn.linaNextDemandDay ?? 0) <= day || dyn.linaDemandIds.length === 0;
+  if (!needBulletin && !needOffers && !needLina) return;
 
   engine.store.mutate((st) => {
     if (needBulletin) {
       st.npcDynamic.bulletinDay = day;
       st.npcDynamic.bulletinNotes = buildBulletinNotes(day);
     }
-    // 只替换旧存档当日的撤离通知时，不重掷商店和巡查情报。
-    if (!needHall && !needLina) return;
+    // 单独刷新公告时，不重掷商店。
+    if (!needOffers && !needLina) return;
     st.npcDynamic.lastRefreshDay = day;
-    if (needLina || st.npcDynamic.linaDemandIds.length === 0) {
+    if (needLina) {
       const demandCount = 1 + Math.floor(engine.rng.next() * 2);
       const demand = new Set<string>();
       while (demand.size < demandCount) {
@@ -48,51 +35,15 @@ export function refreshNpcDynamic(engine: GameEngine): void {
       // 1~2 天后再次刷新急需
       st.npcDynamic.linaNextDemandDay = day + 1 + (engine.rng.next() < 0.5 ? 0 : 1);
     }
-    const offerCount = 4 + Math.floor(engine.rng.next() * 3);
-    const offers = new Set<string>();
-    while (offers.size < offerCount) {
-      offers.add(LINA_OFFER_POOL[Math.floor(engine.rng.next() * LINA_OFFER_POOL.length)]);
+    if (needOffers) {
+      const offerCount = 4 + Math.floor(engine.rng.next() * 3);
+      const offers = new Set<string>();
+      while (offers.size < offerCount) {
+        offers.add(LINA_OFFER_POOL[Math.floor(engine.rng.next() * LINA_OFFER_POOL.length)]);
+      }
+      st.npcDynamic.linaOfferIds = [...offers];
     }
-    st.npcDynamic.linaOfferIds = [...offers];
-
-    // 薇拉委托：完成首单（或已有轮换委托）后按轮换补充新委托
-    if (st.player.flags.vera_first_order_done && (!st.npcDynamic.veraOrder || st.npcDynamic.veraOrder.completed)) {
-      st.npcDynamic.veraOrder = rollVeraOrder(engine);
-    }
-
-    st.npcDynamic.hallScoutingByRegion = {
-      water_room: 'normal',
-      corridor_dorm: rollModifier(engine.rng.next()),
-      keeper_room: rollModifier(engine.rng.next()),
-      boiler_room: rollModifier(engine.rng.next()),
-      study_room: 'normal',
-      rooftop: rollModifier(engine.rng.next()),
-      dorm_outskirts: rollModifier(engine.rng.next()),
-      campus_shop: rollModifier(engine.rng.next()),
-      teaching_corridor: rollModifier(engine.rng.next()),
-      shed_yard: rollModifier(engine.rng.next()),
-      clinic_wing: rollModifier(engine.rng.next()),
-      bleachers: rollModifier(engine.rng.next()),
-    };
   });
-}
-
-function rollModifier(roll: number): RegionDayModifier {
-  if (roll < 0.34) return 'normal';
-  if (roll < 0.5) return 'dense_fog';
-  if (roll < 0.66) return 'high_threat';
-  if (roll < 0.84) return 'rich_loot';
-  return 'rare_trace';
-}
-
-function rollVeraOrder(engine: GameEngine): VeraOrder {
-  const orders: Array<Omit<VeraOrder, 'completed'>> = [
-    { id: 'vera_herb', requireItemId: 'herb', requireCount: 2, rewardDesc: '医用蒸馏水 ×1 · 碎布料 ×2', rewardItems: [{ itemId: 'distilled_water', count: 1 }, { itemId: 'mat_cloth', count: 2 }] },
-    { id: 'vera_dust', requireItemId: 'mat_dust', requireCount: 3, rewardDesc: '清洁饮水 ×2 · 魔石碎屑 ×1', rewardItems: [{ itemId: 'clean_water', count: 2 }, { itemId: 'stone_shard', count: 1 }] },
-    { id: 'vera_cloth', requireItemId: 'mat_cloth', requireCount: 3, rewardDesc: '魔力结晶 ×1', rewardItems: [{ itemId: 'pure_crystal', count: 1 }] },
-  ];
-  const pick = orders[Math.floor(engine.rng.next() * orders.length)];
-  return { ...pick, completed: false };
 }
 
 /** 公告栏每天轮换学生纸条，交换和信息不受旧撤离阶段影响。 */
@@ -170,27 +121,6 @@ export function acceptBulletinNote(engine: GameEngine, noteId: string): boolean 
   return true;
 }
 
-/** 图鉴：魔物遭遇记录 */
-export function recordEnemyEncounter(engine: GameEngine, enemyId: string, defeat = false): void {
-  engine.store.mutate((st) => {
-    const entry = st.enemyAnalysis[enemyId] ?? { enemyId, encounters: 0, defeats: 0, clueCount: 0 };
-    entry.encounters += 1;
-    if (defeat) entry.defeats += 1;
-    st.enemyAnalysis[enemyId] = entry;
-  });
-}
-
-/** 图鉴：魔物观察线索（空白观察手记额外 +1） */
-export function recordEnemyClue(engine: GameEngine, enemyId: string, amount = 1): void {
-  const s = engine.store.getState();
-  const bonus = (s.inventory.observation_notes ?? 0) > 0 ? 1 : 0;
-  engine.store.mutate((st) => {
-    const entry = st.enemyAnalysis[enemyId] ?? { enemyId, encounters: 0, defeats: 0, clueCount: 0 };
-    entry.clueCount += amount + bonus;
-    st.enemyAnalysis[enemyId] = entry;
-  });
-}
-
 /** 解析度 0~3：0 未识 / 1 初步 / 2 摸透 / 3 完全解析 */
 export function analysisLevel(entry: { encounters: number; defeats: number; clueCount: number } | undefined): 0 | 1 | 2 | 3 {
   if (!entry) return 0;
@@ -206,11 +136,6 @@ export function analysisProgress(entry: { encounters: number; defeats: number; c
   return Math.min(8, entry.encounters + entry.defeats * 2 + entry.clueCount);
 }
 
-export function analysisDamageMultiplier(engine: GameEngine, enemyId: string): number {
-  const entry = engine.store.getState().enemyAnalysis[enemyId];
-  return analysisLevel(entry) >= 3 ? 1.12 : 1.0;
-}
-
 /** 残页获取 */
 export function grantLoreFragment(engine: GameEngine, fragmentId: string): void {
   engine.store.mutate((st) => {
@@ -222,14 +147,6 @@ export function grantLoreFragment(engine: GameEngine, fragmentId: string): void 
     }
   });
   engine.bus.emit('LORE_FRAGMENT_GAINED', { fragmentId });
-}
-
-export function loreSetStatus(engine: GameEngine): Array<{ setId: string; have: number; total: number; ready: boolean }> {
-  const s = engine.store.getState();
-  return LORE_FRAGMENT_SETS.map((set) => {
-    const have = set.fragmentIds.filter((f) => s.loreFragments.includes(f)).length;
-    return { setId: set.setId, have, total: set.fragmentIds.length, ready: Boolean(s.player.flags[`lore_${set.setId}_ready`]) };
-  });
 }
 
 /** 打开待领的寄件包裹：随机物资或灾变残页 */
@@ -256,10 +173,3 @@ export function openOldParcel(engine: GameEngine): boolean {
   engine.bus.emit('NPC_ECO_CHANGED', {});
   return true;
 }
-
-export function regionModifier(engine: GameEngine, regionId: string): RegionDayModifier {
-  return engine.store.getState().npcDynamic.hallScoutingByRegion?.[regionId] ?? 'normal';
-}
-
-export { HORL_MODIFIER_LABEL };
-export type { GameState };

@@ -2,7 +2,6 @@ import type { ContentRegistry } from './Registry';
 import type { ClothingProfile, EquipSlot, EquippedItemState, EquipmentStats, GameState, ItemDef, ItemRarity, ThermalBodyArea } from './types';
 import { getEffectiveBagStacks, getEffectiveInventoryStacks, inventoryUsedSlots } from './itemStacks';
 import { roundTo } from './numeric';
-import { getPartyCorruptionGrowthDelta, getPartyCorruptionImpactDelta } from './party';
 
 /** 7 个装备槽位（顺序固定，供 UI 网格与校验共用） */
 export const EQUIP_SLOTS: readonly EquipSlot[] = ['hand', 'backpack', 'outerwear', 'top', 'bottom', 'shoes', 'accessory'];
@@ -231,19 +230,11 @@ export function getEquipmentStatTotal(
   return total;
 }
 
-/** 污染增长倍率（默认 1；装备修正为 -0.5 时返回 0.5；叠加昏迷队友「额外消耗」） */
+/** 衣物抗雾与饰品减缓共同减少新暴露，最多减免80%；既有污染不会被隐藏。 */
 export function getCorruptionGrowthMultiplier(reg: ContentRegistry, state: GameState): number {
-  return Math.max(0, 1 + getEquipmentStatTotal(reg, state, 'corruptionGrowthModifier') + getPartyCorruptionGrowthDelta(state));
-}
-
-/** 污染负面影响倍率（默认 1；装备修正为 -0.8 时返回 0.2；叠加昏迷队友「额外消耗」） */
-export function getCorruptionImpactMultiplier(reg: ContentRegistry, state: GameState): number {
-  return Math.max(0, 1 + getEquipmentStatTotal(reg, state, 'corruptionImpactModifier') + getPartyCorruptionImpactDelta(state));
-}
-
-/** 用于负面污染判定的有效污染值（受污染影响修正缩放） */
-export function getEffectiveCorruptionForPenalty(reg: ContentRegistry, state: GameState): number {
-  return Math.max(0, (state.stats.corruption ?? 0) * getCorruptionImpactMultiplier(reg, state));
+  const clothing = Math.max(0, Math.min(0.8, getEquipmentStatTotal(reg, state, 'antiCorruptionRate')));
+  const modifier = getEquipmentStatTotal(reg, state, 'corruptionGrowthModifier');
+  return Math.max(0.2, (1 - clothing) * (1 + modifier));
 }
 
 /** 装备提供的每分钟魔力自然恢复附加值 */

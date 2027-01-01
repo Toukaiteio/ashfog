@@ -203,7 +203,7 @@ describe('统一世界地图与地点交互', () => {
     const engine = makeEngine();
     engine.effects.dispatch([{ type: 'gotoNode', nodeId: 'dorm_outskirts' }]);
     const s = engine.store.getState();
-    expect(s.exploreDeckV2).toBeNull();
+    expect(s).not.toHaveProperty('exploreDeckV2');
     const choices = engine.currentNode().choices.map((c) => c.id);
     expect(choices).toContain('outskirts_gather_herb');
     expect(choices).toContain('outskirts_fix_lamp');
@@ -359,8 +359,12 @@ describe('统一世界地图与地点交互', () => {
     expect(renderLocationDirectoryHtml(engine)).toMatch(/data-loc-node="region_rooftop"[^>]*>.*?4 分钟/s);
     const dispatch = vi.spyOn(engine, 'dispatch');
     directoryButton(engine, { locAction: 'pathfind', locNode: 'region_rooftop' })();
-    expect(dispatch).toHaveBeenCalledWith({ type: 'WORLD_MAP_PATH_TRAVEL', targetNodeId: 'region_rooftop' });
-    expect(engine.store.getState()).toMatchObject({ time: 724, locationId: 'region_rooftop', exploreDeckV2: null });
+    expect(dispatch).toHaveBeenCalledWith({ type: 'WORLD_MAP_PATH_TRAVEL', targetNodeId: 'region_rooftop', deferred: true });
+    while (engine.store.getState().journey?.status === 'moving') {
+      const j = engine.store.getState().journey!;
+      engine.dispatch({ type: 'TRAVEL_STEP', journeyId: j.id, cursor: j.cursor });
+    }
+    expect(engine.store.getState()).toMatchObject({ time: 724, locationId: 'region_rooftop' });
     expect(engine.store.getState().visitedNodes).toContain('region_corridor_dorm');
   });
 
@@ -395,13 +399,20 @@ describe('统一世界地图与地点交互', () => {
     const goal = campusObjective(state)!;
     expect(graph.nodes.filter((n) => n.objective).map((n) => n.id)).toEqual([goal.mapNodeId]);
     expect(renderLocationDirectoryHtml(engine)).toContain(goal.title);
-    expect(new Set(graph.nodes.filter((n) => n.safe).map((n) => n.id))).toEqual(safeCampusNodes(state));
+    for (const id of safeCampusNodes(state)) expect(graph.nodes.find(n => n.id === id)?.safe).toBe(true);
+    // 总灯覆盖的楼内房间、返乡后的家和图书馆也使用同一套实际庇护判断。
+    for (const id of ['water_room', 'boiler_room', 'home', 'town_library']) {
+      expect(graph.nodes.find(n => n.id === id)?.safe).toBe(true);
+    }
+    for (const id of ['magic_tower', 'back_lot', 'qinghe_town']) {
+      expect(graph.nodes.find(n => n.id === id)?.safe).toBe(false);
+    }
     expect(graph.edges.find((e) => e.from === 'dorm_outskirts' && e.to === 'dorm_hall')?.safe).toBe(true);
     expect(graph.effect).toBe('ashfog');
     engine.store.mutate((s) => { s.player.flags.campus_restored = true; });
     const restored = buildWorldMapGraph(engine);
     expect(restored).toMatchObject({ campusRestored: true, effect: 'none' });
-    expect(restored.nodes.some((n) => n.objective)).toBe(false);
+    expect(restored.nodes.filter((n) => n.objective).map(n => n.id)).toEqual(['south_gate']);
     expect(restored.nodes.find((n) => n.id === 'magic_tower')).toMatchObject({ action: 'pathfind', safe: true });
     expect(renderLocationDirectoryHtml(engine)).toContain('data-loc-node="magic_tower"');
   });

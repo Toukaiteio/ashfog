@@ -26,6 +26,7 @@ interface Step {
   minutes: number;
   once?: string;
   mana?: number;
+  spellId?: string;
   practice?: EventChoice['practice'];
   dialogue?: Effect;
   effects?: Effect[];
@@ -38,6 +39,7 @@ function step(id: string, def: Step): EventChoice {
   const checks = [...def.requires];
   const effects: Effect[] = [];
   if (def.once) checks.push(missing(def.once));
+  if (def.spellId) checks.push({ knowsSpell: def.spellId });
   for (const [itemId, count] of Object.entries(def.materials ?? {})) {
     checks.push({ hasItem: itemId, count });
     effects.push({ type: 'removeItem', itemId, count });
@@ -45,13 +47,14 @@ function step(id: string, def: Step): EventChoice {
   effects.push({ type: 'advanceTime', minutes: def.minutes });
   if (def.dialogue) effects.push(def.dialogue);
   const done = [...(def.effects ?? [])];
+  if (def.spellId) done.push({ type: 'practiceSpell', spellId: def.spellId });
   if (def.once) done.push(learn(def.once));
   const afterText = !!def.dialogue;
   if (!afterText) effects.push(...done);
   return {
     id: `grid_${id}`, labelKey: `campus.action.${id}`, npcId: def.npcId,
     advancesStory: Boolean(def.once), echoLog: false,
-    practice: def.practice, manaCost: def.mana, showWhenLocked: !!def.materials,
+    practice: def.practice, manaCost: def.mana, spellId: def.spellId, showWhenLocked: !!def.materials,
     condition: { all: checks }, effects, afterTextEffects: afterText ? done : undefined,
   };
 }
@@ -103,7 +106,7 @@ const perSite: Record<string, EventChoice[]> = {
   ],
   teaching_corridor: [
     step('probe', {
-      requires: [has('campus_test'), { knowsSpell: 'glimmer_scout' }], minutes: 12, mana: 6, once: 'campus_probe',
+      requires: [has('campus_test')], minutes: 12, mana: 6, spellId: 'glimmer_scout', once: 'campus_probe',
       dialogue: scene(['lamp_ailin', heard], ['lamp_book', { not: heard }], 'lamp_wire', 'lamp_switch', 'lamp_mark', ['lamp_pages', has('hidden_tower_record_done')], 'lamp_coil'),
       effects: [learn('spell_channel')],
     }),
@@ -116,10 +119,10 @@ const perSite: Record<string, EventChoice[]> = {
   campus_lecture_hall: [
     step('relay', {
       requires: [has('lecture_array_fixed'), has('campus_probe'), has('spell_channel')], minutes: 15, mana: 8,
-      once: 'campus_relay', practice: 'relay', dialogue: scene('relay', 'relay_plan', 'relay_stone'),
+      once: 'campus_relay', spellId: 'channel', practice: 'relay', dialogue: scene('relay', 'relay_plan', 'relay_stone'),
       effects: [learn('spell_dispel_pulse')],
     }),
-    step('relay_again', { requires: [has('campus_relay')], minutes: 12, mana: 6, practice: 'relay', effects: [grant('stone_shard')] }),
+    step('relay_again', { requires: [has('campus_relay')], minutes: 12, mana: 6, spellId: 'channel', practice: 'relay', effects: [grant('stone_shard')] }),
   ],
   region_clinic_wing: [
     step('brew', {
@@ -132,14 +135,14 @@ const perSite: Record<string, EventChoice[]> = {
   region_rooftop: [
     step('roof', {
       requires: [has('campus_probe'), has('rooftop_lamp_fixed')], minutes: 12, mana: 5,
-      once: 'campus_roof', practice: 'survey', dialogue: scene('roof', 'roof_angle'),
+      once: 'campus_roof', spellId: 'glimmer_scout', practice: 'survey', dialogue: scene('roof', 'roof_angle'),
     }),
     step('roof_again', { requires: [has('campus_roof')], minutes: 10, practice: 'survey', effects: [{ type: 'modifyStat', target: 'aether', delta: 8 }] }),
   ],
   region_bleachers: [
     step('stand', {
       requires: [has('campus_roof'), has('bleachers_fence_fixed')], minutes: 12, mana: 5,
-      once: 'campus_stand', practice: 'survey', dialogue: scene('stand', ['stand_noah', withNoah], ['stand_alone', { not: withNoah }], 'stand_compare'),
+      once: 'campus_stand', spellId: 'glimmer_scout', practice: 'survey', dialogue: scene('stand', ['stand_noah', withNoah], ['stand_alone', { not: withNoah }], 'stand_compare'),
     }),
     step('stand_again', { requires: [has('campus_stand')], minutes: 10, practice: 'survey', effects: [grant('mat_dust')] }),
   ],
@@ -156,7 +159,7 @@ const perSite: Record<string, EventChoice[]> = {
   ],
   magic_tower: [
     step('align', {
-      requires: [has('campus_isolated'), has('spell_channel')], minutes: 20, mana: 12, once: 'campus_aligned', practice: 'tower',
+      requires: [has('campus_isolated'), has('spell_channel')], minutes: 20, mana: 12, spellId: 'channel', once: 'campus_aligned', practice: 'tower',
       dialogue: scene('ring', 'ring_spare', 'ring_signal'),
     }),
     step('restore', {
@@ -164,7 +167,7 @@ const perSite: Record<string, EventChoice[]> = {
       dialogue: scene('restore', 'restore_yard', 'restore_road', 'restore_plaza', ['restore_noah', withNoah], ['restore_solo', { not: withNoah }], 'restore_city', 'restore_class'),
       effects: [{ type: 'completeQuest', questId: 'main_survive_campus' }],
     }),
-    step('training', { requires: [has('campus_restored')], minutes: 15, mana: 8, practice: 'tower', effects: [grant('pure_crystal')] }),
+    step('training', { requires: [has('campus_restored')], minutes: 15, mana: 8, spellId: 'channel', practice: 'tower', effects: [grant('pure_crystal')] }),
   ],
 };
 
@@ -174,7 +177,7 @@ export function campusStoryChoices(nodeId: string): EventChoice[] {
   const choices = [...(perSite[nodeId] ?? [])];
   if (exposed.has(nodeId)) choices.push(step('ward', {
     requires: [has('spell_radiant_ward'), missing('campus_restored'), { not: { hasFlag: 'campus_ward_site', equals: nodeId } }],
-    minutes: 1, mana: 4, effects: [{ type: 'setFlag', key: 'campus_ward_site', value: nodeId }],
+    minutes: 1, mana: 4, spellId: 'radiant_ward', effects: [{ type: 'setFlag', key: 'campus_ward_site', value: nodeId }],
   }));
   return choices;
 }

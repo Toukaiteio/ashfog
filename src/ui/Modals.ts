@@ -377,7 +377,8 @@ export function openSettingsModal(
             b.dataset.settingKey = key;
             b.dataset.settingVal = val;
             b.addEventListener('click', () => {
-              settings.update({ [key]: val } as Partial<GameSettings>);
+              const value = key === 'motion' || key === 'sound' ? val === 'true' : val;
+              settings.update({ [key]: value } as Partial<GameSettings>);
               render();
             });
             seg.appendChild(b);

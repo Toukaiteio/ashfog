@@ -17,7 +17,6 @@ const item: ItemDef = {
   maxDurability: 100,
   stats: {
     corruptionGrowthModifier: -0.5,
-    corruptionImpactModifier: -0.8,
     manaRegenPerMinute: 0.5,
   },
   tags: [],

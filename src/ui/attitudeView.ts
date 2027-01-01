@@ -3,6 +3,14 @@ import { getAttitudeDisplayInfo, type AttitudeDisplayInfo } from '../core/relati
 import type { NpcRuntimeState } from '../core/npc/types';
 import { escapeHtml } from './Modals';
 import { ICONS } from './icons';
+import type { GameState } from '../core/types';
+
+export function renderPartnershipHtml(reg: ContentRegistry, state: GameState, npcId: string): string {
+  const bond = state.partnerships?.partners[npcId];
+  const status = bond ? (bond.exposed ? 'exposed' : 'hidden')
+    : state.partnerships?.betrayed.includes(npcId) ? 'betrayed' : null;
+  return status ? `<div class="partnership-status" data-partnership="${status}">${escapeHtml(reg.t(`romance.status.${status}`))}</div>` : '';
+}
 
 /** 扁平极简态度计量区：阶段标签 + 当前数值 + 细进度条 + 可触及未解锁上限时的 14px 锁头 */
 export function renderAttitudeMeterHtml(

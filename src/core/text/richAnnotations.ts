@@ -43,6 +43,8 @@ const EXTRA_HIGHLIGHTS: ReadonlyArray<readonly [string, EntityType, string?]> = 
 ];
 
 const dictCache = new WeakMap<ContentRegistry, { map: Map<string, HighlightSpec>; keys: string[] }>();
+// 亲属称呼会指向不同人物，不能把「诺亚的妈妈」自动连到主角的母亲。
+const COMMON_KINSHIP_NAMES = new Set(['妈妈', '爸爸', '母亲', '父亲']);
 
 function buildDictionary(reg: ContentRegistry): { map: Map<string, HighlightSpec>; keys: string[] } {
   const cached = dictCache.get(reg);
@@ -52,6 +54,7 @@ function buildDictionary(reg: ContentRegistry): { map: Map<string, HighlightSpec
   const add = (text: string, type: EntityType, entityId?: string) => {
     const key = text.trim();
     if (!key) return;
+    if (type === 'npc' && COMMON_KINSHIP_NAMES.has(key)) return;
     const existing = map.get(key);
     if (existing) {
       // 已有条目缺少词条关联时，用更具体的带词条 ID 规格补全

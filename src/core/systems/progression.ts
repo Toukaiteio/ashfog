@@ -1,6 +1,8 @@
+import { corruptionSymptoms } from '../corruptionRules';
 import type { GameState } from '../types';
 import { roundTo } from '../numeric';
 import { getPartyManaCostMultiplier } from '../party';
+import { spellMasteryDiscount } from './spellMastery';
 
 export const ATTRIBUTES = ['body', 'magic', 'focus', 'dexterity'] as const;
 export type AttributeId = typeof ATTRIBUTES[number];
@@ -79,17 +81,17 @@ export function dexterityDiscount(state: GameState): number {
 
 export function dexterityMinutes(state: GameState, minutes: number): number {
   if (minutes <= 0) return 0;
-  return Math.max(1, Math.round(minutes * (100 - dexterityDiscount(state)) / 100));
+  return Math.max(1, Math.round(minutes * (100 - dexterityDiscount(state)) / 100 * corruptionSymptoms(state).effortMultiplier));
 }
 
 /** 传给 modifyStat 的扣魔基数。队伍倍率由 EffectDispatcher 负责且只乘一次。 */
-export function spellMpCost(state: GameState, base: number): number {
+export function spellMpCost(state: GameState, base: number, spellId?: string): number {
   if (base <= 0) return 0;
   const trait = state.playerTraits?.includes('mana_focus') || state.player.flags.trait_mana_focus;
-  return Math.max(2, base - (trait ? 2 : 0) - attribute(state, 'focus'));
+  return roundTo(Math.max(2, base - (trait ? 2 : 0) - attribute(state, 'focus')) * (1 - spellMasteryDiscount(state, spellId)) * corruptionSymptoms(state).effortMultiplier, 4);
 }
 
 /** 预览和施法门槛使用实际净消耗，不把它再次传给 modifyStat。 */
-export function payableSpellMp(state: GameState, base: number): number {
-  return roundTo(spellMpCost(state, base) * getPartyManaCostMultiplier(state), 4);
+export function payableSpellMp(state: GameState, base: number, spellId?: string): number {
+  return roundTo(spellMpCost(state, base, spellId) * getPartyManaCostMultiplier(state), 4);
 }

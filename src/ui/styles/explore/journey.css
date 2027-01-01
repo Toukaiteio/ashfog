@@ -1,0 +1,29 @@
+.journey-view { margin: 12px 0 16px; }
+.journey-options { display: flex; gap: 10px 18px; flex-wrap: wrap; align-items: center; color: #929da5; font-size: 12px; }
+.journey-options label { display: flex; gap: 6px; align-items: center; }
+.journey-options select { border: 0; border-bottom: 1px solid #354148; background: #171d21; color: #c4cdd1; padding: 5px; font: inherit; }
+.journey-status { margin-top: 12px; padding: 13px 0; border-top: 1px solid #354148; }
+.journey-heading { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; color: #d5dedf; font-size: 13px; }
+.journey-heading > span, .journey-status p { color: #9ca9ae; font-size: 12px; line-height: 1.7; }
+.journey-status .journey-warning { color: #d2ab86; }
+.journey-controls { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.journey-controls button { border: 0; background: #263238; color: #d9e2e4; padding: 9px 13px; font: inherit; font-size: 12px; cursor: pointer; }
+.journey-controls button:hover { background: #354950; }
+.journey-progress { isolation: isolate; position: relative; overflow: hidden; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 6px 14px; width: 100%; margin-top: 12px; border: 1px solid #385054; background: #1e2a2e; color: #d7e5e5; padding: 12px 14px; font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.journey-progress-meta { color: #a6bbbe; font-size: 11px; }
+.journey-fill { position: absolute; inset: 0; z-index: -1; background: #385b60; transform-origin: left; animation: journey-progress var(--journey-duration, 1200ms) linear both; }
+.journey-progress.is-waiting .journey-fill { animation-play-state: paused; }
+.choice-action-fill { position: absolute; inset: 0; z-index: 1; background: #385b60; transform-origin: left; animation: journey-progress var(--action-duration, 1200ms) linear both; pointer-events: none; }
+.choice-row.is-working { flex-wrap: wrap; border-color: #668d91; }
+.choice-row.is-working .choice-sweep { visibility: hidden; }
+.choice-row.is-working .choice-label, .choice-row.is-working .choice-meta, .choice-row.is-working .choice-npc { color: #dce6e6; }
+.choice-action-hint { position: relative; z-index: 2; flex: 0 0 100%; color: #b7cccc; font-size: 11px; padding-left: 30px; }
+@keyframes journey-progress { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+.road-terrain { pointer-events: none; }
+.road-terrain .road-river { fill: none; stroke: #284047; stroke-width: 38; opacity: .6; }
+.road-terrain .road-river-bank { fill: none; stroke: #466167; stroke-width: 2; opacity: .45; }
+.road-terrain .road-building { fill: #222c30; fill-opacity: .5; stroke: #536265; stroke-width: 2; stroke-dasharray: 8 5; opacity: .65; }
+.road-terrain .road-wall { fill: none; stroke: #71665d; stroke-width: 6; opacity: .65; }
+.road-terrain text { fill: #7e9196; opacity: .6; font-size: 22px; letter-spacing: 4px; }
+html[data-motion='off'] .journey-fill, html[data-motion='off'] .choice-action-fill { animation-timing-function: steps(4); }
+@media (prefers-reduced-motion: reduce) { .journey-fill, .choice-action-fill { animation-timing-function: steps(4); } }

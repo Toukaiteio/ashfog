@@ -2,8 +2,14 @@ import type { ContentRegistry } from '../core/Registry';
 import type { Condition, Effect } from '../core/types';
 import { richTextToPlain } from '../core/text/richTextParser';
 import { CRAFT_RECIPES } from '../core/systems/config';
+import { ARCHETYPE_SPELLS, canonicalSpellId } from '../core/systems/config';
 import { CAMPUS_WORKS } from '../core/systems/campus';
-import { STORY_MAP_LANDMARKS, WORLD_MAP_NODES } from './exploreMaps/worldGraph';
+import { FESTIVALS, FESTIVAL_DATE_NPCS, FESTIVAL_INVITE_NODES, FESTIVAL_LOCATION_GATES } from '../core/systems/festivals';
+import { STORY_MAP_TEXT_CUES, WORLD_MAP_NODES } from './exploreMaps/worldGraph';
+import { REGIONAL_ENCOUNTERS } from './encounters/definitions';
+import { ROAD_SITES } from './roads/definitions';
+import { SHOPS } from './economy/shops';
+import { ConditionSchema, EffectSchema } from '../core/schemas';
 
 /**
  * 内容引用完整性检查：在启动/自检阶段一次性捕获“引用了不存在的 ID 或漏写 i18n key”的错误，
@@ -15,6 +21,31 @@ export function validateContentIntegrity(reg: ContentRegistry, locale = 'zh-CN')
     const value = reg.i18n.get(locale, key);
     return typeof value === 'string' && value.length > 0;
   };
+
+  for (const site of ROAD_SITES) {
+    if (!reg.nodes.has(site.id)) errors.push(`道路引用未知地点 ${site.id}`);
+    if (site.guardian && !reg.enemies.has(site.guardian)) errors.push(`道路引用未知魔物 ${site.guardian}`);
+    if (!WORLD_MAP_NODES.some(n => n.nodeId === site.id)) errors.push(`道路缺少地图节点 ${site.id}`);
+    for (const key of [`ai_roads.place.${site.id}`, `ai_roads.node.${site.id}`, `ai_roads.sign.${site.id}`]) {
+      if (!hasKey(key)) errors.push(`道路缺少文案 ${key}`);
+    }
+  }
+
+  // 节日正文由运行时按节日与人物组合，需显式校验这些动态文案。
+  const festivalKeys = ['festival.today', 'festival.date_end.friend', 'festival.date_end.partner'];
+  for (const f of FESTIVALS) {
+    festivalKeys.push(...['name', 'desc', 'celebrate'].map(key => `festival.${f.id}.${key}`));
+    if (f.dateMinutes) festivalKeys.push(`festival.${f.id}.date_open`, ...FESTIVAL_DATE_NPCS.map(id => `festival.${f.id}.${id}`));
+  }
+  for (const id of FESTIVAL_INVITE_NODES) {
+    festivalKeys.push(`festival.place.${id}`);
+    if (!reg.nodes.has(id)) errors.push(`节日引用未知活动地点 ${id}`);
+  }
+  for (const key of festivalKeys) if (!hasKey(key)) errors.push(`节日缺少文案 ${key}`);
+  for (const id of Object.keys(FESTIVAL_LOCATION_GATES)) {
+    if (!reg.nodes.has(id)) errors.push(`节日景象引用未知地点 ${id}`);
+    for (const f of FESTIVALS) if (!hasKey(`festival_places.${f.id}.${id}`)) errors.push(`节日景象缺少文案 festival_places.${f.id}.${id}`);
+  }
 
   for (const scene of reg.cgScenes.all()) {
     const keys = [scene.titleKey, scene.subtitleKey, scene.altKey];
@@ -39,10 +70,16 @@ export function validateContentIntegrity(reg: ContentRegistry, locale = 'zh-CN')
     if ('npcAffection' in cond && !reg.npcs.has(cond.npcAffection)) errors.push(`${where} 条件引用未知 NPC ${cond.npcAffection}`);
     if ('npcAttitude' in cond && !reg.npcs.has(cond.npcAttitude)) errors.push(`${where} 条件引用未知 NPC ${cond.npcAttitude}`);
     if ('npcRomanceable' in cond && !reg.npcs.has(cond.npcRomanceable)) errors.push(`${where} 条件引用未知 NPC ${cond.npcRomanceable}`);
+    if ('npcMet' in cond && !reg.npcs.has(cond.npcMet)) errors.push(`${where} 条件引用未知 NPC ${cond.npcMet}`);
+    if ('festivalActivity' in cond && cond.festivalActivity.npcId && !reg.npcs.has(cond.festivalActivity.npcId)) errors.push(`${where} 节日条件引用未知 NPC ${cond.festivalActivity.npcId}`);
+    if ('regionalEncounter' in cond && !REGIONAL_ENCOUNTERS.some(e => e.id === cond.regionalEncounter.id)) errors.push(`${where} 引用未知地区偶遇 ${cond.regionalEncounter.id}`);
+    if ('canBeginPartnership' in cond && !reg.npcs.has(cond.canBeginPartnership)) errors.push(`${where} 条件引用未知 NPC ${cond.canBeginPartnership}`);
+    if ('partner' in cond && !reg.npcs.has(cond.partner)) errors.push(`${where} 条件引用未知 NPC ${cond.partner}`);
     if ('npcStatus' in cond && !reg.npcs.has(cond.npcStatus)) errors.push(`${where} 条件引用未知 NPC ${cond.npcStatus}`);
+    if ('npcAtLocation' in cond && !reg.npcs.has(cond.npcAtLocation)) errors.push(`${where} 条件引用未知 NPC ${cond.npcAtLocation}`);
     if ('npcRemoved' in cond && !reg.npcs.has(cond.npcRemoved)) errors.push(`${where} 条件引用未知 NPC ${cond.npcRemoved}`);
     if ('isCompanion' in cond && !reg.npcs.has(cond.isCompanion)) errors.push(`${where} 条件引用未知 NPC ${cond.isCompanion}`);
-    if ('knowsSpell' in cond && !['glimmer_bolt', 'glimmer_scout'].includes(cond.knowsSpell)) errors.push(`${where} 条件引用未知法术 ${cond.knowsSpell}`);
+    if ('knowsSpell' in cond && !ARCHETYPE_SPELLS.some(spell => spell.id === canonicalSpellId(cond.knowsSpell))) errors.push(`${where} 条件引用未知法术 ${cond.knowsSpell}`);
     if ('questStatus' in cond && !reg.quests.has(cond.questStatus.questId)) errors.push(`${where} 条件引用未注册任务 ${cond.questStatus.questId}`);
   };
 
@@ -55,6 +92,19 @@ export function validateContentIntegrity(reg: ContentRegistry, locale = 'zh-CN')
     if (keys.length === 0) errors.push(`${where} 日志缺少文案`);
     for (const key of keys) if (!hasKey(key)) errors.push(`${where} 日志缺少文案 ${key}`);
   };
+
+  for (const shop of SHOPS) {
+    if (!reg.nodes.has(shop.nodeId)) errors.push(`商店引用未知地点 ${shop.nodeId}`);
+    if (!hasKey(shop.titleKey)) errors.push(`商店缺少文案 ${shop.titleKey}`);
+    checkCond(shop.condition, `商店 ${shop.id}`);
+    const ids = new Set<string>();
+    for (const offer of shop.offers) {
+      if (!reg.items.has(offer.itemId)) errors.push(`商品引用未知道具 ${offer.itemId}`);
+      if (!Number.isSafeInteger(offer.price) || offer.price <= 0) errors.push(`商品价格无效 ${shop.id}.${offer.id}`);
+      if (ids.has(offer.id)) errors.push(`商品 ID 重复 ${shop.id}.${offer.id}`);
+      ids.add(offer.id);
+    }
+  }
 
   for (const s of reg.stats.all()) {
     if (!hasKey(s.nameKey)) errors.push(`属性 ${s.id} 缺少文案 ${s.nameKey}`);
@@ -110,6 +160,9 @@ export function validateContentIntegrity(reg: ContentRegistry, locale = 'zh-CN')
   }
 
   const checkEffect = (eff: Effect, where: string): void => {
+    if (eff.type === 'roadActivity' && !ROAD_SITES.some(site => site.id === eff.siteId)) errors.push(`${where} 引用未知道路地点 ${eff.siteId}`);
+    if (eff.type === 'startFestivalActivity' && eff.kind === 'date'
+      && (!eff.npcId || !(FESTIVAL_DATE_NPCS as readonly string[]).includes(eff.npcId))) errors.push(`${where} 节日约会缺少有效角色`);
     checkCg(eff, where);
     if (eff.type === 'modifyStat' && !reg.stats.has(eff.target)) {
       errors.push(`${where} 效果引用未知属性 ${eff.target}`);
@@ -153,6 +206,8 @@ export function validateContentIntegrity(reg: ContentRegistry, locale = 'zh-CN')
     if (
       (eff.type === 'modifyNpcAffection' ||
         eff.type === 'modifyNpcAttitude' ||
+        eff.type === 'beginPartnership' ||
+        eff.type === 'exposePartnership' ||
         eff.type === 'unlockNpcCap' ||
         eff.type === 'setNpcMet' ||
         eff.type === 'setNpcStatus' ||
@@ -186,6 +241,31 @@ export function validateContentIntegrity(reg: ContentRegistry, locale = 'zh-CN')
     }
   };
 
+  const encounterIds = new Set<string>();
+  for (const encounter of REGIONAL_ENCOUNTERS) {
+    if (encounterIds.has(encounter.id)) errors.push(`地区偶遇 ID 重复 ${encounter.id}`);
+    encounterIds.add(encounter.id);
+    for (const nodeId of encounter.nodes) if (!reg.nodes.has(nodeId)) errors.push(`地区偶遇 ${encounter.id} 引用未知地点 ${nodeId}`);
+    for (const field of ['title', 'action', 'intro', ...encounter.options.flatMap(o => [`${o.id}.label`, `${o.id}.result`])]) {
+      const key = `ai_encounters.${encounter.id}.${field}`;
+      if (!hasKey(key)) errors.push(`地区偶遇缺少文案 ${key}`);
+    }
+    if (encounter.condition) {
+      ConditionSchema.parse(encounter.condition);
+      checkCond(encounter.condition, `地区偶遇 ${encounter.id}`);
+    }
+    if (encounter.npcId && !reg.npcs.has(encounter.npcId)) errors.push(`地区偶遇 ${encounter.id} 引用未知 NPC ${encounter.npcId}`);
+    const follow = encounter.follows && REGIONAL_ENCOUNTERS.find(e => e.id === encounter.follows!.id);
+    if (encounter.follows && !follow?.options.some(o => o.id === encounter.follows!.optionId)) errors.push(`地区偶遇 ${encounter.id} 引用未知后续条件`);
+    if (!encounter.options.some(o => o.id === 'leave' && o.minutes === 0 && !o.costs?.length)) errors.push(`地区偶遇 ${encounter.id} 缺少免费离开选项`);
+    for (const option of encounter.options) {
+      if (option.condition) { ConditionSchema.parse(option.condition); checkCond(option.condition, encounter.id); }
+      for (const effect of [...(option.costs ?? []), ...(option.rewards ?? [])]) {
+        EffectSchema.parse(effect); checkEffect(effect, `地区偶遇 ${encounter.id}.${option.id}`);
+      }
+    }
+  }
+
   if (!reg.nodes.has(reg.startNodeId)) errors.push(`起始节点不存在：${reg.startNodeId}`);
 
   const mapIds = new Set(WORLD_MAP_NODES.map((point) => point.id));
@@ -200,13 +280,19 @@ export function validateContentIntegrity(reg: ContentRegistry, locale = 'zh-CN')
       errors.push(`校园修复 ${mapId} 缺少设置 ${flag} 的行动`);
     }
   }
-  for (const [key, marker] of STORY_MAP_LANDMARKS) {
-    if (!hasKey(key) || !hasKey(marker.labelKey)) errors.push(`剧情地图标注缺少文案 ${key} / ${marker.labelKey}`);
-    if (!mapIds.has(marker.nodeId)) errors.push(`剧情地图标注 ${key} 引用未知地点 ${marker.nodeId}`);
+  for (const [key, cue] of STORY_MAP_TEXT_CUES) {
+    if (!hasKey(key)) errors.push(`剧情地图触发缺少文案 ${key}`);
+    else if (!richTextToPlain(reg.t(key)).includes(cue.afterText)) errors.push(`剧情地图触发文字不在正文 ${key} 中`);
+    if (!mapIds.has(cue.nodeId)) errors.push(`剧情地图触发 ${key} 引用未知地点 ${cue.nodeId}`);
+    if (cue.landmark) {
+      if (!hasKey(cue.landmark.labelKey)) errors.push(`剧情地图标注缺少文案 ${cue.landmark.labelKey}`);
+      if (cue.landmark.nodeId !== cue.nodeId) errors.push(`剧情地图标注 ${key} 与镜头目标不一致`);
+    }
   }
 
   for (const node of reg.nodes.all()) {
     if (!hasKey(node.titleKey)) errors.push(`节点 ${node.id} 缺少标题 ${node.titleKey}`);
+    if (node.mapScene && !hasKey(node.mapScene.titleKey)) errors.push(`节点 ${node.id} 地图替代场景缺少文案 ${node.mapScene.titleKey}`);
     if (node.world) {
       const w = node.world;
       if (!hasKey(w.locationKey)) errors.push(`节点 ${node.id} 缺少地点名 ${w.locationKey}`);
@@ -255,6 +341,15 @@ export function validateContentIntegrity(reg: ContentRegistry, locale = 'zh-CN')
       }
     }
     node.onEnterEffects?.forEach((e) => checkEffect(e, `${node.id}.onEnter`));
+    const textEffectIds = new Set<string>();
+    for (const cue of node.textEffects ?? []) {
+      if (textEffectIds.has(cue.id)) errors.push(`节点 ${node.id} 正文效果 ID 重复 ${cue.id}`);
+      textEffectIds.add(cue.id);
+      if (!node.textKeys.includes(cue.textKey) || !hasKey(cue.textKey) || !richTextToPlain(reg.t(cue.textKey)).includes(cue.afterText)) {
+        errors.push(`节点 ${node.id} 正文效果触发文字无效 ${cue.id}`);
+      }
+      cue.effects.forEach(e => checkEffect(e, `${node.id}.textEffects.${cue.id}`));
+    }
     if (node.guidanceKey && !hasKey(node.guidanceKey)) errors.push(`节点 ${node.id} 缺少引导提示文案 ${node.guidanceKey}`);
     if (node.guidanceMobileKey && !hasKey(node.guidanceMobileKey)) errors.push(`节点 ${node.id} 缺少移动端引导提示文案 ${node.guidanceMobileKey}`);
     if (node.naming) {
@@ -264,11 +359,16 @@ export function validateContentIntegrity(reg: ContentRegistry, locale = 'zh-CN')
     }
     const choiceIds = new Set<string>();
     for (const c of node.choices) {
+      for (const npcId of [...(c.npcId ? [c.npcId] : []), ...(c.npcIds ?? [])]) {
+        if (!reg.npcs.has(npcId)) errors.push(`节点 ${node.id} 选项 ${c.id} 引用未知 NPC ${npcId}`);
+      }
       if (choiceIds.has(c.id)) errors.push(`节点 ${node.id} 存在重复选项 id ${c.id}`);
       choiceIds.add(c.id);
       if (!hasKey(c.labelKey)) errors.push(`节点 ${node.id} 选项缺少文案 ${c.labelKey}`);
+      if (c.spellId && !ARCHETYPE_SPELLS.some(spell => spell.id === canonicalSpellId(c.spellId!))) errors.push(`节点 ${node.id} 选项引用未知法术 ${c.spellId}`);
       if (c.warningKey && !hasKey(c.warningKey)) errors.push(`节点 ${node.id} 选项缺少警告文案 ${c.warningKey}`);
       if (c.condition) checkCond(c.condition, `${node.id}.${c.id}`);
+      if (c.visibleWhen) checkCond(c.visibleWhen, `${node.id}.${c.id}.visibleWhen`);
       if (c.mapAction) {
         if (!mapIds.has(c.mapAction.nodeId)) errors.push(`选项 ${c.id} 引用未知地图地点 ${c.mapAction.nodeId}`);
         if (!hasKey(c.mapAction.labelKey)) errors.push(`选项 ${c.id} 缺少地图文案 ${c.mapAction.labelKey}`);
@@ -311,6 +411,12 @@ export function validateContentIntegrity(reg: ContentRegistry, locale = 'zh-CN')
     if (!hasKey(q.titleKey)) errors.push(`任务 ${q.id} 缺少标题文案 ${q.titleKey}`);
     if (!hasKey(q.descriptionKey)) errors.push(`任务 ${q.id} 缺少描述文案 ${q.descriptionKey}`);
     if (q.giverNpcId && !reg.npcs.has(q.giverNpcId)) errors.push(`任务 ${q.id} 发布者 NPC 不存在 ${q.giverNpcId}`);
+    const stageIds = new Set<string>();
+    for (const stage of q.stages ?? []) {
+      if (!hasKey(stage.titleKey)) errors.push(`任务 ${q.id} 阶段缺少文案 ${stage.titleKey}`);
+      if (stageIds.has(stage.id)) errors.push(`任务 ${q.id} 阶段 ID 重复 ${stage.id}`);
+      stageIds.add(stage.id);
+    }
   }
 
   for (const obj of reg.timedObjectives.all()) {

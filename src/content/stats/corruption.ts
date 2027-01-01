@@ -7,7 +7,7 @@ const stat: StatDef = {
   descKey: 'stat.corruption.desc',
   min: 0,
   max: 100,
-  initial: 12,
+  initial: 0,
   polarity: 'negative',
   tone: 'danger',
   icon: 'skull',

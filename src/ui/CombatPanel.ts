@@ -6,6 +6,8 @@ import type { Command } from '../core/types';
 import { combatPlaybackStatus, combatSummaryHtml, type CombatPlayback } from './CombatPlayback';
 import { ICONS } from './icons';
 import { escapeHtml } from './Modals';
+import { ARCHETYPE_SPELLS } from '../core/systems/config';
+import { isEquippedBroken } from '../core/equipment';
 
 /** 意图框色调：攻击/蓄力暗锈红、逼近暖沙、失衡暗灰 */
 const INTENT_ICON: Record<CombatIntent['kind'], keyof typeof ICONS> = {
@@ -80,7 +82,7 @@ export class CombatPanel {
           <button type="button" class="combat-card is-attack" data-combat-action="attack">
             <span class="combat-card-title"></span><span class="combat-card-effect"></span><span class="combat-card-tag"></span>
           </button>
-          ${[0, 1].map((index) => `
+          ${ARCHETYPE_SPELLS.filter(spell => spell.kind === 'active').map((_, index) => `
             <button type="button" class="combat-card is-spell" data-combat-action="spell" data-spell-index="${index}" hidden>
               <span class="combat-card-title"></span><span class="combat-card-effect"></span><span class="combat-card-tag"></span>
             </button>`).join('')}
@@ -318,7 +320,7 @@ export class CombatPanel {
     const supportReady = noahCompanion && c.noahSupportCooldown === 0;
     if (!supportReady && this.subMenu === 'support') this.subMenu = 'none';
     const coverVisible = noahCompanion && actionState.intent?.kind === 'charge';
-    const coatBroken = Boolean(s.equipment?.outerwear && s.equipment.outerwear.durability <= 25);
+    const coatBroken = Boolean(s.equipment?.outerwear && isEquippedBroken(s.equipment.outerwear));
     this.root.querySelector<HTMLElement>('.combat-cards')!.dataset.spells = String(spells.length);
 
     this.root.setAttribute('aria-busy', String(busy));

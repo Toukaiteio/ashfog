@@ -8,6 +8,8 @@ import { roundTo } from './numeric';
 import { DEFAULT_PLAYER_NAME, normalizePlayerName } from './defaults';
 import { ensureNpcRuntime, isNpcPermanentlyRemoved, refreshNpcRelationship } from './npc/state';
 import { DEFAULT_WAKE_MINUTES, getForcedDressMorningWakeMinutes } from './npc/schedule';
+import { practiceSpell } from './systems/spellMastery';
+import { canonicalSpellId } from './systems/config';
 import { AILIN_CARE_PROGRESS_FLAG, AILIN_CARE_TARGET, AILIN_READY_TO_WAKE_FLAG } from './systems/ailinCare';
 import { addItemWithRouting } from './itemRouting';
 import {
@@ -22,7 +24,6 @@ import {
   type AttitudeChangeResult,
   type UnlockCapResult,
 } from './relationship/AttitudeSystem';
-import { getTideInfo, isOutdoorNode } from './exploration/tide';
 import {
   NOAH_BAG_ITEM_ID,
   NOAH_BAG_STARTER_LOOT,
@@ -34,6 +35,11 @@ import { aggregateStacks, getEffectiveStorageSlots, storagePositionsFromSlots } 
 import { transferPartyPocketToStorage } from './partyPockets';
 import { CRAFT_RECIPES } from './systems/config';
 import { getPartyManaCostMultiplier, getPartySurvivalCostMultiplier } from './party';
+import { beginPartnership, exposePartnership } from './relationship/PartnershipSystem';
+import { academicSessionReason, completeAcademicSession } from './systems/academics';
+import { FESTIVALS, festivalActivityReason, prepareFestivalActivity, completeFestivalActivity } from './systems/festivals';
+import { handleRegionalEncounter } from './systems/regionalEncounters';
+import { ensureWallet, STARTING_KRONER } from './economy';
 
 export const MAX_LOG_ENTRIES = 300;
 
@@ -58,21 +64,15 @@ export interface EffectRuntime {
   reg: ContentRegistry;
   rng: RNG;
   appendLog(key: string, style: LogStyle, params?: Record<string, string | number>, beatStart?: boolean): LogEntry;
-  /** 野外单卡事件流钩子（GameEngine 注入，可选） */
-  deckHooks?: {
-    onEnterRegion?(regionId: string): void;
-    onLeaveRegion?(regionId: string): void;
-    onEnterNode?(nodeId: string, prevNodeId: string): void;
-    onLeaveNode?(nodeId: string, nextNodeId: string): void;
-  };
+  /** 地点进入钩子：处理搜救、日程和阅读衔接。 */
+  locationHooks?: { onEnterNode?(nodeId: string, prevNodeId: string): void };
 }
 
 export interface SimulationHooks {
-  afterTimeElapsed?(minutes: number, finishesAction: boolean): void;
+  afterTimeElapsed?(minutes: number, finishesAction: boolean, exposure?: import('./types').TimeExposureContext): void;
   afterItemUsed?(): void;
   onEnterComa?(npcId: string): void;
   startCombat?(enemyId: string, initialDamage?: number, opts?: { distance?: 'far' | 'close'; poisePenalty?: number }): void;
-  exploreOutskirts?(): void;
   modifyLampFuel?(hours: number): void;
   modifyNoahCorruption?(delta: number, set?: number): void;
   onDayAdvance?(days: number): void;
@@ -83,12 +83,10 @@ export interface SimulationHooks {
  * 每个 effect.type 对应一个处理器，支持外部通过 registerHandler 扩展新的效果类型，
  * 无需修改 switch 分支或 UI。
  */
-const WILD_DECK_REGIONS: ReadonlySet<string> = new Set(['dorm_outskirts', 'campus_shop', 'teaching_corridor']);
 
 export class EffectDispatcher {
   private handlers = new Map<string, EffectHandler>();
-  /** 野外单卡事件流钩子（由 GameEngine 在构造后注入） */
-  deckHooks?: EffectRuntime['deckHooks'];
+  locationHooks?: EffectRuntime['locationHooks'];
   /** 防止 useItem 效果递归触发自身 */
   private readonly activeItemUses = new Set<string>();
   /** 外部注入的世界模拟钩子（续航/诺亚污染/战斗启动） */
@@ -103,8 +101,8 @@ export class EffectDispatcher {
   }
 
   dispatch(effects: readonly Effect[]): void {
-    // 构造后注入的 deckHooks 合入 runtime 传给处理器
-    const rt = { ...this.runtime, deckHooks: this.deckHooks ?? this.runtime.deckHooks } as EffectRuntime;
+    // 构造后注入的地点钩子 合入 runtime 传给处理器
+    const rt = { ...this.runtime, locationHooks: this.locationHooks ?? this.runtime.locationHooks } as EffectRuntime;
     for (const effect of effects) {
       const handler = this.handlers.get(effect.type);
       if (!handler) throw new Error(`[EffectDispatcher] 未注册的效果类型: ${(effect as Effect).type}`);
@@ -117,6 +115,67 @@ export class EffectDispatcher {
   }
 
   private registerBuiltins(): void {
+    this.registerHandler('revealWallet', (_raw, rt) => {
+      rt.store.mutate(s => { ensureWallet(s).revealed = true; });
+    });
+    this.registerHandler('modifyMoney', (raw, rt) => {
+      const { delta } = raw as Extract<Effect, { type: 'modifyMoney' }>;
+      const balance = (rt.store.getState().wallet?.balance ?? STARTING_KRONER) + delta;
+      if (!Number.isSafeInteger(balance) || balance < 0) throw new Error('克朗余额不足或金额无效');
+      rt.store.mutate(s => { ensureWallet(s).balance = balance; });
+    });
+    this.registerHandler('regionalEncounter', (raw, rt) => {
+      handleRegionalEncounter(rt, raw as Extract<Effect, { type: 'regionalEncounter' }>, effects => this.dispatch(effects));
+    });
+    this.registerHandler('startFestivalActivity', (raw, rt) => {
+      const e = raw as Extract<Effect, { type: 'startFestivalActivity' }>;
+      if (festivalActivityReason(rt.store.getState(), rt.reg, e)) return;
+      let wasPartner = false;
+      rt.store.mutate(s => { wasPartner = prepareFestivalActivity(s, e).wasPartner; });
+      const f = FESTIVALS.find(f => f.id === e.festivalId)!;
+      const placeKey = `festival.place.${rt.store.getState().locationId}`;
+      const params = { place: rt.reg.t(placeKey), name: e.npcId ? rt.reg.npcs.get(e.npcId).name : '' };
+      // 先记开始日；跨午夜后仍由同一段正文完成原日期的活动。
+      this.dispatchOne({ type: 'advanceTime', minutes: e.kind === 'date' ? f.dateMinutes : 30 });
+      this.dispatchOne({ type: 'emitLog', clearBefore: true, params, keys: e.kind === 'date'
+        ? [`festival.${f.id}.date_open`, `festival.${f.id}.${e.npcId}`, `festival.date_end.${wasPartner ? 'partner' : 'friend'}`]
+        : [`festival.${f.id}.celebrate`] });
+    });
+    this.registerHandler('finishFestivalActivity', (_raw, rt) => {
+      let completed: ReturnType<typeof completeFestivalActivity> = null;
+      rt.store.mutate(s => { completed = completeFestivalActivity(s); });
+      const p = completed as ReturnType<typeof completeFestivalActivity>;
+      if (!p) return;
+      if (p.kind === 'date' && p.npcId) {
+        this.dispatchOne({ type: 'modifyNpcAttitude', npcId: p.npcId, delta: 5, source: 'festival_date' });
+      } else {
+        this.dispatch([{ type: 'modifyStat', target: 'hunger', delta: 12 }, { type: 'modifyStat', target: 'thirst', delta: 8 }]);
+      }
+    });
+    this.registerHandler('academicSession', (raw, rt) => {
+      const e = raw as Extract<Effect, { type: 'academicSession' }>;
+      if (academicSessionReason(rt.store.getState(), rt.reg, e.courseId, e.mode)) return;
+      rt.store.mutate(s => { completeAcademicSession(s, e.courseId, e.mode); });
+      this.dispatchOne({ type: 'advanceTime', minutes: e.mode === 'exam' ? 30 : 45 });
+      this.dispatchOne({ type: 'emitLog', key: `academy.${e.courseId}.${e.mode}`, clearBefore: true });
+      if (e.mode === 'exam' && e.courseId === 'fieldcare') this.dispatch([
+        { type: 'addItem', itemId: 'bandage', count: 2 }, { type: 'addItem', itemId: 'fog_cure', count: 1 },
+      ]);
+    });
+    this.registerHandler('beginPartnership', (raw, rt) => {
+      const e = raw as Extract<Effect, { type: 'beginPartnership' }>;
+      let begun = false;
+      rt.store.mutate(s => { begun = beginPartnership(s, rt.reg, e.npcId); });
+      if (begun) rt.appendLog('romance.established', 'safe', { name: rt.reg.npcs.get(e.npcId).name });
+    });
+    this.registerHandler('exposePartnership', (raw, rt) => {
+      const e = raw as Extract<Effect, { type: 'exposePartnership' }>;
+      if (!rt.store.getState().partnerships?.partners[e.npcId]) return;
+      let involved: string[] = [];
+      rt.store.mutate(s => { involved = exposePartnership(s, e.npcId); });
+      rt.appendLog(involved.length ? 'romance.scandal' : 'romance.exposed', involved.length ? 'danger' : 'system',
+        { name: rt.reg.npcs.get(e.npcId).name, names: involved.map(id => rt.reg.npcs.get(id).name).join('、') });
+    });
     this.registerHandler('modifyStat', (raw, rt) => {
       const e = raw as Extract<Effect, { type: 'modifyStat' }>;
       const def: StatDef | undefined = rt.reg.stats.tryGet(e.target);
@@ -126,10 +185,7 @@ export class EffectDispatcher {
       if (e.variance && e.variance > 0) variance = rt.rng.int(-e.variance, e.variance);
 
       const stateNow = rt.store.getState();
-      const tideMul = e.target === 'corruption' && (e.delta ?? 0) > 0 && isOutdoorNode(stateNow.locationId)
-        ? getTideInfo(stateNow.time).fogMultiplier
-        : 1;
-      const growthMul = e.target === 'corruption' && (e.delta ?? 0) > 0
+      const growthMul = e.target === 'corruption' && (e.delta ?? 0) > 0 && !e.corruptionSettled && stateNow.phase === 'world'
         ? getCorruptionGrowthMultiplier(rt.reg, stateNow)
         : 1;
       const partyCostMul = (e.delta ?? 0) < 0
@@ -139,20 +195,16 @@ export class EffectDispatcher {
             ? getPartySurvivalCostMultiplier(stateNow)
             : 1
         : 1;
-      const baseDelta = (e.delta ?? 0) * tideMul;
+      const baseDelta = e.delta ?? 0;
       const effectiveDelta = growthMul !== 1
         ? baseDelta * growthMul
         : partyCostMul !== 1
           ? baseDelta * partyCostMul
-          : tideMul !== 1
-            ? Math.round(baseDelta)
-            : baseDelta;
+          : baseDelta;
       const before = stateNow.stats[e.target] ?? 0;
       const value = (e.set ?? (before + effectiveDelta)) + variance;
       // 装备回魔和污染修正含小数，不能在每次短行动后取整丢失或放大加成。
-      const rounded = e.target === 'aether' || (e.target === 'corruption' && (growthMul !== 1 || !Number.isInteger(before)))
-        ? roundTo(value, 4)
-        : Math.round(value);
+      const rounded = ['aether', 'corruption', 'hp'].includes(e.target) ? roundTo(value, 8) : Math.round(value);
       rt.store.mutate((s) => {
         s.stats[e.target] = Math.max(min, Math.min(max, rounded));
       });
@@ -250,7 +302,7 @@ export class EffectDispatcher {
 
     this.registerHandler('advanceTime', (raw, rt) => {
       const e = raw as Extract<Effect, { type: 'advanceTime' }>;
-      this.moveClockTo(rt.store.getState().time + e.minutes);
+      this.moveClockTo(rt.store.getState().time + e.minutes, e.exposure);
     });
 
     this.registerHandler('setFlag', (raw, rt) => {
@@ -299,11 +351,8 @@ export class EffectDispatcher {
         s.objectiveKey = node.world?.objectives[0] ?? null;
       });
       // 先建立新地点的阅读区，再追加抵达剧情。搜救可能再次改道，不能让旧目的地清空它。
-      if (prev !== e.nodeId) rt.deckHooks?.onLeaveNode?.(prev, e.nodeId);
-      if (WILD_DECK_REGIONS.has(prev) && prev !== e.nodeId) rt.deckHooks?.onLeaveRegion?.(prev);
-      if (WILD_DECK_REGIONS.has(e.nodeId) && prev !== e.nodeId) rt.deckHooks?.onEnterRegion?.(e.nodeId);
       rt.bus.emit('NODE_ENTERED', { nodeId: e.nodeId, previousId: prev });
-      if (prev !== e.nodeId && rt.store.getState().locationId === e.nodeId) rt.deckHooks?.onEnterNode?.(e.nodeId, prev);
+      if (prev !== e.nodeId && rt.store.getState().locationId === e.nodeId) rt.locationHooks?.onEnterNode?.(e.nodeId, prev);
     });
 
     this.registerHandler('emitLog', (raw, rt) => {
@@ -617,7 +666,10 @@ export class EffectDispatcher {
       });
     });
 
-    this.registerHandler('sleepUntilMorning', (_raw, rt) => {
+    this.registerHandler('sleepUntilMorning', (raw, rt) => {
+      const e = raw as Extract<Effect, { type: 'sleepUntilMorning' }>;
+      // 当晚选定的亮度必须在时间结算前生效，不能沿用上一晚的恢复倍率。
+      rt.store.mutate(s => { s.vigilLight = e.vigilMode ?? s.vigilLight ?? 'dark'; });
       const state = rt.store.getState();
       const prev = state.time;
       const nextDayIndex = Math.floor(prev / 1440) + 1;
@@ -913,7 +965,14 @@ export class EffectDispatcher {
       rt.store.mutate((s) => {
         if (!s.learnedSpells) s.learnedSpells = [];
         if (!s.learnedSpells.includes(e.spellId)) s.learnedSpells.push(e.spellId);
+        const id = canonicalSpellId(e.spellId);
+        (s.spellMastery ??= {})[id] ??= id === 'micro_bolt' ? 60 : 0;
       });
+    });
+
+    this.registerHandler('practiceSpell', (raw, rt) => {
+      const e = raw as Extract<Effect, { type: 'practiceSpell' }>;
+      rt.store.mutate(s => practiceSpell(s, e.spellId));
     });
 
     this.registerHandler('updateRegionIntel', (raw, rt) => {
@@ -936,10 +995,6 @@ export class EffectDispatcher {
     this.registerHandler('startCombat', (raw) => {
       const e = raw as Extract<Effect, { type: 'startCombat' }>;
       this.simHooks.startCombat?.(e.enemyId, e.initialDamage);
-    });
-
-    this.registerHandler('exploreOutskirts', (_raw) => {
-      this.simHooks.exploreOutskirts?.();
     });
 
     this.registerHandler('blackout', (raw, rt) => {
@@ -967,7 +1022,7 @@ export class EffectDispatcher {
   }
 
   /** 睡眠、赶路和直接设定时刻统一在保底点分段结算，换装后的加成只影响余下时间。 */
-  private moveClockTo(target: number): void {
+  private moveClockTo(target: number, exposure?: import('./types').TimeExposureContext): void {
     const { store, bus, reg } = this.runtime;
     const start = store.getState().time;
     const stops = new Map<number, string[]>([[target, []]]);
@@ -989,7 +1044,7 @@ export class EffectDispatcher {
       if (at === target) bus.emit('TIME_ADVANCED', { delta: target - start, total: target });
       if (at > prev) {
         this.triggerDayAdvanceIfNeeded(prev, at);
-        this.simHooks.afterTimeElapsed?.(at - prev, at === target);
+        this.simHooks.afterTimeElapsed?.(at - prev, at === target, exposure);
       }
       for (const objectiveId of ids) {
         this.dispatchOne({ type: 'completeTimedObjective', objectiveId, by: 'guarantee' });

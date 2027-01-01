@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { createContentRegistry } from '../src/content';
 import {
-  CURRENT_SCHEMA_VERSION,
   GameEngine,
   MemoryStorageAdapter,
   SaveManager,
@@ -26,13 +25,12 @@ function makeEngine() {
 }
 
 describe('外部音效管理器（严禁合成、静默降级、静音持久化）', () => {
-  it('使用 7 个定稿 /audio/sfx/*.mp3 外部路径，代码无 AudioContext 合成，文件 404 / 播放拒绝时静默不抛错', () => {
+  it('使用现行 /audio/sfx/*.mp3 外部路径，代码无 AudioContext 合成，文件 404 / 播放拒绝时静默不抛错', () => {
     const src = readFileSync('src/core/audio/SoundManager.ts', 'utf-8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
     expect(src).not.toMatch(/AudioContext|Oscillator|createOscillator|createBufferSource|whiteNoise/i);
     expect(SFX_PATHS).toEqual({
       ui_hover: '/audio/sfx/ui_hover.mp3',
       ui_click: '/audio/sfx/ui_click.mp3',
-      card_reveal: '/audio/sfx/card_reveal.mp3',
       magic_cast: '/audio/sfx/magic_cast.mp3',
       item_pickup: '/audio/sfx/item_pickup.mp3',
       combat_hit: '/audio/sfx/combat_hit.mp3',
@@ -65,7 +63,6 @@ describe('外部音效管理器（严禁合成、静默降级、静音持久化�
 
     expect(() => {
       sm.play('ui_click');
-      sm.play('card_reveal');
       sm.play('magic_cast');
       sm.play('item_pickup');
       sm.play('combat_hit');
@@ -109,7 +106,7 @@ describe('统一几何线稿 SVG 图标注册表（src/ui/icons.ts）', () => {
   });
 });
 
-describe('昼夜时段与灰雾潮汐 + 地点卡片递进', () => {
+describe('昼夜时段与灰雾潮汐', () => {
   it('四个昼夜时段的区间边界、污染倍率与夜间室外敌方 +1 攻击', () => {
     expect(getTideInfo(6 * 60).nameKey).toBe('explore.tide.dawn');
     expect(getTideInfo(9 * 60 + 59).fogMultiplier).toBe(1.0);
@@ -124,26 +121,14 @@ describe('昼夜时段与灰雾潮汐 + 地点卡片递进', () => {
     expect(getTideInfo(5 * 60 + 59).phase).toBe('night');
   });
 
-  it('室外污染倍率生效（午间 0.5x / 夜间 1.2x），室内宿舍不受潮汐影响', () => {
+  it('直接接触污染不受昼夜减免，环境暴露交由时间模拟计算', () => {
     const { engine } = makeEngine();
-    engine.dispatch({ type: 'NEW_GAME', seed: 2 });
-    engine.store.mutate((s) => {
-      s.locationId = 'dorm_outskirts';
-      s.phase = 'world';
-      s.stats.corruption = 10;
-      s.time = 12 * 60; // 午间 12:00（跨天无所谓时段看 mod 1440）
-    });
-    engine.effects.dispatch([{ type: 'modifyStat', target: 'corruption', delta: 4 }]);
-    expect(engine.store.getState().stats.corruption).toBe(12); // +4 * 0.5 = +2
-
-    engine.store.mutate((s) => { s.time = 22 * 60; }); // 夜间
-    engine.effects.dispatch([{ type: 'modifyStat', target: 'corruption', delta: 4 }]);
-    expect(engine.store.getState().stats.corruption).toBe(17); // +4 * 1.2 = 4.8，按分发器规则取整为 +5
-
-    // 宿舍室内不受潮汐影响
-    engine.store.mutate((s) => { s.locationId = 'dorm_hub'; s.stats.corruption = 10; });
-    engine.effects.dispatch([{ type: 'modifyStat', target: 'corruption', delta: 4 }]);
-    expect(engine.store.getState().stats.corruption).toBe(14);
+    engine.dispatch({ type: 'NEW_GAME', seed: 3 });
+    for (const hour of [12, 22]) {
+      engine.store.mutate(s => { s.locationId = 'dorm_outskirts'; s.time = hour * 60; s.stats.corruption = 10; s.equipment = {}; });
+      engine.effects.dispatch([{ type: 'modifyStat', target: 'corruption', delta: 4 }]);
+      expect(engine.store.getState().stats.corruption).toBe(14);
+    }
   });
 
   it('艾琳首次被提到时状态为失踪，而非默认正常', () => {
@@ -172,6 +157,7 @@ describe('昼夜时段与灰雾潮汐 + 地点卡片递进', () => {
     engine.store.mutate((s) => {
       s.locationId = 'dorm_hall';
       s.phase = 'world';
+      s.player.flags.prologue_completed = true;
       s.npcs.noah.met = true;
       s.npcs.noah.status = 'coma';
       s.noahCorruption = 60;
@@ -221,7 +207,7 @@ describe('昼夜时段与灰雾潮汐 + 地点卡片递进', () => {
     expect(choices()).not.toContain('vera_basic_heal');
   });
 
-  it('莉娜第三档交换为干粮换长木棍，长木棍用于应急箱工具检定无伤破局', () => {
+  it('莉娜第三档交换为干粮换长木棍', () => {
     const { engine } = makeEngine();
     expect(EngineClass.BARTER_TRADES.map((t) => t.gainItem)).toEqual(['energy_can', 'moss_water', 'wooden_stick', 'item_wrapped_dress_box']);
 
@@ -235,32 +221,10 @@ describe('昼夜时段与灰雾潮汐 + 地点卡片递进', () => {
     expect(engine.store.getState().inventory.wooden_stick).toBe(1);
     expect(engine.store.getState().achievements.ach_barter_first).toBeDefined();
 
-    // 卡片 3 先处理，翻出卡片 4
-    engine.cardEngine.choose('outskirts_dog', 'dog_avoid');
-    expect(engine.cardEngine.listForRegion('dorm_outskirts').some((x) => x.def.id === 'outskirts_medkit')).toBe(true);
 
-    // 长木棍检定：无额外污染拿 herb + bandage
-    engine.store.mutate((s) => { s.stats.corruption = 20; });
-    expect(engine.cardEngine.choose('outskirts_medkit', 'box_stick')).toBe(true);
-    const after = engine.store.getState();
-    expect(after.stats.corruption).toBeGreaterThan(20); // 只有常规污染，不追加 +5
-    expect(after.inventory.herb).toBe(1);
-    expect(after.inventory.bandage).toBe(1);
-    expect(after.locationCards.outskirts_medkit.status).toBe('cleared');
   });
 
-  it('地点卡片探索进度随存档往返一致', () => {
-    const { engine, saves } = makeEngine();
-    engine.dispatch({ type: 'NEW_GAME', seed: 8 });
-    engine.store.mutate((s) => {
-      s.locationCards = { outskirts_medkit: { status: 'cleared', visible: true, expanded: false } };
-    });
-    engine.dispatch({ type: 'SAVE_SLOT', slotId: 'manual_1' });
-    const loaded = saves.load('manual_1');
-    expect(loaded.schemaVersion).toBe(CURRENT_SCHEMA_VERSION);
-    expect(loaded.locationCards).toEqual(engine.store.getState().locationCards);
-    expect(() => engine.dispatch({ type: 'LOAD_SLOT', slotId: 'manual_1' })).not.toThrow();
-  });
+
 
 });
 

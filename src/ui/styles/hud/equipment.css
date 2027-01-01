@@ -1,4 +1,4 @@
-/* 当前穿戴：槽位行即耐久进度条（实底轨道 + 稀有度填充 + 液位标线），空槽位折叠为一行 */
+/* 当前穿戴：已穿戴槽位显示耐久，空槽位随栏宽换行。 */
 .equip-grid {
   --dur-track: #171B1F;
   --dur-fill: rgba(220, 226, 232, 0.075);
@@ -133,22 +133,21 @@
 .equip-action-btn:focus-visible { color: #FFFFFF; }
 .equip-empties {
   display: flex;
-  align-items: center;
-  padding: 8px 10px 0;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px 0 0;
 }
+.equip-empty-slots { display: flex; flex-wrap: wrap; gap: 8px 12px; min-width: 0; }
+.equip-empties.is-all-empty { display: block; padding: 0; }
+.equip-empties.is-all-empty .equip-empty-slots { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; }
+.equip-empties.is-all-empty .equip-slot.is-empty { justify-content: center; min-height: 30px; padding: 5px 0; border: 1px dashed #323B43; background: #1A2025; }
 .equip-empties-label {
   flex: 0 0 auto;
-  width: 30px;
   font-size: 11px;
   letter-spacing: 0.1em;
   line-height: 1;
   color: #5C6570;
-}
-.equip-empties-sep {
-  margin: 0 8px;
-  font-size: 11px;
-  line-height: 1;
-  color: #4A5158;
 }
 .equip-slot.is-empty {
   display: inline-flex;

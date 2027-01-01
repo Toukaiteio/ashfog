@@ -17,7 +17,6 @@ const item: ItemDef = {
   maxDurability: 100,
   stats: {
     corruptionGrowthModifier: -0.15,
-    corruptionImpactModifier: -0.35,
     luck: 2,
   },
   tags: [],

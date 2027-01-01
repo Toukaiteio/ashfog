@@ -60,7 +60,8 @@
 .rpg-spell[hidden] { display: none; }
 .rpg-spell + .rpg-spell { border-top: var(--rpg-rule); }
 .rpg-description { grid-column: 1 / -1; }
-.rpg-slot-controls { display: flex; gap: 5px; }
+.rpg-mastery { white-space: nowrap; }
+.rpg-mastery-help { margin: 7px 0 0; padding-top: 7px; border-top: var(--rpg-rule); }
 .rpg-progress button,
 .rpg-loadout button {
   min-height: 28px;
@@ -90,7 +91,7 @@
 [data-craft-loadout] .rpg-spell { padding: 10px 0; }
 [data-craft-loadout] .rpg-note { font-size: 12px; }
 
-/* 两个已装配主动术式都能在常规战斗中直接操作。 */
+/* 全部已学战斗法术自动换行，保持原有的行式操作区。 */
 .combat-cards[data-spells] {
   display: flex;
   flex-wrap: wrap;
@@ -120,3 +121,5 @@
   .rpg-progress button,
   .rpg-loadout button { min-width: 40px; }
 }
+.rpg-academics { margin-top: 12px; border-top: 1px solid var(--border, #373b3d); padding-top: 8px; }
+.rpg-course { display: flex; justify-content: space-between; gap: 12px; margin: 6px 0; font-size: 12px; }

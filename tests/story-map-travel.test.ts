@@ -1,0 +1,151 @@
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { createContentRegistry } from '../src/content';
+import { GameEngine, MemoryStorageAdapter, SaveManager } from '../src/core';
+import { UNIFIED_WORLD_NODES } from '../src/content/exploreMaps/worldGraph';
+import { buildWorldMapGraph } from '../src/core/systems/worldMap';
+import { findStoryMapPath } from '../src/core/systems/storyMapTravel';
+import { buildWarFogSvg, edgePath } from '../src/ui/worldMapPresentation';
+import { StoryMapEffects } from '../src/ui/StoryMapEffects';
+
+let reg: ReturnType<typeof createContentRegistry>;
+let engine: GameEngine;
+beforeAll(() => { reg = createContentRegistry(); });
+beforeEach(() => {
+  engine = new GameEngine(reg, new SaveManager(new MemoryStorageAdapter(), reg));
+  engine.setAutoSave(false);
+  engine.start();
+  engine.dispatch({ type: 'NEW_GAME', seed: 71 });
+});
+afterEach(() => { engine.stop(); });
+
+function choose(...ids: string[]): void {
+  for (const choiceId of ids) expect(engine.dispatch({ type: 'CHOOSE', choiceId })).toBe(true);
+}
+function arrive(): void { choose('departure_go', 'station_board', 'train_arrive'); }
+function assertRevealed(ids: string[]): void {
+  const graph = buildWorldMapGraph(engine);
+  const fog = buildWarFogSvg(graph.width, graph.height, graph.effect, graph.nodes, graph.edges, null);
+  for (const id of ids) {
+    const node = graph.nodes.find(n => n.id === id)!;
+    expect(node.visited, id).toBe(true);
+    expect(fog.foggedIds.has(id), id).toBe(false);
+  }
+  for (let i = 1; i < ids.length; i++) {
+    const a = ids[i - 1], b = ids[i];
+    const edge = graph.edges.find(e => e.from === a && e.to === b || e.from === b && e.to === a);
+    if (edge) expect(fog.svg).toContain(`d="${edgePath(edge)}" fill="none" stroke="black"`);
+  }
+}
+
+describe('剧情移动解锁沿途地图记忆', () => {
+  it('预览路线不解锁；抵达校门后，动画实际经过的街区都保留地点名和已到访状态', () => {
+    arrive();
+    const route = findStoryMapPath(engine.store.getState(), 'oran_station', 'south_gate')!;
+    const ids = route.map(n => n.id);
+    // 保持当前演出中的街区路线，不把预览/记录换成另一条寻路结果。
+    expect(ids).toEqual(['oran_station', 'station_plaza', 'book_street', 'clock_tower', 'guild_market', 'south_gate']);
+    const preview = buildWorldMapGraph(engine);
+    expect(preview.nodes.find(n => n.id === 'south_gate')?.pathIds).toEqual(ids);
+    for (const n of route.slice(1)) expect(engine.store.getState().visitedNodes).not.toContain(n.nodeId);
+
+    const entered: string[] = [];
+    engine.bus.on('NODE_ENTERED', e => entered.push(e.nodeId));
+    choose('arrival_go_university');
+    assertRevealed(ids);
+    for (const n of route) expect(engine.store.getState().visitedNodes).toContain(n.nodeId);
+    expect(entered).toEqual(['prologue_enrollment']);
+    expect(engine.store.getState().time).toBe(14 * 60 + 10);
+    expect(engine.store.getState().wallet?.balance).toBe(1980);
+    expect(engine.store.getState().npcs.noah.met).toBe(false);
+    // 路过只更新地图记忆；旁支道路、远处城镇和室内仍未到访。
+    for (const id of ['river_walk', 'inn_row', 'road_gate_watch', 'qinghe_town', 'rooftop']) {
+      expect(buildWorldMapGraph(engine).nodes.find(n => n.id === id)?.visited, id).toBe(false);
+    }
+    expect(engine.store.getState().visitedNodes).not.toContain('dorm_hall');
+  });
+
+  it('校门到寝室和次晨去广场的路线都写入记录，重复存读档不丢失或重复添加', () => {
+    arrive(); choose('arrival_go_university');
+    const route = findStoryMapPath(engine.store.getState(), 'south_gate', 'dorm_hub')!;
+    choose('enrollment_go_dorm');
+    assertRevealed(route.map(n => n.id));
+    expect(engine.store.getState().inventory.warm_bread).toBe(1);
+    expect(engine.store.getState().visitedNodes).not.toContain('region_rooftop');
+    expect(engine.dispatch({ type: 'SUBMIT_NAME', name: '阿岚' })).toBe(true);
+    choose('dorm_chat_town', 'dorm_chat_ask_lamp', 'dorm_rest');
+    const morningRoute = findStoryMapPath(engine.store.getState(), 'dorm_hub', 'central_plaza')!;
+    expect(engine.dispatch({ type: 'TRAVEL', nodeId: 'prologue_plaza_incident' })).toBe(true);
+    assertRevealed([...route, ...morningRoute].map(n => n.id));
+    const visited = [...engine.store.getState().visitedNodes];
+    for (let i = 0; i < 2; i++) {
+      engine.dispatch({ type: 'SAVE_SLOT', slotId: 'manual_1' });
+      engine.dispatch({ type: 'LOAD_SLOT', slotId: 'manual_1' });
+      expect(engine.store.getState().visitedNodes).toEqual(visited);
+      assertRevealed([...route, ...morningRoute].map(n => n.id));
+    }
+    expect(new Set(visited).size).toBe(visited.length);
+  });
+
+  it('同版本旧档补回已完成的序章路段，不重放中途剧情或改变人物、物资、时间与随机数', () => {
+    arrive(); choose('arrival_go_university');
+    engine.store.mutate(s => {
+      // 模拟此前版本只保存剧情节点，没有途中地点的存档。
+      s.visitedNodes = s.visitedNodes.filter(id => id.startsWith('prologue_'));
+    });
+    const before = structuredClone(engine.store.getState());
+    engine.dispatch({ type: 'SAVE_SLOT', slotId: 'manual_1' });
+    const events: string[] = [];
+    engine.bus.on('NODE_ENTERED', e => events.push(e.nodeId));
+    engine.dispatch({ type: 'LOAD_SLOT', slotId: 'manual_1' });
+    const after = engine.store.getState();
+    for (const field of ['locationId', 'time', 'rngState', 'wallet', 'inventory', 'questItems', 'npcs', 'quests', 'regionIntel', 'log', 'triggeredOnce'] as const) {
+      expect(after[field], field).toEqual(before[field]);
+    }
+    expect(events).toEqual([]);
+    assertRevealed(findStoryMapPath(after, 'oran_station', 'south_gate')!.map(n => n.id));
+    expect(after.visitedNodes).not.toContain('dorm_hub');
+    expect(after.visitedNodes).not.toContain('road_gate_watch');
+  });
+
+  it('到站前的存档不会提前揭开奥兰街区，已到站但未出发的存档也不预解锁路线', () => {
+    choose('departure_go', 'station_board');
+    for (const proceed of [false, true]) {
+      if (proceed) choose('train_arrive');
+      engine.dispatch({ type: 'SAVE_SLOT', slotId: 'manual_1' });
+      engine.dispatch({ type: 'LOAD_SLOT', slotId: 'manual_1' });
+      const graph = buildWorldMapGraph(engine);
+      for (const id of ['station_plaza', 'book_street', 'clock_tower', 'guild_market', 'south_gate']) {
+        expect(graph.nodes.find(n => n.id === id)?.visited, id).toBe(false);
+      }
+    }
+  });
+
+  it('读到地名只提供镜头提示，不把回忆中的家乡记为实际到访', () => {
+    arrive(); choose('arrival_go_university', 'enrollment_go_dorm');
+    engine.dispatch({ type: 'SUBMIT_NAME', name: '阿岚' });
+    choose('dorm_chat_town');
+    const before = [...engine.store.getState().visitedNodes];
+    const node = engine.currentNode();
+    const log = engine.store.getState().log.find(e => e.key === 'prologue.node.prologue_dorm_chat.log_town_2')!;
+    expect(new StoryMapEffects().revealFocus(engine.store.getState().runId, node, log, log.text.length, 'complete')?.nodeId).toBe('qinghe_town');
+    expect(engine.store.getState().visitedNodes).toEqual(before);
+    expect(buildWorldMapGraph(engine).nodes.find(n => n.id === 'qinghe_town')?.visited).toBe(false);
+  });
+
+  it('自由探索只记录实际结算的路段，行程被打断时不揭开剩余路线', () => {
+    engine.store.mutate(s => {
+      s.phase = 'world'; s.locationId = 'dorm_hub';
+      s.player.flags.prologue_completed = true;
+      s.visitedNodes = ['dorm_hub'];
+    });
+    expect(engine.dispatch({ type: 'WORLD_MAP_PATH_TRAVEL', targetNodeId: 'central_plaza', deferred: true })).toBe(true);
+    const journey = engine.store.getState().journey!;
+    expect(engine.dispatch({ type: 'TRAVEL_STEP', journeyId: journey.id, cursor: journey.cursor })).toBe(true);
+    const state = engine.store.getState();
+    expect(state.locationId).toBe('region_corridor_dorm');
+    expect(state.visitedNodes).toContain('region_corridor_dorm');
+    for (const id of journey.path.slice(2)) {
+      expect(state.visitedNodes).not.toContain(UNIFIED_WORLD_NODES.find(n => n.id === id)!.nodeId);
+    }
+  });
+});

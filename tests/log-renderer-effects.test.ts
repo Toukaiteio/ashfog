@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LogEntry } from '../src/core/types';
 import { LogRenderer, type TextPresentationMode } from '../src/ui/LogRenderer';
-import { StoryMapEffects } from '../src/ui/StoryMapEffects';
+import { StoryMapEffects, storySceneLog } from '../src/ui/StoryMapEffects';
 import { GameEngine, MemoryStorageAdapter, SaveManager } from '../src/core';
 import { createContentRegistry } from '../src/content';
 
@@ -203,5 +203,78 @@ describe('灾变场景的真实存档往返', () => {
     saves.importToSlot(saves.exportSlot('manual_1'), 'manual_3');
     expect(saves.load('manual_3').storyReading).toEqual(old.storyReading);
     renderer.dispose();
+  });
+});
+
+describe('选项对白的地图镜头与存档', () => {
+  it('诺亚说出家乡前保存可续播，手动和自动档均不提前或重复定位', () => {
+    const reg = createContentRegistry('zh-CN');
+    const saves = new SaveManager(new MemoryStorageAdapter(), reg);
+    const engine = new GameEngine(reg, saves);
+    engine.setAutoSave(false);
+    engine.start();
+    engine.dispatch({ type: 'NEW_GAME', seed: 52 });
+    engine.effects.dispatch([{ type: 'gotoNode', nodeId: 'prologue_dorm_chat' }]);
+    const node = engine.currentNode();
+    let effects = new StoryMapEffects();
+    const focused: string[] = [];
+    const createRenderer = () => new LogRenderer(new ElementNode() as unknown as HTMLElement, {
+      onEntryProgress: (entry, count, mode) => {
+        const cue = effects.revealFocus(engine.store.getState().runId, node, entry, count, mode);
+        if (cue) focused.push(cue.nodeId);
+      },
+    });
+    let renderer = createRenderer();
+    engine.bus.on('TEXT_RENDER_REQUEST', ({ entry }) => renderer.push(entry));
+    engine.bus.on('MAP_PEEK_REQUESTED', ({ nodeId }) => focused.push(nodeId));
+    saves.setStoryReadingProvider(state => state === engine.store.getState() ? {
+      ...renderer.readingProgress()!, startEntryId: renderer.readingStartId(), nodeId: node.id, mapEffectTriggered: false,
+    } : undefined);
+    expect(engine.dispatch({ type: 'CHOOSE', choiceId: 'dorm_chat_town', waitForText: true })).toBe(true);
+    expect(focused).toEqual([]);
+    const state = engine.store.getState();
+    const location = state.locationId;
+    const visited = [...state.visitedNodes];
+    const target = state.log.find(e => e.key === 'prologue.node.prologue_dorm_chat.log_town_2')!;
+    let now = 100;
+    for (let i = 0; i < 500; i++) {
+      step(now += 17);
+      const p = renderer.readingProgress()!;
+      if (p.entryId === target.id && p.visibleChars >= 2) break;
+    }
+    const before = renderer.readingProgress()!;
+    expect(before.entryId).toBe(target.id);
+    expect(before.visibleChars).toBeLessThan(target.text.indexOf('青河镇'));
+    expect(focused).toEqual([]);
+    engine.dispatch({ type: 'SAVE_SLOT', slotId: 'manual_1' });
+    saves.save('auto', engine.store.getState());
+    const reload = (slot: string) => {
+      renderer.dispose();
+      engine.dispatch({ type: 'LOAD_SLOT', slotId: slot });
+      const saved = saves.load(slot);
+      effects = new StoryMapEffects();
+      effects.restore(saved.runId, node, saved.storyReading!);
+      renderer = createRenderer();
+      renderer.restoreReading(storySceneLog(node, saved.log, saved.storyReading?.startEntryId), saved.storyReading);
+      return saved;
+    };
+    for (const slot of ['manual_1', 'auto']) {
+      const saved = reload(slot);
+      expect(saved.storyReading?.startEntryId).toBe(state.log.find(e => e.key === 'prologue.node.prologue_dorm_chat.log_town_1')?.id);
+      expect(renderer.readingProgress()).toEqual(before);
+      expect(focused).toEqual([]);
+    }
+    renderer.completeAll();
+    expect(focused).toEqual(['qinghe_town']);
+    engine.dispatch({ type: 'SAVE_SLOT', slotId: 'manual_2' });
+    const after = renderer.readingProgress();
+    reload('manual_2');
+    expect(renderer.readingProgress()).toEqual(after);
+    renderer.completeAll();
+    expect(focused).toEqual(['qinghe_town']);
+    expect(engine.store.getState().locationId).toBe(location);
+    expect(engine.store.getState().visitedNodes).toEqual(visited);
+    renderer.dispose();
+    engine.stop();
   });
 });

@@ -2,6 +2,7 @@ import type { ContentRegistry } from './Registry';
 import type { ClimateState, GameState } from './types';
 import { getClothingProtection, type ClothingProtection } from './equipment';
 import { regionMetaByNodeId } from './systems/config';
+import { roadSite } from './systems/roadConfig';
 
 export type WeatherKind = 'fair' | 'overcast' | 'rain' | 'wind';
 export type ThermalStage = 'normal' | 'chilly' | 'cold' | 'very_cold';
@@ -55,9 +56,18 @@ export function getWeather(seed: number, time: number): WeatherKind {
   return roll < 40 ? 'fair' : roll < 70 ? 'overcast' : roll < 85 ? 'rain' : 'wind';
 }
 
-/** 探索卡池的楼内/楼外分类不等于是否有屋顶；灯的燃料也不改变遮蔽。 */
+/** 雾中暴露不等于是否有屋顶；灯的燃料也不改变物理遮蔽。 */
 export function getThermalExposure(state: GameState): ThermalExposure {
+  const road = roadSite(state.locationId);
+  if (road) return road.indoor ? 'indoor' : 'outdoor';
   switch (state.locationId) {
+    case 'oran_avenue':
+    case 'oran_station_plaza':
+    case 'poplar_carriage_stop':
+    case 'poplar_west_lane':
+    case 'poplar_street':
+    case 'poplar_market':
+    case 'poplar_well':
     case 'region_rooftop':
     case 'campus_boulevard':
     case 'campus_fountain':

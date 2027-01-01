@@ -1,3 +1,6 @@
+import { regionMetaByNodeId } from '../systems/config';
+import { roadSite } from '../systems/roadConfig';
+
 /**
  * 昼夜时段与灰雾潮汐（基于游戏内分钟时间自动推导）：
  * - 06:00–10:00：清晨 · 雾气渐散（室外污染倍率 1.0x）
@@ -31,9 +34,16 @@ export function getTideInfo(timeMinutes: number): TideInfo {
 }
 
 /** 室外区域判断：宿舍楼外围等户外地点受灰雾潮汐影响 */
+const OUTDOOR_SITES = new Set([
+  'dorm_outskirts', 'campus_boulevard', 'campus_fountain', 'oran_south_gate', 'central_plaza',
+  'campus_sports_field', 'region_rooftop', 'region_shed_yard', 'region_bleachers', 'region_back_lot',
+  'oran_avenue', 'oran_station_plaza', 'oran_book_street', 'oran_river_walk', 'oran_guild_market',
+  'oran_inn_row', 'oran_clock_tower', 'poplar_street', 'poplar_west_lane', 'poplar_market',
+  'poplar_well', 'poplar_carriage_stop', 'poplar_station', 'qinghe_station', 'qinghe_town',
+]);
+
 export function isOutdoorNode(nodeId: string): boolean {
-  return [
-    'dorm_outskirts', 'campus_shop', 'teaching_corridor', 'region_shed_yard', 'region_clinic_wing', 'region_bleachers',
-    'campus_boulevard', 'campus_fountain', 'oran_south_gate', 'campus_sports_field', 'central_plaza', 'region_back_lot',
-  ].includes(nodeId);
+  const road = roadSite(nodeId);
+  if (road) return !road.indoor;
+  return OUTDOOR_SITES.has(nodeId) || regionMetaByNodeId(nodeId)?.indoor === false;
 }

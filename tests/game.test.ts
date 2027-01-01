@@ -23,7 +23,7 @@ function makeEngine(autoSave = false) {
 
 function advanceToDormMeet(engine: GameEngine, seed = 1) {
   engine.dispatch({ type: 'NEW_GAME', seed });
-  for (const choiceId of ['departure_go', 'station_board', 'train_arrive']) {
+  for (const choiceId of ['departure_go', 'station_board', 'train_arrive', 'arrival_go_university', 'enrollment_go_dorm']) {
     engine.dispatch({ type: 'CHOOSE', choiceId });
   }
 }
@@ -97,6 +97,8 @@ describe('序章沉浸流程（数据驱动端到端）', () => {
 
     // 阶段 4：宿舍初遇 -> npc, survival，消耗车票、18:40、赶路消耗态、面包
     engine.dispatch({ type: 'CHOOSE', choiceId: 'train_arrive' });
+    engine.dispatch({ type: 'CHOOSE', choiceId: 'arrival_go_university' });
+    engine.dispatch({ type: 'CHOOSE', choiceId: 'enrollment_go_dorm' });
     const dm = engine.store.getState();
     expect(dm.unlockedHud.npc).toBe(true);
     expect(dm.unlockedHud.survival).toBe(true);
@@ -177,7 +179,7 @@ describe('序章沉浸流程（数据驱动端到端）', () => {
     expect(after.phase).toBe('world');
     expect(Object.values(after.unlockedHud).every((v) => v === true)).toBe(true);
     expect(after.time).toBe(2300);
-    expect(after.stats).toMatchObject({ hp: 85, corruption: 24, hunger: 68, thirst: 52, nutrition: 90 });
+    expect(after.stats).toMatchObject({ hp: 85, corruption: 12, hunger: 68, thirst: 52, nutrition: 90 });
     expect(after.npcs.noah).toMatchObject({ isCompanion: false, status: 'missing' });
     expect(after.objectiveKey).toBe('world.obj.survive_in_fog');
     expect(blackouts).toEqual([2400]);
@@ -253,7 +255,7 @@ describe('序章沉浸流程（数据驱动端到端）', () => {
 
     engine.dispatch({ type: 'CHOOSE', choiceId: 'awaken_save_noah' });
     const after = engine.store.getState();
-    expect(after.stats).toMatchObject({ corruption: 34, hunger: 45, thirst: 34 });
+    expect(after.stats).toMatchObject({ corruption: 22, hunger: 45, thirst: 34 });
     expect(after.player.flags.chose_save_noah).toBe(true);
     expect(after.player.flags.prologue_choice).toBe('rescue');
     expect(after.npcs.noah).toMatchObject({ status: 'coma', isCompanion: false });
@@ -288,7 +290,7 @@ describe('触发器与反馈联动', () => {
     const flashes: string[] = [];
     engine.bus.on('FEEDBACK_FLASH', (p) => flashes.push(p.tone));
 
-    engine.effects.dispatch([{ type: 'modifyStat', target: 'corruption', delta: 30 }]); // 12+30=42
+    engine.effects.dispatch([{ type: 'modifyStat', target: 'corruption', delta: 42 }]); // 初始为0，升至42触发警告
     expect(engine.store.getState().flags.fog_threshold_warned).toBe(true);
     const critLogs = engine.store.getState().log.filter((l) => l.style === 'critical');
     expect(critLogs.length).toBe(1);
@@ -455,7 +457,7 @@ describe('三栏世界面板、周边移动与物品使用', () => {
     const ok = engine.dispatch({ type: 'USE_ITEM', itemId: 'saltbane' }) as boolean;
     expect(ok).toBe(true);
     expect(engine.store.getState().inventory.saltbane ?? 0).toBe(0);
-    expect(engine.store.getState().stats.corruption).toBe(10);
+    expect(engine.store.getState().stats.corruption).toBe(0);
   });
 });
 

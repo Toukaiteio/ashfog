@@ -14,6 +14,8 @@ export interface QuestDefinition {
   giverNpcId?: string;
   /** 后续玩法预留的结构化标记（非玩家可见文案），例如未来救回时的少量好感收益 */
   reserve?: Record<string, boolean | number | string>;
+  /** 阶段由已有剧情标记推导，旧存档不需要另存一份进度。 */
+  stages?: Array<{ id: string; titleKey: string; flags: string[] }>;
 }
 
 export interface QuestProgress {
@@ -30,6 +32,9 @@ export const QuestDefinitionSchema = z
     descriptionKey: z.string().min(1),
     giverNpcId: z.string().min(1).optional(),
     reserve: z.record(z.union([z.boolean(), z.number(), z.string()])).optional(),
+    stages: z.array(z.object({
+      id: z.string().min(1), titleKey: z.string().min(1), flags: z.array(z.string().min(1)).min(1),
+    })).min(1).optional(),
   })
   .superRefine((q, ctx) => {
     if (q.type === 'npc' && !q.giverNpcId) {

@@ -155,7 +155,7 @@ describe('校园定点行动', () => {
     const target = UNIFIED_WORLD_NODES.find((point) => point.id === set.targetRegionId)!.nodeId;
     const { choose, state, move } = at(target);
     for (const page of set.fragmentIds) {
-      expect(choose(set.unlockCardId)).toBe(false);
+      expect(choose(set.discoveryId)).toBe(false);
       const source = sites.flatMap((node) => node.choices.map((choice) => ({ node, choice })))
         .find(({ choice }) => choice.effects.some((e) => e.type === 'setFlag' && e.key === page))!;
       move(source.node.id);
@@ -163,9 +163,9 @@ describe('校园定点行动', () => {
       expect(state().player.flags[page]).toBe(true);
       move(target);
     }
-    expect(choose(set.unlockCardId)).toBe(true);
-    expect(choose(set.unlockCardId)).toBe(false);
-    expect(state().player.flags[`${set.unlockCardId}_done`]).toBe(true);
+    expect(choose(set.discoveryId)).toBe(true);
+    expect(choose(set.discoveryId)).toBe(false);
+    expect(state().player.flags[`${set.discoveryId}_done`]).toBe(true);
   });
 
   it('塔外日常隔日才能再领，普通采集不重复写入叙事', () => {
@@ -217,6 +217,6 @@ describe('校园定点行动', () => {
     expect(choose('drain_survey')).toBe(true);
     expect(choose('drain_cache')).toBe(true);
     expect(state().player.flags.found_vera_group_clue).toBe(true);
-    expect(state().exploreDeckV2).toBeNull();
+    expect(state()).not.toHaveProperty('exploreDeckV2');
   });
 });

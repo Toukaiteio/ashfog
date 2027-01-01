@@ -1,0 +1,11 @@
+.shop-balance { margin: 0 0 12px; color: #C5B58E; font-variant-numeric: tabular-nums; }
+.shop-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 6px 16px; padding: 12px 0; border-bottom: 1px solid #30363D; }
+.shop-item { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.shop-owned { color: #8B949E; font-size: 12px; }
+.shop-price { color: #C5B58E; font-size: 13px; font-variant-numeric: tabular-nums; }
+.shop-reason { grid-column: 1 / -1; color: #8B949E; font-size: 12px; }
+
+@media (max-width: 767px) {
+  .shop-row { column-gap: 12px; }
+  .top-wallet { font-size: 13px; }
+}

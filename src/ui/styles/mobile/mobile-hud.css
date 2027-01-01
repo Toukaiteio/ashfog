@@ -461,6 +461,7 @@
     color: #CFD6DC;
     font-size: 12px;
     line-height: 1.55;
+    white-space: pre-line;
   }
 
   .m-info-bar[hidden] {

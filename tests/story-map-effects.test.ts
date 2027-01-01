@@ -3,13 +3,66 @@ import { createContentRegistry } from '../src/content';
 import type { EventNode, LogEntry } from '../src/core/types';
 import { richTextToPlain } from '../src/core/text/richTextParser';
 import { StoryMapEffects, storySceneLog } from '../src/ui/StoryMapEffects';
+import { STORY_MAP_TEXT_CUES } from '../src/content/exploreMaps/worldGraph';
 
 let disaster: EventNode;
+let chat: EventNode;
 let text: (key: string) => string;
 beforeAll(() => {
   const reg = createContentRegistry('zh-CN');
   disaster = reg.nodes.get('prologue_day2_disaster');
+  chat = reg.nodes.get('prologue_dorm_chat');
   text = (key) => richTextToPlain(reg.t(key));
+});
+
+describe('跟随正文词句的地图定位', () => {
+  it.each([...STORY_MAP_TEXT_CUES])('%s 读到完整关键词才定位一次', (key, cue) => {
+    const effects = new StoryMapEffects();
+    const log = entry(key);
+    const threshold = log.text.indexOf(cue.afterText) + cue.afterText.length;
+    expect(log.text).toContain(cue.afterText);
+    expect(effects.revealFocus('run', chat, log, 0, 'typing')).toBeNull();
+    expect(effects.revealFocus('run', chat, log, threshold - 1, 'typing')).toBeNull();
+    expect(effects.revealFocus('run', chat, log, threshold, 'typing')).toEqual(cue);
+    expect(effects.revealFocus('run', chat, log, log.text.length, 'complete')).toBeNull();
+  });
+
+  it('点击诺亚的家乡选项只排入对白，不再立即发出镜头效果', () => {
+    const choice = chat.choices.find(c => c.id === 'dorm_chat_town')!;
+    expect(choice.effects.some(e => e.type === 'peekMap')).toBe(false);
+    expect(choice.effects.some(e => e.type === 'emitLog' && e.keys?.includes('prologue.node.prologue_dorm_chat.log_town_2'))).toBe(true);
+  });
+
+  it('补全文字可以触发；已读部分恢复后不重播，尚未读到的地名继续触发', () => {
+    const key = 'prologue.node.prologue_dorm_chat.log_town_2';
+    const cue = STORY_MAP_TEXT_CUES.get(key)!;
+    const log = entry(key);
+    const threshold = log.text.indexOf(cue.afterText) + cue.afterText.length;
+    const effects = new StoryMapEffects();
+    expect(effects.revealFocus('run', chat, log, threshold - 1, 'restore')).toBeNull();
+    expect(effects.revealFocus('run', chat, log, log.text.length, 'complete')).toEqual(cue);
+    effects.reset();
+    expect(effects.revealFocus('run', chat, log, threshold, 'restore')).toBeNull();
+    expect(effects.revealFocus('run', chat, log, log.text.length, 'typing')).toBeNull();
+  });
+
+  it('重复同一句对白按本次日志去重，换节点或新游戏不沿用上次的触发记录', () => {
+    const log = entry('ai_campus.lamp_mark');
+    const effects = new StoryMapEffects();
+    expect(effects.revealFocus('run', chat, log, log.text.length, 'complete')).toBeTruthy();
+    expect(effects.revealFocus('run', chat, { ...log, id: 'again' }, log.text.length, 'complete')).toBeTruthy();
+    expect(effects.revealFocus('new-run', chat, log, log.text.length, 'complete')).toBeTruthy();
+    effects.presentation('new-run', disaster, 'eruption');
+    expect(effects.revealFocus('new-run', chat, log, log.text.length, 'complete')).toBeTruthy();
+  });
+
+  it('读档按本屏首段恢复选项对白，不回到节点开场，也不丢弃后续结算', () => {
+    const opening = chat.textKeys.map(entry);
+    const dialogue = [1, 2, 3, 4].map(i => entry(`prologue.node.prologue_dorm_chat.log_town_${i}`));
+    const all = [...opening, ...dialogue];
+    expect(storySceneLog(chat, all, dialogue[0].id)).toEqual(dialogue);
+    expect(storySceneLog(chat, all, 'old-missing-id')).toEqual(opening);
+  });
 });
 
 function entry(key: string): LogEntry {

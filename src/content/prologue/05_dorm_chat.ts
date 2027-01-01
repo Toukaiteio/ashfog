@@ -36,7 +36,6 @@ const node: EventNode = {
       echoLog: false,
       effects: [
         { type: 'setFlag', key: 'talked_poplar_town', value: true },
-        { type: 'peekMap', nodeId: 'qinghe_town', duration: 2800, returnAfter: true },
         {
           type: 'emitLog',
           style: 'narrative',

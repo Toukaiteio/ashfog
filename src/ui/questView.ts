@@ -2,6 +2,8 @@ import type { ContentRegistry } from '../core/Registry';
 import type { GameState } from '../core/types';
 import { isNpcPermanentlyRemoved } from '../core/npc';
 import { campusObjective } from '../core/systems/campus';
+import { ROAD_MAIN_QUESTS } from '../core/systems/roadStory';
+import type { QuestDefinition } from '../core/quests';
 import { escapeHtml } from './Modals';
 import { renderInlineRichHtml } from './richInlineHtml';
 
@@ -27,6 +29,17 @@ export function usesQuestPanel(reg: ContentRegistry, state: GameState): boolean 
       ([id, p]) => p.status === 'active' && reg.quests.tryGet(id)?.type === 'main',
     )
   );
+}
+
+/** 只显示已发生与当前阶段，后续剧情的标题不提前展开。 */
+function mainQuestStagesHtml(reg: ContentRegistry, state: GameState, def: QuestDefinition): string {
+  if (!def.stages?.length) return '';
+  const stages = def.stages.map(stage => ({ ...stage, done: stage.flags.every(flag => state.player.flags[flag] === true) }));
+  const next = stages.find(stage => !stage.done);
+  const count = stages.filter(stage => stage.done).length;
+  const items = stages.filter(stage => stage.done || stage === next).map(stage =>
+    `<li class="quest-stage${stage.done ? ' is-done' : ' is-current'}"${stage.done ? '' : ' aria-current="step"'}>${escapeHtml(reg.t(stage.titleKey))}</li>`).join('');
+  return `<div class="quest-stage-count">${escapeHtml(reg.t('ai_main.progress', { done: count, total: stages.length }))}</div><ol class="quest-stages">${items}</ol>`;
 }
 
 /** 限时目标倒计时文案：优先显示天/小时，其次小时/分钟，最后一分钟内显示分钟或即将结束 */
@@ -80,12 +93,15 @@ export function renderObjectivesHtml(
   const chevron = `<svg class="quest-chevron" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square" aria-hidden="true"><path d="M6 4l4 4-4 4"/></svg>`;
   const step = campusObjective(state);
   for (const m of mains) {
-    const current = m.def.id === 'main_survive_campus' ? step : undefined;
+    const current = ['main_survive_campus', 'main_return_home', 'main_restore_poplar', ...ROAD_MAIN_QUESTS].includes(m.def.id) ? step : undefined;
     const title = current?.title ?? reg.t(m.def.titleKey);
     const desc = current?.description ?? reg.t(m.def.descriptionKey);
     parts.push(
-      `<li class="quest-item quest-item-main is-open" data-quest-id="${escapeHtml(m.def.id)}"><button type="button" class="quest-item-head" aria-expanded="true"><span class="quest-item-title">${escapeHtml(title)}</span>${chevron}</button><div class="quest-item-collapse"><div class="quest-item-desc">${renderInlineRichHtml(reg, desc, false)}</div></div></li>`,
+      `<li class="quest-item quest-item-main is-open" data-quest-id="${escapeHtml(m.def.id)}"><button type="button" class="quest-item-head" aria-expanded="true"><span class="quest-item-title">${escapeHtml(title)}</span>${chevron}</button><div class="quest-item-collapse"><div class="quest-item-desc">${renderInlineRichHtml(reg, desc, false)}${mainQuestStagesHtml(reg, state, m.def)}</div></div></li>`,
     );
+  }
+  if (mains.length === 0 && state.player.flags.campus_restored && step) {
+    parts.push(`<li class="quest-item quest-item-main is-open"><div class="quest-item-head"><span class="quest-item-title">${escapeHtml(step.title)}</span></div><div class="quest-item-desc">${escapeHtml(step.description)}</div></li>`);
   }
   if (mains.length === 0 && !state.player.flags.campus_restored) {
     const keys = state.objectiveKey ? [state.objectiveKey] : fallbackWorldObjectiveKeys;

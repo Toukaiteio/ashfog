@@ -102,7 +102,6 @@ const messages = {
     stats_extra_slots: "额外栏位 {value}",
     stats_weight_reduction: "包内减重 {value}%",
     stats_corruption_growth: "污染增长 {value}%",
-    stats_corruption_impact: "污染影响 {value}%",
     stats_mana_regen: "魔力自然恢复 +{value}/m",
   },
   gift: {

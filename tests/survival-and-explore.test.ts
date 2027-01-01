@@ -21,7 +21,7 @@ function makeEngine() {
 
 function advanceToDormHubRescue(engine: GameEngine) {
   engine.dispatch({ type: 'NEW_GAME', seed: 77 });
-  for (const c of ['departure_go', 'station_board', 'train_arrive']) engine.dispatch({ type: 'CHOOSE', choiceId: c });
+  for (const c of ['departure_go', 'station_board', 'train_arrive', 'arrival_go_university', 'enrollment_go_dorm']) engine.dispatch({ type: 'CHOOSE', choiceId: c });
   engine.dispatch({ type: 'SUBMIT_NAME', name: '阿岚' });
   engine.dispatch({ type: 'CHOOSE', choiceId: 'dorm_chat_town' });
   engine.dispatch({ type: 'CHOOSE', choiceId: 'dorm_chat_ask_lamp' });
@@ -41,7 +41,7 @@ function advanceToDormHubRescue(engine: GameEngine) {
 
 function advanceToDormHubNormal(engine: GameEngine) {
   engine.dispatch({ type: 'NEW_GAME', seed: 78 });
-  for (const c of ['departure_go', 'station_board', 'train_arrive']) engine.dispatch({ type: 'CHOOSE', choiceId: c });
+  for (const c of ['departure_go', 'station_board', 'train_arrive', 'arrival_go_university', 'enrollment_go_dorm']) engine.dispatch({ type: 'CHOOSE', choiceId: c });
   engine.dispatch({ type: 'SUBMIT_NAME', name: '阿岚' });
   engine.dispatch({ type: 'CHOOSE', choiceId: 'dorm_chat_town' });
   engine.dispatch({ type: 'CHOOSE', choiceId: 'dorm_chat_ask_lamp' });
@@ -371,54 +371,7 @@ describe('区域情报迷雾、宿舍楼外围 4 发现与一键采集', () => {
     expect(ri.teaching_corridor.intelLevel).toBe('unknown');
   });
 
-  it('地点卡片探索：初始可见卡片 1/2/3，处理卡片 3 后滑入卡片 4，4 卡清空达 100% 出现一键采集', () => {
-    const { engine } = makeEngine();
-    advanceToDormHubNormal(engine);
-    engine.store.mutate((s) => { s.learnedSpells.push('glimmer_bolt', 'glimmer_scout'); s.stats.aether = 80; });
 
-    engine.dispatch({ type: 'CHOOSE', choiceId: 'hub_go_hall' });
-    engine.dispatch({ type: 'TRAVEL', nodeId: 'dorm_outskirts' });
-    expect(engine.store.getState().locationId).toBe('dorm_outskirts');
-
-    const initList = engine.cardEngine.listForRegion('dorm_outskirts');
-    expect(initList.map((x) => x.def.id)).toEqual(['outskirts_vending', 'outskirts_bench', 'outskirts_dog']);
-    expect(initList.every((x) => x.prog.status === 'unvisited')).toBe(true);
-
-    // 卡片 1：拍贩卖机
-    expect(engine.dispatch({ type: 'TOGGLE_CARD', cardId: 'outskirts_vending' })).toBe(true);
-    expect(engine.cardEngine.choose('outskirts_vending', 'vend_hit')).toBe(true);
-    expect(engine.store.getState().inventory.milk).toBe(1);
-    expect(engine.store.getState().achievements.ach_physical_repair).toBeDefined();
-
-    // 卡片 2：传单
-    expect(engine.cardEngine.choose('outskirts_bench', 'bench_read')).toBe(true);
-    expect(engine.store.getState().player.flags.found_locker_307_clue).toBe(true);
-    expect(engine.store.getState().codex.entries['term:locker_307']).toBeDefined();
-
-    // 卡片 3：用微光冲击偷袭并打赢战斗
-    expect(engine.cardEngine.choose('outskirts_dog', 'dog_sneak')).toBe(true);
-    expect(engine.store.getState().combat?.hp).toBe(18);
-    for (let turn = 0; turn < 20 && engine.store.getState().combat; turn++) {
-      if (!engine.dispatch({ type: 'COMBAT_ACTION', action: 'spell', spellId: 'glimmer_bolt' })) {
-        engine.dispatch({ type: 'COMBAT_ACTION', action: 'attack' });
-      }
-    }
-    expect(engine.store.getState().combat).toBeNull();
-    expect(engine.store.getState().achievements.ach_first_combat).toBeDefined();
-
-    // 卡片 4 自动翻出
-    const visibleIds = engine.cardEngine.listForRegion('dorm_outskirts').map((x) => x.def.id);
-    expect(visibleIds).toContain('outskirts_medkit');
-
-    // 未带长木棍与微光探路时检查条件：先用木棍路线验证（放入长木棍）
-    engine.store.mutate((s) => { s.inventory.wooden_stick = 1; });
-    expect(engine.cardEngine.choose('outskirts_medkit', 'box_stick')).toBe(true);
-    expect(engine.cardEngine.isComplete()).toBe(true);
-    expect(engine.store.getState().regionIntel.dorm_outskirts.exploration).toBe(100);
-
-    // 一键采集
-    expect(engine.dispatch({ type: 'COLLECT_REGION' })).toBe(true);
-  });
 });
 
 describe('4 按钮回合制战斗细节与 schemaVersion 迁移', () => {

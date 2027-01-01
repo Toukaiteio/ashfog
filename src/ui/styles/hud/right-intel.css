@@ -195,6 +195,30 @@
   opacity: 1;
 }
 
+.quest-stage-count {
+  margin-top: 8px;
+  color: #7C858E;
+  font-size: 11px;
+}
+
+.quest-stages {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+
+.quest-stage {
+  padding: 2px 0;
+}
+
+.quest-stage.is-done {
+  color: #7C858E;
+  text-decoration: line-through;
+}
+
+.quest-stage.is-current {
+  color: #C5CDD2;
+}
+
 #objective-section.hud-mod-objective .objective-list.quest-panel,
 #objective-section.hud-mod-objective .objective-list.quest-panel::before,
 #objective-section.hud-mod-objective .objective-list.quest-panel li {

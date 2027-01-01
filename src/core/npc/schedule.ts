@@ -79,6 +79,9 @@ export function resolveNpcSchedule(
   reg: ContentRegistry | undefined,
   npcId: string,
 ): NpcResolvedSchedule | null {
+  const runtime = state.npcs[npcId];
+  if (runtime?.permanentlyRemoved || state.player.flags[`${npcId}_permanently_removed`] === true
+    || runtime?.status === 'dead' || runtime?.status === 'missing' || runtime?.status === 'estranged') return null;
   if (state.npcs[npcId]?.isCompanion === true) {
     return { locationId: state.locationId, activity: '同行跟随', ruleId: 'companion' };
   }
@@ -131,6 +134,7 @@ export function getForcedDressMorningWakeMinutes(
   nextDay: number,
 ): number | null {
   if (state.noahDressGiftedDay === undefined) return null;
+  if (state.player.flags.noah_homeward === true && state.player.flags.noah_rejoined !== true) return null;
   if (state.player.flags.noah_dress_morning_done === true) return null;
   if (nextDay <= state.noahDressGiftedDay) return null;
   const noah = state.npcs.noah;

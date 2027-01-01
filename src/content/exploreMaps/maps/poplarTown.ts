@@ -5,7 +5,7 @@ export const POPLAR_TOWN_MAP: WorldMapDefinition = {
   width: 780,
   height: 310,
   nodes: [
-    { id: 'home', nodeId: 'prologue_departure', label: '家', group: 'town', x: 108, y: 158, labelPos: 'top' },
+    { id: 'home', nodeId: 'poplar_home', label: '家', group: 'town', x: 108, y: 158, labelPos: 'top' },
     { id: 'town_lane', nodeId: 'poplar_town_lane', label: '镇口青石巷', group: 'town', x: 242, y: 158, labelPos: 'bottom' },
     { id: 'magic_academy', nodeId: 'poplar_academy', label: '镇魔法学院', group: 'town', x: 242, y: 66, labelPos: 'top' },
     { id: 'town_library', nodeId: 'poplar_library', label: '小图书馆', group: 'town', x: 392, y: 58, labelPos: 'right' },
@@ -13,7 +13,7 @@ export const POPLAR_TOWN_MAP: WorldMapDefinition = {
     { id: 'bakery', nodeId: 'poplar_bakery', label: '面包铺', group: 'town', x: 224, y: 256, labelPos: 'left' },
     { id: 'herb_stall', nodeId: 'poplar_herb_stall', label: '草药铺', group: 'town', x: 512, y: 246, labelPos: 'right' },
     { id: 'carriage_stop', nodeId: 'poplar_carriage_stop', label: '马车站', group: 'town', x: 452, y: 158, labelPos: 'top' },
-    { id: 'poplar_station', nodeId: 'prologue_station', label: '白杨镇车站', group: 'town', x: 632, y: 158, labelPos: 'bottom' },
+    { id: 'poplar_station', nodeId: 'poplar_station', label: '白杨镇车站', group: 'town', x: 632, y: 158, labelPos: 'bottom' },
   ],
   edges: [
     { from: 'home', to: 'town_lane', tier: 'primary' },

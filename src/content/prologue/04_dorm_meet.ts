@@ -15,7 +15,6 @@ const node: EventNode = {
     exits: [],
   },
   onEnterEffects: [
-    { type: 'removeItem', itemId: 'oran_ticket', count: 1 },
     { type: 'setTime', minutes: prologueTimeMinutes(1, 18, 40) },
     { type: 'setNpcMet', npcId: 'noah', met: true },
     { type: 'modifyStat', target: 'hunger', set: 65 },

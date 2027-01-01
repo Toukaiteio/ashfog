@@ -9,7 +9,6 @@
 export type SoundSlot =
   | 'ui_hover'
   | 'ui_click'
-  | 'card_reveal'
   | 'magic_cast'
   | 'item_pickup'
   | 'combat_hit'
@@ -20,7 +19,6 @@ export const SFX_EXT = '.mp3';
 export const SFX_PATHS: Record<SoundSlot, string> = {
   ui_hover: `/audio/sfx/ui_hover${SFX_EXT}`,
   ui_click: `/audio/sfx/ui_click${SFX_EXT}`,
-  card_reveal: `/audio/sfx/card_reveal${SFX_EXT}`,
   magic_cast: `/audio/sfx/magic_cast${SFX_EXT}`,
   item_pickup: `/audio/sfx/item_pickup${SFX_EXT}`,
   combat_hit: `/audio/sfx/combat_hit${SFX_EXT}`,
@@ -190,8 +188,6 @@ export class SoundManager {
     bus.on('CODEX_UPDATED', () => this.rewardSound('toast_unlock'));
     bus.on('RECIPE_UNLOCKED', () => this.rewardSound('toast_unlock'));
     bus.on('ITEM_ADDED', () => this.rewardSound('item_pickup'));
-    bus.on('CARD_REVEALED', () => this.play('card_reveal'));
-    bus.on('CARD_TOGGLED', () => this.play('card_reveal'));
     bus.on('MAGIC_CAST', () => {
       if (!this.combatPlaybackActive) this.play('magic_cast');
     });

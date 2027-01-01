@@ -14,6 +14,7 @@ function makeEngine() {
 /** 默认正午室外开局，保持在拉开距离以便安全施法 */
 function startCombat(engine: GameEngine, timeMinutes = 12 * 60, locationId = 'dorm_outskirts') {
   engine.store.mutate((s) => {
+    s.phase = 'world'; s.player.flags.prologue_completed = true;
     s.locationId = locationId;
     s.time = timeMinutes;
     s.learnedSpells = ['glimmer_bolt'];
@@ -69,8 +70,8 @@ describe('五大战斗机制', () => {
   it.each([
     { locationId: 'dorm_outskirts', hour: 12, rounds: 4, amount: 0.85 },
     { locationId: 'dorm_outskirts', hour: 22, rounds: 3, amount: 2.04 },
-    { locationId: 'dorm_hub', hour: 12, rounds: 4, amount: 1.7 },
-    { locationId: 'dorm_hub', hour: 22, rounds: 4, amount: 1.7 },
+    { locationId: 'dorm_hub', hour: 12, rounds: 4, amount: 0 },
+    { locationId: 'dorm_hub', hour: 22, rounds: 4, amount: 0 },
   ])('$locationId $hour 时：连续两轮环境雾蚀按基础 2 点只乘一次时段，战报与实际净增一致', ({ locationId, hour, rounds, amount }) => {
     const { engine, reg } = makeEngine();
     const c = startCombat(engine, hour * 60, locationId);
@@ -85,11 +86,11 @@ describe('五大战斗机制', () => {
     for (let turn = 1; turn <= rounds * 2; turn++) {
       expect(engine.dispatch({ type: 'COMBAT_ACTION', action: 'defend' })).toBe(true);
       const s = engine.store.getState();
-      expect(s.combat!.fogCounter).toBe(turn % rounds);
+      expect(s.combat!.fogCounter).toBe(amount === 0 ? 0 : turn % rounds);
       expect(s.stats.corruption).toBeCloseTo(10 + Math.floor(turn / rounds) * amount, 4);
     }
     const line = reg.t('explore.combat.log_fog_press', { value: amount });
-    expect(engine.store.getState().combat!.log.filter((l) => l === line)).toHaveLength(2);
+    expect(engine.store.getState().combat!.log.filter((l) => l === line)).toHaveLength(amount === 0 ? 0 : 2);
   });
 
   it('拉开施法安全：重置雾蚀计数 + 削减破绽；两发打空破绽进入失衡', () => {
@@ -132,9 +133,10 @@ describe('五大战斗机制', () => {
     const aetherBefore = engine.store.getState().stats.aether;
     engine.dispatch({ type: 'COMBAT_ACTION', action: 'spell', spellId: 'glimmer_bolt' });
     const s = engine.store.getState();
-    expect(s.stats.aether).toBe(aetherBefore - 8); // 蓝被扣（施法动作发生）
+    expect(s.stats.aether).toBeCloseTo(aetherBefore - 7.52, 4); // 初始熟练度 60，耗魔减少 6%
     expect(hpBefore - s.stats.hp).toBeGreaterThan(0); // 受到 50% 反击
     expect(s.combat!.hp).toBe(enemyHpBefore); // 主法术伤害未结算（被打断）
+    expect(s.spellMastery?.micro_bolt).toBe(60);
   });
 
   it('长木棍贴身平A附带击退推回拉开', () => {
@@ -222,15 +224,27 @@ describe('五大战斗机制', () => {
     const coatBefore = engine.store.getState().equipment.outerwear!.durability;
     engine.dispatch({ type: 'COMBAT_ACTION', action: 'defend' });
     let s = engine.store.getState();
-    // 4 点 → 外套吸收一半后玩家承担 2 → EffectDispatcher 户外正午雾蚀倍率 0.5 → 实际 +1；外套扣 3 耐久
-    expect(s.stats.corruption).toBe(1);
-    expect(s.combat!.log).toContain(reg.t('explore.combat.log_corruption', { value: 1 }));
+    // 伤口接触不受午间低雾减免：4点先被外套挡一半，再减去10%护雾。
+    expect(s.stats.corruption).toBe(1.8);
+    expect(s.combat!.log).toContain(reg.t('explore.combat.log_corruption', { value: 1.8 }));
     expect(s.equipment.outerwear!.durability).toBe(coatBefore - 3);
 
-    // 破损外套（<=25）：无法吸收，全额污染（正午倍率后 +2），不再扣耐久
-    engine.store.mutate((st) => {
+    // 不同耐久上限使用同一25%判定：20/60仍完好，战斗吸收与面板抗雾一致。
+    engine.store.mutate(st => {
       st.stats.corruption = 0;
       st.equipment.outerwear = { itemId: 'equip_uniform_coat', durability: 20, maxDurability: 60 };
+      st.combat!.intent = { kind: 'attack', label: '扑咬', damage: 7, corruption: 4 };
+      st.combat!.fogCounter = 0;
+      st.combat!.poise = st.combat!.maxPoise;
+    });
+    engine.dispatch({ type: 'COMBAT_ACTION', action: 'defend' });
+    expect(engine.store.getState().stats.corruption).toBe(1.8);
+    expect(engine.store.getState().equipment.outerwear!.durability).toBe(17);
+
+    // 15/60刚好达到破损阈值：无法吸收且抗雾失效，伤口接触全额+4。
+    engine.store.mutate((st) => {
+      st.stats.corruption = 0;
+      st.equipment.outerwear = { itemId: 'equip_uniform_coat', durability: 15, maxDurability: 60 };
       const cc = st.combat!;
       cc.intent = { kind: 'attack', label: '扑咬', damage: 7, corruption: 4 };
       cc.fogCounter = 0; // 避免回合末环境雾蚀叠加干扰断言
@@ -239,8 +253,8 @@ describe('五大战斗机制', () => {
     const coatBefore2 = engine.store.getState().equipment.outerwear!.durability;
     engine.dispatch({ type: 'COMBAT_ACTION', action: 'defend' });
     s = engine.store.getState();
-    expect(s.stats.corruption).toBe(2);
-    expect(s.combat!.log).toContain(reg.t('explore.combat.log_corruption', { value: 2 }));
+    expect(s.stats.corruption).toBe(4);
+    expect(s.combat!.log).toContain(reg.t('explore.combat.log_corruption', { value: 4 }));
     expect(s.equipment.outerwear!.durability).toBe(coatBefore2);
   });
 

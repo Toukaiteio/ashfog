@@ -29,6 +29,7 @@ function makePlayback(engine: GameEngine): CombatPlayback {
 /** 固定正午、贴身普攻意图，留下足够血量，并避免武器击退改变测试回合。 */
 function startCombat(engine: GameEngine) {
   engine.store.mutate((s) => {
+    s.phase = 'world'; s.player.flags.prologue_completed = true;
     s.locationId = 'dorm_outskirts';
     s.time = 12 * 60;
     s.learnedSpells = ['glimmer_bolt'];
@@ -50,8 +51,8 @@ function startCombat(engine: GameEngine) {
 }
 
 function expectSnapshot(playback: CombatPlayback, snapshot: CombatPresentationSnapshot): void {
-  const { combat, stats, equipment, inventory, climate, time, buffs, dormLampFuelHours, locationId, player, phase, unlockedHud } = playback.getState();
-  expect({ combat, stats, equipment, inventory, climate, time, buffs, dormLampFuelHours, locationId, player: { flags: player.flags }, phase, unlockedHud }).toEqual(snapshot);
+  const { combat, stats, equipment, inventory, climate, time, buffs, dormLampFuelHours, locationId, player, phase, unlockedHud, spellMastery } = playback.getState();
+  expect({ combat, stats, equipment, inventory, climate, time, buffs, dormLampFuelHours, locationId, player: { flags: player.flags }, phase, unlockedHud, spellMastery }).toEqual(snapshot);
 }
 
 type Interruption = 'cancel' | 'LOAD_SLOT' | 'NEW_GAME' | 'dispose';

@@ -19,7 +19,8 @@
   line-height: 1.5;
 }
 
-.log-entry.is-ai-story + .log-entry.is-ai-story:not(.is-beat-start) .ai-story-notice {
+/* 同一阅读场景只提示一次，选择后的新段落和中间结算消息不重复插入提示。 */
+.log-entry.is-ai-story ~ .log-entry.is-ai-story .ai-story-notice {
   display: none;
 }
 
@@ -50,6 +51,7 @@
   flex-direction: column;
   overflow-y: auto;
   overflow-x: hidden;
+  scrollbar-gutter: stable;
   scrollbar-width: thin;
   scrollbar-color: #2E343B transparent;
 }
@@ -309,6 +311,16 @@
   font-size: 13px;
   line-height: 1.5;
   pointer-events: none;
+}
+
+.choice-warning-inline {
+  display: block;
+  flex: 1 0 100%;
+  color: #cb9a8c;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
 }
 
 .choice-next {

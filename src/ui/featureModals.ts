@@ -42,7 +42,7 @@ import {
   resolveDragMode,
   type DragMode,
 } from './dragControls';
-import { hallStatusLine } from './HallCommunityView';
+import { siteStatusLine } from './siteGuidance';
 import { openSplitPrompt } from './splitPrompt';
 
 type ContainerId = ItemContainerId;
@@ -688,7 +688,7 @@ export function openBulletinModal(host: ModalHost, engine: GameEngine): void {
           <h2>${escapeHtml(engine.reg.t('expansion.hall.board_title'))}</h2>
           <button type="button" class="link-btn" data-close="1">关闭</button>
         </div>
-        <p class="hc-note-muted">${escapeHtml(hallStatusLine(engine))}</p>
+        <p class="hc-note-muted">${escapeHtml(siteStatusLine(engine))}</p>
         <div class="hc-notes">${listHtml || '<p class="hc-note-muted">暂无新纸条。</p>'}</div>
       `;
       body.querySelector('[data-close]')?.addEventListener('click', close);

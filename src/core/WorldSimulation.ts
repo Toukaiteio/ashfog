@@ -1,13 +1,15 @@
-import type { GameState } from './types';
+import type { GameState, TimeExposureContext } from './types';
 import type { ContentRegistry } from './Registry';
 import type { StateStore } from './StateStore';
 import type { EventBus } from './EventBus';
 import type { EffectDispatcher } from './EffectDispatcher';
-import { LAMP_SHELTER_BUFF_ID, isInLampShelterLocation } from './buffs';
+import { LAMP_SHELTER_BUFF_ID } from './buffs';
 import { applyDailyAttitudeDecay, getAttitudeConfig } from './relationship/AttitudeSystem';
 import { getManaRegenPerMinute, isNoahBagEquipped } from './equipment';
 import { advanceClimate } from './climate';
-import { protectedSite } from './systems/campus';
+import { escortedExposurePerHour, exposurePerHour, fogEnvironment, hasLampShelterAt } from './corruption';
+import { roundTo } from './numeric';
+import { getActivePartyIds } from './party';
 import { manaRegenBonus } from './systems/progression';
 import {
   EXTRA_CONSUMPTION_BUFF_ID,
@@ -42,10 +44,7 @@ export class WorldSimulation {
   ) {}
 
   hasLampShelter(state: GameState = this.store.getState()): boolean {
-    if (state.locationId === 'exile_drain_room') {
-      return Boolean(state.player.flags.exile_anchor_lit || (state.inventory.anchor_lamp ?? 0) > 0 || (state.questItems?.anchor_lamp ?? 0) > 0);
-    }
-    return protectedSite(state) || (isInLampShelterLocation(state.locationId) && state.dormLampFuelHours > 0);
+    return hasLampShelterAt(state);
   }
 
   /** 每日跨天结算：仅对存活且当前阶段 dailyDecay>0 的 NPC 执行自然衰减，绝不降阶 */
@@ -135,7 +134,7 @@ export class WorldSimulation {
     let changed = 0;
     this.store.mutate((s) => {
       const before = s.noahCorruption ?? 0;
-      s.noahCorruption = Math.max(0, Math.min(NOAH_CORRUPTION_MAX, Math.round((before + delta) * 100) / 100));
+      s.noahCorruption = Math.max(0, Math.min(NOAH_CORRUPTION_MAX, roundTo(before + delta, 8)));
       changed = s.noahCorruption - before;
     });
     if (changed !== 0) {
@@ -145,55 +144,62 @@ export class WorldSimulation {
     this.tryAutoWake();
   }
 
-  /** 时间流逝回调：扣减宿舍魔石灯续航，按小时恢复主角与昏迷诺亚污染 */
-  afterTimeElapsed(minutes: number, _finishesAction = true): void {
+  /** 仅游戏内时间推进结算。昼夜和燃料耗尽处切段，不依赖操作次数。 */
+  afterTimeElapsed(minutes: number, _finishesAction = true, context: TimeExposureContext = {}): void {
     if (minutes <= 0) return;
-    this.syncLampBuffs();
-    const s = this.store.getState();
-    const climate = advanceClimate(this.reg, s, minutes);
-    if (climate !== s.climate) this.store.mutate((st) => { st.climate = climate; });
-    const manaBonus = (getManaRegenPerMinute(this.reg, s) + manaRegenBonus(s)) * minutes;
-    if (this.hasLampShelter(s)) {
-      const hours = minutes / 60;
-      if (!protectedSite(s) && s.locationId !== 'exile_drain_room') {
-        this.store.mutate((st) => {
-          st.dormLampFuelHours = Math.max(0, Math.round((st.dormLampFuelHours - hours) * 1000) / 1000);
-        });
+    const initial = this.store.getState();
+    const climate = advanceClimate(this.reg, initial, minutes);
+    if (climate !== initial.climate) this.store.mutate(st => { st.climate = climate; });
+    let cursor = initial.time - minutes;
+    const end = initial.time;
+    while (cursor < end - 1e-8) {
+      const s = this.store.getState();
+      const active = s.phase === 'world' && s.player.flags.prologue_completed === true;
+      const fuel = s.dormLampFuelHours;
+      const consumesFuel = active && !s.player.flags.campus_restored && fuel > 0;
+      const dayStart = Math.floor(cursor / 1440) * 1440;
+      const tideStop = [360, 600, 960, 1140, 1440].map(t => dayStart + t).find(t => t > cursor + 1e-8)!;
+      const next = Math.min(end, tideStop, consumesFuel ? cursor + fuel * 60 : Infinity);
+      const elapsed = next - cursor;
+      if (elapsed <= 1e-8) break;
+      const hours = elapsed / 60;
+      const locationId = context.locationId ?? s.locationId;
+      const env = fogEnvironment(s, locationId);
+      const sheltered = active && env.sheltered && !context.traveling && !context.escorted;
+      const nutrition = s.stats.nutrition ?? 100;
+      const vigilMul = s.vigilLight === 'dim' ? 0.8 : s.vigilLight === 'dark' ? 0.5 : 1;
+      const growth = context.escorted && active
+        ? escortedExposurePerHour(this.reg, s, cursor)
+        : exposurePerHour(this.reg, s, locationId, cursor);
+      const warded = s.player.flags.campus_ward_site === locationId && !context.traveling;
+      const corruptionBefore = s.stats.corruption ?? 0;
+      const delta = sheltered
+        ? -(LAMP_CORRUPTION_RECOVER_PER_HOUR * vigilMul + (nutrition >= 75 ? 1 : 0)) * hours
+        : warded ? 0 : growth * hours;
+      const manaBonus = (getManaRegenPerMinute(this.reg, s) + manaRegenBonus(s)) * elapsed;
+      const nutMul = nutrition < 40 ? 0.7 : nutrition >= 75 ? 1.15 : 1;
+      const effects: import('./types').Effect[] = [];
+      if (delta !== 0) effects.push({ type: 'modifyStat', target: 'corruption', delta, corruptionSettled: true });
+      if (sheltered) effects.push({ type: 'modifyStat', target: 'hp', delta: 2 * hours * nutMul * vigilMul });
+      if (manaBonus > 0 || sheltered) effects.push({ type: 'modifyStat', target: 'aether', delta: manaBonus + (sheltered ? 3 * hours * nutMul * vigilMul : 0) });
+      // 严重暴露只耗损可恢复的体力；仍保留走回庇护处的机会。
+      if (growth > 0 && delta > 0) {
+        const criticalHours = Math.max(0, hours - Math.max(0, 85 - corruptionBefore) / growth);
+        const loss = Math.min(Math.max(0, (s.stats.hp ?? 100) - 1), 4 * criticalHours);
+        if (loss > 0) effects.push({ type: 'modifyStat', target: 'hp', delta: -loss });
+      }
+      const carryingNoah = getActivePartyIds(s).includes('noah') && s.npcs.noah?.status === 'coma';
+      const noahSheltered = carryingNoah ? sheltered : active && hasLampShelterAt(s, 'dorm_hub');
+      const noahRecovers = s.npcs.noah?.status === 'coma' && noahSheltered;
+      this.effects.dispatch(effects);
+      if (noahRecovers) this.modifyNoahCorruption(-LAMP_CORRUPTION_RECOVER_PER_HOUR * hours);
+      if (consumesFuel) {
+        this.store.mutate(st => { st.dormLampFuelHours = Math.max(0, roundTo(fuel - hours, 8)); });
         this.bus.emit('LAMP_FUEL_CHANGED', { hours: this.store.getState().dormLampFuelHours });
       }
-
-      // 主角灰雾污染自然下降（守夜档位调节：亮灯全速 / 微光折中 / 熄灯减半；休息本身不再附加污染惩罚）
-      const vigil = s.vigilLight ?? 'lit';
-      const vigilMul = vigil === 'lit' ? 1 : vigil === 'dim' ? 0.8 : 0.5;
-      if ((s.stats.corruption ?? 0) > 0) {
-        this.effects.dispatch([{ type: 'modifyStat', target: 'corruption', delta: -Math.round(LAMP_CORRUPTION_RECOVER_PER_HOUR * hours * vigilMul) }]);
-      }
-      // 营养 <40 回魔变慢；>=75 恢复加快
-      const nutrition = s.stats.nutrition ?? 100;
-      const nutMul = nutrition < 40 ? 0.7 : nutrition >= 75 ? 1.15 : 1;
-      const hpRec = Math.round(2 * hours * nutMul * vigilMul);
-      const mpRec = Math.round(3 * hours * nutMul * vigilMul) + manaBonus;
-      if (hpRec > 0 || mpRec > 0) {
-        this.effects.dispatch([
-          { type: 'modifyStat', target: 'hp', delta: hpRec },
-          { type: 'modifyStat', target: 'aether', delta: mpRec },
-        ]);
-      }
-      // 状态平稳（营养>=75）夜间抗污染
-      if (nutrition >= 75) {
-        this.effects.dispatch([{ type: 'modifyStat', target: 'corruption', delta: -Math.max(1, Math.round(hours)) }]);
-      }
-      // 宿舍内昏迷诺亚按每小时 -2 恢复（营养不足时放缓 30%）
-      if (s.npcs.noah?.status === 'coma' && (s.dormLampFuelHours > 0 || s.player.flags.campus_restored)) {
-        const nutTier = nutrition < 40 ? 0.7 : 1;
-        this.modifyNoahCorruption(-LAMP_CORRUPTION_RECOVER_PER_HOUR * hours * nutTier);
-      }
-      this.syncLampBuffs();
-    } else if (manaBonus > 0) {
-      this.effects.dispatch([{ type: 'modifyStat', target: 'aether', delta: manaBonus }]);
+      cursor = next;
     }
-
-    // 非庇护区时间流逝后同样检查药品/前置阈值标记（例如在外面吃药后标记已就绪，回宿舍触发）
+    this.syncLampBuffs();
     this.checkWakeReadiness();
     this.tryAutoWake();
   }

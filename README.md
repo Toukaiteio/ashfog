@@ -13,6 +13,14 @@ npm test         # 15 项核心/端到端/约束自检
 npm run build    # tsc --noEmit + 生产构建
 ```
 
+## 剧情管理
+
+- [剧情情绪曲线](docs/story-emotion-curve.html)：在浏览器中打开，查看主线、关系分支、地区偶遇和节日的情绪走向；绘图库首次加载需要联网。
+- [评分与节奏评估](docs/STORY_EMOTION_REVIEW.md)、[评分数据](docs/story-emotion-data.json)：剧情修改后人工重评，再运行 `npm run docs:emotion` 校验正文定位并同步报告与曲线。更新工具需要 Python 3 和 Node.js。
+- [当前主线设计](docs/MAIN_STORY.md)。
+- [污染机制说明](docs/CORRUPTION_REVIEW.md)：环境暴露、身体症状、庇护恢复、存档兼容与旧探索卡清理范围。
+- [道路探索设计与实现](docs/ROAD_EXPLORATION.md)：固定道路地点、分段寻路、魔物、回收与修灯、动作进度及存档恢复。
+
 ## 三层边界
 
 - `src/core/`：纯 TS 逻辑层（不引用 `ui/`、`content/`，不接触 DOM）。`GameEngine` 组装 `EventBus`、`CommandBus`、`StateStore`、`EffectDispatcher`、`TriggerSystem`、`SaveManager`、`SettingsManager`、`RNG`。
@@ -39,4 +47,4 @@ npm run build    # tsc --noEmit + 生产构建
 
 - `1`–`9`：选择对应序号选项（打字中也会先补全当前段再执行）
 - `Space` / `Enter`：打字中立即补全当前段及队列；点击日志区同样补全
-- `Esc`：关闭当前弹窗
+- `Esc`：取消未完成的耗时选项，或关闭当前弹窗

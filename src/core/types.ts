@@ -10,7 +10,6 @@ import type { QuestProgress, QuestStatus, QuestUpdateAction } from './quests';
 import type { ActiveBuff } from './buffs';
 import type { RegionIntelState } from './exploration';
 import type { CombatPresentationAction, CombatPresentationSequence, CombatPresentationSnapshot, CombatState } from './combat';
-import type { LocationCardProgress } from './exploration/cards';
 import type { AttitudeCapId } from './relationship/AttitudeSystem';
 
 export type ToneColor = 'neutral' | 'safe' | 'warn' | 'danger' | 'arcane';
@@ -36,6 +35,8 @@ export interface LogEntry {
 export interface StoryReadingProgress {
   nodeId: string;
   entryId: string;
+  /** 当前屏幕这批正文的第一条日志，包含同节点内选项发出的对白。 */
+  startEntryId?: string;
   visibleChars: number;
   mapEffectTriggered: boolean;
 }
@@ -55,6 +56,13 @@ export type Condition =
   | { npcAffection: string; op: StatOp; value: number }
   | { npcAttitude: string; op: StatOp; value: number }
   | { npcRomanceable: string; equals?: boolean }
+  | { npcMet: string }
+  | { festivalToday: import('./systems/festivals').FestivalId }
+  | { festivalActivity: import('./systems/festivals').FestivalActivityRequest }
+  | { regionalEncounter: { id: string; stage: 'offered' | 'choice'; optionId?: string } }
+  | { canBeginPartnership: string }
+  | { academicSession: { courseId: import('./systems/academics').CourseId; mode: import('./systems/academics').AcademicMode } }
+  | { partner: string; exposed?: boolean }
   | { npcStatus: string; equals: NpcStatus }
   | { npcAtLocation: string; locationId: string }
   | { npcRemoved: string; equals?: boolean }
@@ -78,13 +86,25 @@ export interface CgSceneDef {
   dialogue: readonly { speakerKey: string; textKey: string }[];
 }
 
+export interface TimeExposureContext {
+  locationId?: string;
+  traveling?: boolean;
+  escorted?: boolean;
+}
+
 export type Effect =
-  | { type: 'modifyStat'; target: string; delta?: number; set?: number; variance?: number; reasonKey?: string }
+  | { type: 'revealWallet' }
+  | { type: 'modifyMoney'; delta: number }
+  | { type: 'roadActivity'; action: 'search' | 'challenge'; siteId: string }
+  | ({ type: 'regionalEncounter' } & import('./systems/regionalEncounterTypes').RegionalEncounterRequest)
+  | ({ type: 'startFestivalActivity' } & import('./systems/festivals').FestivalActivityRequest)
+  | { type: 'finishFestivalActivity' }
+  | { type: 'modifyStat'; target: string; delta?: number; set?: number; variance?: number; reasonKey?: string; corruptionSettled?: boolean }
   | { type: 'addItem'; itemId: string; count?: number }
   | { type: 'removeItem'; itemId: string; count?: number }
   | { type: 'addTag'; tagId: string }
   | { type: 'removeTag'; tagId: string }
-  | { type: 'advanceTime'; minutes: number }
+  | { type: 'advanceTime'; minutes: number; exposure?: TimeExposureContext }
   | { type: 'setFlag'; key: string; value: boolean | number | string; scope?: 'player' | 'world' }
   | { type: 'incrementFlag'; key: string; delta: number; scope?: 'player' | 'world' }
   | { type: 'gotoNode'; nodeId: string }
@@ -100,6 +120,9 @@ export type Effect =
   | { type: 'feedback'; kind: 'shake' | 'flash' | 'pop'; tone?: ToneColor }
   | { type: 'modifyNpcAffection'; npcId: string; delta?: number; set?: number; canDemote?: boolean; source?: string }
   | { type: 'modifyNpcAttitude'; npcId: string; delta?: number; set?: number; canDemote?: boolean; source?: string }
+  | { type: 'beginPartnership'; npcId: string }
+  | { type: 'academicSession'; courseId: import('./systems/academics').CourseId; mode: import('./systems/academics').AcademicMode }
+  | { type: 'exposePartnership'; npcId: string }
   | { type: 'unlockNpcCap'; npcId: string; capId: AttitudeCapId }
   | {
       type: 'attitudeCounter';
@@ -133,9 +156,9 @@ export type Effect =
   | { type: 'modifyLampFuel'; hours: number }
   | { type: 'modifyNoahCorruption'; delta?: number; set?: number }
   | { type: 'learnSpell'; spellId: string }
+  | { type: 'practiceSpell'; spellId: string }
   | { type: 'updateRegionIntel'; regionId: string; intelLevel?: 'unknown' | 'rumored' | 'visited'; exploration?: number; rumoredFog?: 'low' | 'mid' | 'high'; noteKey?: string }
   | { type: 'startCombat'; enemyId: string; initialDamage?: number }
-  | { type: 'exploreOutskirts' }
   | { type: 'setPlayerName'; name: string }
   | { type: 'unlockHudModules'; modules: HudModule[] }
   | { type: 'setObjective'; textKey: string }
@@ -165,6 +188,8 @@ export interface EventChoice {
   condition?: Condition;
   /** 条件不满足时是否仍以禁用态显示（显示“需要：xxx”标签） */
   showWhenLocked?: boolean;
+  /** 独立于可用条件的展示门槛，用于尚未解锁的玩法。 */
+  visibleWhen?: Condition;
   /** 选项额外风险提示等级 */
   risk?: ToneColor;
   /** 手动追加的展示标签（自动标签由效果/条件推导） */
@@ -175,6 +200,8 @@ export interface EventChoice {
   echoLog?: boolean;
   /** 可选：重大影响警告标签文案 key（扁平暗锈红样式展示在选项按钮内） */
   warningKey?: string;
+  /** 将重大承诺直接写在选项中，触屏无需长按也能看见。 */
+  warningInline?: boolean;
   /** 可选：在条件分支中执行的效果（纯数据驱动，避免拆成多个同文案选项） */
   conditionalEffects?: Array<{ condition: Condition; effects: Effect[] }>;
   /** 在本次选项的正文全部显示后生效，避免逐字播放时提前透露信息。 */
@@ -182,10 +209,12 @@ export interface EventChoice {
   /** 完成实作才结算选项；耗魔在展示与执行时按当前队伍和专注计算。 */
   practice?: import('./systems/practice').PracticeKind;
   manaCost?: number;
+  /** 本行动实际使用的已学法术；共用耗魔、熟练度和显示规则。 */
+  spellId?: string;
   /** 绑定地图地点的行动，仍由 CHOOSE 结算。多个行动在同一点时取首个可用项。 */
   mapAction?: { nodeId: string; labelKey: string; condition?: Condition };
-  /** 可选：点击后由 UI 打开对应功能面板（storage 储物箱 / barter 以物易物 / gift 赠礼 / bulletin 公告栏） */
-  openPanel?: 'storage' | 'barter' | 'gift' | 'bulletin';
+  /** 可选：点击后由 UI 打开储物、交易、赠礼、公告栏或商店面板。 */
+  openPanel?: 'storage' | 'barter' | 'gift' | 'bulletin' | 'shop';
   effects: Effect[];
 }
 
@@ -260,9 +289,13 @@ export interface EventNode {
   choices: EventChoice[];
   /** 进入节点时自动执行的效果（如 setNpcMet / advanceTime） */
   onEnterEffects?: Effect[];
+  /** 正文显示到指定短语后结算；每个 id 在本周目只执行一次，并随存档保存。 */
+  textEffects?: Array<{ id: string; textKey: string; afterText: string; effects: Effect[] }>;
   /** 行内命名交互：存在时在选项区原地渲染输入行，提交后进入 nextNodeId */
   naming?: NodeNaming;
   hideWorldMap?: boolean;
+  /** 地图不可见时展示紧凑的循环插画，titleKey 仅供无障碍场景说明。 */
+  mapScene?: { kind: 'scene' | 'journey'; titleKey: string };
   /** 保留地图定位，只开放当前剧情选项所绑定的地点。 */
   mapChoicesOnly?: boolean;
   mapRegion?: 'poplar_town' | 'oran_campus';
@@ -317,8 +350,6 @@ export interface EquipmentStats {
   innerWeightReduction?: number;
   /** 污染增长修正（-0.5 表示污染增长 -50%） */
   corruptionGrowthModifier?: number;
-  /** 污染产生的负面影响修正（-0.8 表示污染影响 -80%） */
-  corruptionImpactModifier?: number;
   /** 魔力自然恢复附加值（每分钟） */
   manaRegenPerMinute?: number;
   /** 幸运值加成 */
@@ -438,8 +469,6 @@ export type EventPayloadMap = {
   NOAH_WOKE_UP: Record<string, never>;
   COMBAT_STARTED: { enemyId: string };
   COMBAT_ENDED: { result: 'victory' | 'retreat' | 'defeat' };
-  CARD_TOGGLED: { cardId: string };
-  CARD_REVEALED: { cardId: string };
   MAGIC_CAST: Record<string, never>;
   COMBAT_TURN: { round: number; log: string[] };
   COMBAT_FEEDBACK: { shake?: 'enemy' | 'player'; float?: string; sound?: 'combat_hit' | 'magic_cast' | 'toast_unlock' };
@@ -448,13 +477,9 @@ export type EventPayloadMap = {
   COMBAT_PRESENTATION_CANCELLED: { id: number };
   COMBAT_PLAYBACK_CHANGED: { active: boolean; cancelled?: boolean };
   COMBAT_PLAYBACK_CUE: { sounds: Array<'combat_hit' | 'magic_cast' | 'toast_unlock'> };
-  EXPLORE_CARD_RESOLVED: { cardId: string; choiceId: string };
-  EXPLORE_CARD_ADVANCED: Record<string, never>;
-  EXPLORE_RETREAT: { regionId: string };
   CRAFT_COMPLETED: { recipeId: string; coatRestored: boolean };
   RECIPE_UNLOCKED: { recipeId: string };
   LORE_FRAGMENT_GAINED: { fragmentId: string };
-  EXPLORE_CARD_ADVANCE: Record<string, never>;
   CAMPUS_ACTION: { label: string; summary: string };
   REGION_INTEL_UPDATED: { regionId: string };
   CINEMATIC_BLACKOUT: { duration: number };
@@ -464,9 +489,6 @@ export type EventPayloadMap = {
   UI_TOAST: { textKey: string };
   NPC_ECO_CHANGED: Record<string, unknown>;
   BARTER_VIEW_REFRESH: Record<string, unknown>;
-  EVAC_STAGE_CHANGED: { stage: number };
-  EXILE_STARTED: Record<string, unknown>;
-  SLEPT_WITH_VIGIL: { mode: string; prevTime: number };
 };
 
 export type EventType = keyof EventPayloadMap;
@@ -506,8 +528,6 @@ export const EVENT_TYPES: EventType[] = [
   'NOAH_WOKE_UP',
   'COMBAT_STARTED',
   'COMBAT_ENDED',
-  'CARD_TOGGLED',
-  'CARD_REVEALED',
   'MAGIC_CAST',
   'COMBAT_TURN',
   'COMBAT_FEEDBACK',
@@ -516,9 +536,6 @@ export const EVENT_TYPES: EventType[] = [
   'COMBAT_PRESENTATION_CANCELLED',
   'COMBAT_PLAYBACK_CHANGED',
   'COMBAT_PLAYBACK_CUE',
-  'EXPLORE_CARD_RESOLVED',
-  'EXPLORE_CARD_ADVANCED',
-  'EXPLORE_RETREAT',
   'CRAFT_COMPLETED',
   'RECIPE_UNLOCKED',
   'LORE_FRAGMENT_GAINED',
@@ -527,7 +544,7 @@ export const EVENT_TYPES: EventType[] = [
   'CG_REQUESTED',
   'MAP_PEEK_REQUESTED',
   'MAP_PEEK_CLEARED',
-  'UI_TOAST', 'NPC_ECO_CHANGED', 'EVAC_STAGE_CHANGED', 'EXILE_STARTED', 'SLEPT_WITH_VIGIL', 'BARTER_VIEW_REFRESH',
+  'UI_TOAST', 'NPC_ECO_CHANGED', 'BARTER_VIEW_REFRESH',
 ];
 
 export interface TriggerDef {
@@ -587,6 +604,10 @@ export type PartyPocketContainerId = `party:${string}`;
 export type ItemContainerId = 'inventory' | 'bag' | 'storage' | PartyPocketContainerId;
 
 export interface GameState {
+  /** 独立于背包与生存属性的魔导卡余额；旧存档由加载流程补齐。 */
+  wallet?: { balance: number; revealed: boolean };
+  journey?: import('./systems/roadTypes').Journey;
+  roads?: import('./systems/roadTypes').RoadState;
   schemaVersion: number;
   runId: string;
   rngState: number;
@@ -605,6 +626,9 @@ export interface GameState {
   objectiveKey: string | null;
   /** NPC 运行时状态，按 NPC id 索引 */
   npcs: Record<string, NpcRuntimeState>;
+  partnerships?: import('./relationship/PartnershipSystem').PartnershipState;
+  festivals?: import('./systems/festivals').FestivalState;
+  regionalEncounters?: import('./systems/regionalEncounterTypes').RegionalEncounterState;
   /** JRPG 分阶段图鉴解锁进度（跨存档持久化） */
   codex: CodexState;
   /** 已解锁成就：achievementId -> 解锁时间（游戏内分钟数） */
@@ -635,14 +659,10 @@ export interface GameState {
   regionIntel: Record<string, RegionIntelState>;
   /** 当前回合制战斗状态（null 表示非战斗状态） */
   combat: CombatState | null;
-  /** 地点卡片探索进度（卡片 id -> 状态） */
-  locationCards: Record<string, LocationCardProgress>;
-  /** 野外单卡事件流卡堆状态（进入野外区域时生成，离开清空） */
-  exploreDeck: import('./exploration/ExploreDeckEngine').ExploreDeckState | null;
-  /** 双层级事件卡堆（批次A架构） */
-  exploreDeckV2: import('./systems/deckEngineV2').ExploreDeckStateV2 | null;
-  /** 轻构筑：2 主动术式槽 + 1 被动技巧槽（随身，不绑宿舍） */
+  /** 旧存档兼容字段，不再参与法术或技巧的可用性判断。 */
   archetypeSlots: { actives: string[]; passive: string };
+  /** 法术熟练度 0..100。 */
+  spellMastery?: Record<string, number>;
   /** 三位 NPC 动态生态状态 */
   npcDynamic: import('./systems/config').NpcDynamicState;
   /** 图鉴：魔物解析计数 */
@@ -653,20 +673,8 @@ export interface GameState {
   vigilLight: 'lit' | 'dim' | 'dark' | null;
   /** 探索度 100% 解锁的随身特质（跨房间永久保留） */
   playerTraits?: import('./systems/config').TraitId[];
-  /** 累计探索趟数（cooldownRuns 冷却参考） */
-  exploreRunCount?: number;
-  /** 卡片 -> 上次出现趟数 */
-  exploreCardCooldowns?: Record<string, number>;
   /** 已发放 50% 补给的区域 */
   regionRewards50?: string[];
-  /** 结界衰减与撤离阶段：0 日常 1 征兆 2 通知说明 3 打包整备 4 离楼 5 暴露 6 分流 7 失散 8 流亡 */
-  evacStep?: number;
-  evacOmenSeenCount?: number;
-  evacOmenLastDay?: number;
-  evacDoorKnockDone?: boolean;
-  evacBriefDone?: boolean;
-  /** 上次触发驻地突发卡的日期 */
-  lastFootholdDeckDay?: number;
   stats: Record<string, number>;
   inventory: Record<string, number>;
   /** 当前穿戴的 7 个装备槽位（无装备时对应键缺省） */
@@ -697,6 +705,8 @@ export interface GameState {
 }
 
 export type Command =
+  | { type: 'REVEAL_STORY_TEXT'; entryId: string; visibleChars: number }
+  | { type: 'BUY_GOODS'; offerId: string }
   | { type: 'NEW_GAME'; seed?: number }
   | { type: 'PRACTICE_INPUT'; input: string; waitForText?: boolean }
   | { type: 'ALLOCATE_POINT'; attribute: string }
@@ -728,21 +738,13 @@ export type Command =
   | { type: 'COMBAT_ACTION'; action: 'attack' | 'spell' | 'defend' | 'item' | 'retreat'; spellId?: string; itemId?: string }
   | { type: 'COMBAT_SUPPORT'; kind: 'mana' | 'distract' }
   | { type: 'COMBAT_COVER' }
-  | { type: 'TOGGLE_CARD'; cardId: string }
-  | { type: 'CHOOSE_CARD'; cardId: string; choiceId: string }
-  | { type: 'COLLECT_REGION' }
-  | { type: 'OPEN_EXPLORE_REGION'; regionId: string }
-  | { type: 'WORLD_MAP_PATH_TRAVEL'; targetNodeId: string }
-  | { type: 'EXPLORE_V2_SCOUT' }
-  | { type: 'EXPLORE_V2_MOVE'; cardId: string }
-  | { type: 'EXPLORE_V2_INVESTIGATE' }
-  | { type: 'EXPLORE_V2_REST' }
-  | { type: 'EXPLORE_V2_CHOOSE'; choiceId: string }
-  | { type: 'EXPLORE_V2_ADVANCE' }
-  | { type: 'EXPLORE_V2_RETREAT' }
-  | { type: 'FOOTHOLD_DECK' }
-  | { type: 'SET_VIGIL'; mode: 'lit' | 'dim' | 'dark' }
-  | { type: 'SLEEP_VIGIL'; mode: 'lit' | 'dim' | 'dark' }
+  | { type: 'WORLD_MAP_PATH_TRAVEL'; targetNodeId: string; deferred?: boolean }
+  | { type: 'TRAVEL_STEP'; journeyId: number; cursor: number }
+  | { type: 'TRAVEL_PAUSE' }
+  | { type: 'TRAVEL_RESUME'; deferred?: boolean }
+  | { type: 'TRAVEL_CANCEL' }
+  | { type: 'TRAVEL_RESPONSE'; response: import('./systems/roadTypes').RoadResponse }
+  | { type: 'SET_TRAVEL_OPTIONS'; mode?: 'fast' | 'safe'; stopAtDiscoveries?: boolean }
   | { type: 'REFRESH_NPC_ECO' };
 
 export interface ScavengePoolEntry {

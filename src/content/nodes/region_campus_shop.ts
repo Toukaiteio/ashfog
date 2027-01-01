@@ -5,7 +5,7 @@ export default campusSite('campus_shop', {
   revisits: [['shop_shutter_fixed', 'shop_lamp_fixed'], 'shop_shutter_fixed', 'shop_lamp_fixed'],
   choices: [
     regionAction('shop_scavenge_food', 15, {
-      condition: missing('shop_shutter_fixed'), stats: { corruption: 2 }, items: { rations: 1, milk: 1 },
+      condition: missing('shop_shutter_fixed'), items: { rations: 1, milk: 1 },
     }),
     action('shop_sort_food', 12, { condition: has('shop_shutter_fixed'), items: { rations: 1, milk: 1 } }),
     regionAction('shop_scavenge_junk', 15, { items: { mat_tape: 1, campus_junk: 1 } }),

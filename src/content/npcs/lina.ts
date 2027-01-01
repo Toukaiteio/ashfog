@@ -30,6 +30,16 @@ const npc: NpcDefinition = {
           { start: '18:30', end: '23:30', locationId: 'dorm_304', activity: '在 304 寝室照看昏迷的艾琳' },
         ],
       },
+      { id: 'restored_campus_barter', when: { hasFlag: 'campus_restored' }, slots: [
+        { start: '23:30', end: '07:30', locationId: 'dorm_304', activity: '回寝室睡觉，摊位暂停交换' },
+        { start: '07:30', end: '08:30', locationId: 'dorm_hall', activity: '吃早饭，摆好交换用的物品' },
+        { start: '08:30', end: '11:30', locationId: 'dorm_hall', activity: '在大厅交换物资，记录大家的急需' },
+        { start: '11:30', end: '13:00', locationId: 'campus_canteen', activity: '去食堂吃午饭，顺便取要换的食品' },
+        { start: '13:00', end: '17:30', locationId: 'dorm_hall', activity: '整理交换物品，替外出的学生保留口信' },
+        { start: '17:30', end: '19:00', locationId: 'dorm_hall', activity: '吃晚饭，和艾琳一起核对当天的物资' },
+        { start: '19:00', end: '21:00', locationId: 'region_study_room', activity: '整理账目，抽空看一会儿书' },
+        { start: '21:00', end: '23:30', locationId: 'dorm_304', activity: '收摊后洗漱，和艾琳聊聊当天的事' },
+      ] },
     ],
     slots: [
       { start: '23:30', end: '07:30', locationId: 'dorm_304', activity: '回 304 寝室休息' },

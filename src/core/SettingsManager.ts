@@ -22,6 +22,13 @@ export const DEFAULT_SETTINGS: GameSettings = {
 
 type SettingsListener = (settings: GameSettings) => void;
 
+/** 兼容旧版设置按钮将布尔值存成字符串的情况。 */
+function booleanSetting(value: unknown, fallback: boolean): boolean {
+  if (value === true || value === 'true') return true;
+  if (value === false || value === 'false') return false;
+  return fallback;
+}
+
 export class SettingsManager {
   private settings: GameSettings;
   private listeners = new Set<SettingsListener>();
@@ -36,7 +43,12 @@ export class SettingsManager {
       const raw = this.storage.getItem(this.key);
       if (!raw) return { ...DEFAULT_SETTINGS };
       const parsed = JSON.parse(raw) as Partial<GameSettings>;
-      return { ...DEFAULT_SETTINGS, ...parsed };
+      return {
+        ...DEFAULT_SETTINGS,
+        ...parsed,
+        motion: booleanSetting(parsed.motion, DEFAULT_SETTINGS.motion),
+        sound: booleanSetting(parsed.sound, DEFAULT_SETTINGS.sound),
+      };
     } catch {
       return { ...DEFAULT_SETTINGS };
     }

@@ -3,7 +3,7 @@ import type { GameState } from '../core/types';
 import { isNpcPermanentlyRemoved, type NpcDefinition, type NpcRuntimeState } from '../core/npc';
 import { getAttitudeDisplayInfo } from '../core/relationship/AttitudeSystem';
 import { escapeHtml } from './Modals';
-import { renderAttitudeMeterHtml } from './attitudeView';
+import { renderAttitudeMeterHtml, renderPartnershipHtml } from './attitudeView';
 
 export interface MetNpcView {
   def: NpcDefinition;
@@ -52,6 +52,7 @@ export function renderNpcRowsHtml(reg: ContentRegistry, state: GameState): strin
           <span class="npc-status tone-${status.tone}">${escapeHtml(statusText)}</span>
         </div>
         ${meterHtml}
+        ${renderPartnershipHtml(reg, state, def.id)}
       </div>`;
     })
     .join('');

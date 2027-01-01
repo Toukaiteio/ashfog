@@ -1,17 +1,25 @@
 import type { GameEngine } from '../core/GameEngine';
 import type { GameState } from '../core/types';
-import { ARCHETYPE_SPELLS, equippedArchetypes, isSpellUnlocked } from '../core/systems/config';
-import { PortableCraftEngine } from '../core/systems/portableCraft';
+import { ARCHETYPE_SPELLS, isSpellUnlocked } from '../core/systems/config';
+import { spellMastery, spellMasteryDiscount } from '../core/systems/spellMastery';
 import {
   ATTRIBUTES, ATTRIBUTE_MAX, attribute, dexterityDiscount, manaRegenBonus,
   payableSpellMp, readProgression, spellPower, type AttributeId,
 } from '../core/systems/progression';
 import { isFreeWorldMap } from '../core/systems/worldMap';
+import { COURSES, courseProgress } from '../core/systems/academics';
+
+export function renderAcademicProgress(s: GameState): string {
+  if (!s.player.flags.academy_enrolled) return '';
+  return `<div class="rpg-academics"><div class="rpg-heading">大学课程<span>知识 60 可考核</span></div>
+    ${COURSES.map(c => {
+      const p = courseProgress(s, c.id);
+      return `<div class="rpg-course"><span>${c.title}</span><span>${p.passed ? '已通过' : `${p.knowledge} / 100`}</span></div>`;
+    }).join('')}
+    <p class="rpg-note">阶梯教室 13:00–14:30 · 校医室 09:00–10:30 可开始上课或考核。自习在自习室；每日最多学习三次。课程不会限制主线进度。</p></div>`;
+}
 
 const names: Record<AttributeId, string> = { body: '体魄', magic: '魔力', focus: '专注', dexterity: '灵巧' };
-const slots = ['active0', 'active1', 'passive'] as const;
-type Slot = typeof slots[number];
-const slotNames: Record<Slot, string> = { active0: '主动 1', active1: '主动 2', passive: '被动' };
 
 function text(host: HTMLElement, selector: string, value: string): void {
   const node = host.querySelector(selector)!;
@@ -28,57 +36,31 @@ function bonus(s: GameState, id: AttributeId): string {
   }
 }
 
-/** 随身整备和属性栏共享同一份装配控件，按下已选槽位即卸下。 */
+/** 法术学会即可使用，技巧自动生效；不再显示装配槽和卸下按钮。 */
 export function renderSpellLoadout(engine: GameEngine, host: HTMLElement): void {
   const s = engine.store.getState();
-  const equipped = equippedArchetypes(s);
-  const current: Record<Slot, string> = {
-    active0: equipped.actives[0], active1: equipped.actives[1], passive: equipped.passive,
-  };
-  if (!host.querySelector('.rpg-loadout')) {
-    host.innerHTML = `<div class="rpg-loadout">
-      <div class="rpg-heading">已学术式<span data-rpg-instruction></span></div>
+  if (!host.querySelector('.rpg-spellbook')) {
+    host.innerHTML = `<div class="rpg-loadout rpg-spellbook">
+      <div class="rpg-heading">已学法术<span>学会即可使用</span></div>
       ${ARCHETYPE_SPELLS.map((spell) => `<div class="rpg-spell" data-rpg-spell="${spell.id}">
         <div><span data-name></span> <span class="rpg-note" data-cost></span></div>
-        <div class="rpg-slot-controls">${slots.filter((slot) => slot.startsWith(spell.kind)).map((slot) =>
-          `<button type="button" data-rpg-slot="${slot}">${slotNames[slot]}</button>`).join('')}</div>
+        <span class="rpg-note rpg-mastery" data-mastery></span>
         <div class="rpg-note rpg-description"></div>
       </div>`).join('')}
-      <div class="rpg-note" data-life-spells></div>
+      <p class="rpg-note rpg-mastery-help">有效使用后熟练度 +0.5。每 20 点减少 2% 耗魔，最多 10%。学会即可解决对应的问题。</p>
     </div>`;
-    const craft = new PortableCraftEngine(engine);
-    host.querySelectorAll<HTMLButtonElement>('[data-rpg-slot]').forEach((button) => {
-      button.onclick = () => {
-        const id = button.closest<HTMLElement>('[data-rpg-spell]')!.dataset.rpgSpell!;
-        const slot = button.dataset.rpgSlot as Slot;
-        const selected = button.getAttribute('aria-pressed') === 'true';
-        if (craft.equipSpell(selected ? '' : id, slot)) renderSpellLoadout(engine, host);
-      };
-    });
   }
-  text(host, '[data-rpg-instruction]', s.combat ? '战斗中不可换装' : '再按已选槽可卸下');
   for (const spell of ARCHETYPE_SPELLS) {
     const row = host.querySelector<HTMLElement>(`[data-rpg-spell="${spell.id}"]`)!;
     row.hidden = !isSpellUnlocked(s, spell);
     if (row.hidden) continue;
+    const mastery = spellMastery(s, spell.id);
     text(row, '[data-name]', spell.name);
-    text(row, '[data-cost]', spell.kind === 'active' ? `耗魔 ${payableSpellMp(s, spell.mpCost)}` : '技巧');
+    text(row, '[data-cost]', spell.kind === 'passive' ? '学会后自动生效' : `耗魔 ${Number(payableSpellMp(s, spell.mpCost, spell.id).toFixed(2))}`);
+    text(row, '[data-mastery]', spell.kind === 'passive' ? '技巧' : `熟练度 ${Number(mastery.toFixed(1))} / 100`);
     text(row, '.rpg-description', spell.combatDesc);
-    row.querySelectorAll<HTMLButtonElement>('[data-rpg-slot]').forEach((button) => {
-      const slot = button.dataset.rpgSlot as Slot;
-      const selected = current[slot] === spell.id;
-      const label = selected ? (slot === 'passive' ? '已装配' : `已装 ${slot === 'active0' ? 1 : 2}`) : slotNames[slot];
-      if (button.textContent !== label) button.textContent = label;
-      button.disabled = Boolean(s.combat);
-      button.setAttribute('aria-pressed', String(selected));
-      button.setAttribute('aria-label', `${spell.name}，${slotNames[slot]}`);
-      button.title = `${selected ? '卸下' : '装入'}${slotNames[slot]}：${spell.name}`;
-    });
+    row.title = spell.kind === 'passive' ? spell.eventTag : `耗魔减少 ${Math.round(spellMasteryDiscount(s, spell.id) * 100)}%`;
   }
-  const life: string[] = [];
-  if (s.learnedSpells.includes('glimmer_scout')) life.push('微光探路');
-  if (s.player.flags.spell_channel) life.push('导流');
-  text(host, '[data-life-spells]', life.length ? `生活术式 · ${life.join('、')}（无需装配）` : '');
 }
 
 /** 两个 HUD 各自持有原生折叠状态；刷新只更新数值，不替换可聚焦节点。 */
@@ -93,6 +75,7 @@ export function renderProgression(engine: GameEngine, host: HTMLElement): void {
         <button type="button" aria-label="${names[id]}加一点">+1</button>
       </div>`).join('')}
       <div data-rpg-loadout></div>
+      <div data-academic-progress></div>
     </details>`;
     details = host.querySelector<HTMLDetailsElement>('details.rpg-progress')!;
     details.ontoggle = () => renderProgression(engine, host);
@@ -109,7 +92,7 @@ export function renderProgression(engine: GameEngine, host: HTMLElement): void {
   text(details, '[data-rpg-level]', `等级 ${level}`);
   text(details, '[data-rpg-points]', `可用点数 ${points}`);
   if (!details.open) return;
-  const canSpend = isFreeWorldMap(s) && !s.practice && !s.combat && !s.exploreDeckV2 && !s.pendingChoiceText;
+  const canSpend = isFreeWorldMap(s) && !s.practice && !s.combat && !s.pendingChoiceText;
   text(details, '[data-rpg-xp]', required ? `经验 ${experience} / ${required}` : '已满级');
   text(details, '[data-rpg-hint]', canSpend ? `每项上限 ${ATTRIBUTE_MAX}` : '自由行动时可加点');
   for (const id of ATTRIBUTES) {
@@ -123,4 +106,7 @@ export function renderProgression(engine: GameEngine, host: HTMLElement): void {
     button.tabIndex = available ? 0 : -1;
   }
   renderSpellLoadout(engine, details.querySelector<HTMLElement>('[data-rpg-loadout]')!);
+  const academicHost = details.querySelector<HTMLElement>('[data-academic-progress]')!;
+  const academicHtml = renderAcademicProgress(s);
+  if (academicHost.innerHTML !== academicHtml) academicHost.innerHTML = academicHtml;
 }

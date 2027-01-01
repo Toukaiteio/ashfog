@@ -100,7 +100,7 @@ describe('世界观与视觉硬约束扫描', () => {
     expect(reg.survivalStats().map((s) => s.id)).toEqual(['hunger', 'thirst', 'nutrition']);
     expect(reg.items.all().length).toBeGreaterThanOrEqual(5);
     expect(reg.tags.all().length).toBeGreaterThanOrEqual(2);
-    expect(reg.nodes.all().filter((n) => n.phase === 'prologue')).toHaveLength(12);
+    expect(reg.nodes.all().filter((n) => n.phase === 'prologue')).toHaveLength(14);
     expect(reg.npcs.get('noah')).toMatchObject({
       id: 'noah',
       name: '诺亚',

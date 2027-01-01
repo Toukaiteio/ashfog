@@ -234,6 +234,22 @@
   transform: translate3d(0, 0, 0);
 }
 
+.stat-item[data-stat-id='corruption'] { border: 0; text-align: left; font: inherit; min-width: 0; cursor: pointer; }
+.stat-item[data-stat-id='corruption']:focus-visible { outline: 1px solid #74848C; outline-offset: 4px; }
+.stat-item.is-detail-open .stat-tooltip { opacity: 1; transform: translate3d(0, 0, 0); }
+.stat-name:has(.corruption-stage), .m-stat-name:has(.corruption-stage) { display: flex; align-items: baseline; gap: 4px; }
+.corruption-stage { color: #8B949E; font-size: 10px; letter-spacing: 0; font-weight: 400; }
+[data-corruption-stage='mild'] .corruption-stage { color: #B8AA8C; }
+[data-corruption-stage='impaired'] .corruption-stage,
+[data-corruption-stage='severe'] .corruption-stage { color: #CBA16F; }
+[data-corruption-stage='critical'] .corruption-stage { color: #D98279; }
+.corruption-detail-title { display: block; font-weight: 600; margin-bottom: 7px; }
+.corruption-fields { margin: 0; }
+.corruption-fields > div { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 2px 8px; }
+.corruption-fields dt { color: #4F5A64; }
+.corruption-fields dd { margin: 0; }
+.stat-item[data-stat-id='corruption'] .stat-tooltip p { margin: 7px 0 0; }
+
 .trait-chips {
   display: flex;
   flex-wrap: wrap;

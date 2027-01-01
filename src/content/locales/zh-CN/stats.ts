@@ -18,7 +18,12 @@ const messages = {
   corruption: {
     name: "污染",
     short: "污染",
-    desc: "污染代表灰雾进入身体的程度。污染达到 40 会出现异常，降到 20 以下恢复正常。",
+    desc: "污染代表身体内残留的灰雾侵蚀。雾中停留和赶路会积累，护具减少新暴露，灯下与药物帮助恢复。达到40/65/85时，作业耗时和施法消耗分别增加10%/20%/35%。",
+    stage: { stable: '稳定', mild: '轻度', impaired: '不适', severe: '严重', critical: '危急' },
+    detail: {
+      open: '查看污染详情', environment: '当前环境', trend: '污染变化', equipment: '装备修正', ward: '护幕保护',
+      recover: '每小时恢复 {value}', exposure: '每小时污染 +{value}', no_change: '暂不累积',
+    },
   },
   load: {
     name: "负重",

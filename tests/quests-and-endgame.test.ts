@@ -22,7 +22,7 @@ function makeEngine() {
 /** 通过真实序章推进至 awaken_corridor（默认 normal 分支） */
 function advanceToAwakenCorridor(engine: GameEngine, estranged = false) {
   engine.dispatch({ type: 'NEW_GAME', seed: 10 });
-  for (const cid of ['departure_go', 'station_board', 'train_arrive']) {
+  for (const cid of ['departure_go', 'station_board', 'train_arrive', 'arrival_go_university', 'enrollment_go_dorm']) {
     engine.dispatch({ type: 'CHOOSE', choiceId: cid });
   }
   engine.dispatch({ type: 'SUBMIT_NAME', name: '阿岚' });

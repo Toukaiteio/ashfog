@@ -1,6 +1,5 @@
 import type { GameEngine } from '../core/GameEngine';
-import { STORY_MAP_LANDMARKS } from '../content/exploreMaps/worldGraph';
-import type { WorldMapLandmark } from '../core/systems/worldMapTypes';
+import type { WorldMapLandmark, WorldMapTextCue } from '../core/systems/worldMapTypes';
 import {
   buildWorldMapGraph,
   canShowPersistentWorldMap,
@@ -15,6 +14,10 @@ import { escapeHtml } from './Modals';
 import { WorldMapSmokeLayer } from './worldMapFogCanvas';
 import { buildWarFogSvg, edgePath, storyMapViewBox } from './worldMapPresentation';
 import { StoryMapEffects } from './StoryMapEffects';
+import { roadTerrainSvg, roadViewBox } from './roadMapPresentation';
+import { MapSceneStage } from './MapSceneStage';
+import { MapCameraTransition } from './MapCameraTransition';
+import { findStoryMapPath } from '../core/systems/storyMapTravel';
 
 export interface WorldMapPeekOptions {
   duration?: number;
@@ -106,39 +109,9 @@ function sampleEdgePoint(
   };
 }
 
-function findGraphPath(edges: readonly WorldMapEdgeView[], startId: string, goalId: string): string[] | null {
-  if (startId === goalId) return [startId];
-  const adj = new Map<string, string[]>();
-  for (const e of edges) {
-    if (!adj.has(e.from)) adj.set(e.from, []);
-    if (!adj.has(e.to)) adj.set(e.to, []);
-    adj.get(e.from)!.push(e.to);
-    adj.get(e.to)!.push(e.from);
-  }
-  if (!adj.has(startId) || !adj.has(goalId)) return null;
-  const prev = new Map<string, string | null>([[startId, null]]);
-  const queue = [startId];
-  while (queue.length > 0) {
-    const cur = queue.shift()!;
-    if (cur === goalId) break;
-    for (const next of adj.get(cur) ?? []) {
-      if (prev.has(next)) continue;
-      prev.set(next, cur);
-      queue.push(next);
-    }
-  }
-  if (!prev.has(goalId)) return null;
-  const path: string[] = [];
-  let cursor: string | null = goalId;
-  while (cursor) {
-    path.push(cursor);
-    cursor = prev.get(cursor) ?? null;
-  }
-  return path.reverse();
-}
-
 export class CenterMapPanel {
   private root: HTMLElement | null = null;
+  private stage: MapSceneStage | null = null;
   private lastSig = '';
   private lastFogSig = '';
   private lastFocusMapId = '';
@@ -155,10 +128,12 @@ export class CenterMapPanel {
   private peekAnim: PeekAnimState | null = null;
   private peekNodeId: string | null = null;
   private storyLandmark: WorldMapLandmark | null = null;
+  private storyLandmarkUntil = 0;
   private viewBox: WorldMapViewBox = { x: 0, y: 0, w: 1230, h: 600 };
   private worldW = 4680;
   private worldH = 1320;
   private smokeLayer: WorldMapSmokeLayer;
+  private readonly camera: MapCameraTransition;
   private dragging = false;
   private dragMoved = false;
   private dragStartX = 0;
@@ -171,6 +146,15 @@ export class CenterMapPanel {
     private readonly onChoice: (choiceId: string) => void,
     private readonly storyEffects = new StoryMapEffects(),
   ) {
+    this.camera = new MapCameraTransition(
+      () => this.viewBox,
+      (view) => {
+        this.viewBox = this.clampViewBox(view);
+        const board = this.root?.querySelector<HTMLElement>('.wmap-board');
+        if (board) this.syncViewport(board);
+      },
+      () => this.motionEnabled(),
+    );
     this.smokeLayer = new WorldMapSmokeLayer(
       () => this.viewBox,
       () => this.motionEnabled(),
@@ -182,14 +166,15 @@ export class CenterMapPanel {
     const el = document.createElement('div');
     el.id = 'world-map-host';
     el.className = 'wmap-host';
-    el.hidden = true;
     const logBox = document.getElementById('log-box');
     if (logBox?.parentElement) {
-      logBox.parentElement.insertBefore(el, logBox);
+      logBox.parentElement.insertBefore(el, document.getElementById('festival-scene') ?? logBox);
     } else {
       document.querySelector('.center-inner')?.prepend(el);
     }
     this.root = el;
+    this.stage?.dispose();
+    this.stage = new MapSceneStage(el);
     this.lastSig = '';
     this.lastFogSig = '';
     this.lastFoggedIds = null;
@@ -200,11 +185,14 @@ export class CenterMapPanel {
   }
 
   unmount(): void {
+    this.camera.cancel();
     this.cancelTravel();
     this.cancelPeekAnim();
     this.smokeLayer.stop();
     this.peekNodeId = null;
     this.storyLandmark = null;
+    this.stage?.dispose();
+    this.stage = null;
     this.root?.remove();
     this.root = null;
     this.lastSig = '';
@@ -239,23 +227,35 @@ export class CenterMapPanel {
   }
 
   resetHistory(): void {
+    this.stage?.resetTransition();
+    this.camera.cancel();
     this.cancelTravel();
-    this.clearPeek(true);
+    this.clearPeek(false);
     this.lastCurrentId = null;
     this.lastLocId = null;
     this.lastSig = '';
     this.lastFogSig = '';
     this.lastFoggedIds = null;
     this.lastStoryFocus = '';
+    this.lastFocusMapId = '';
   }
 
-  showStoryLandmark(key?: string): void {
-    const landmark = key && STORY_MAP_LANDMARKS.get(key);
-    if (landmark) this.peek(landmark.nodeId, { returnAfter: false }, landmark);
+  showStoryCue(cue: WorldMapTextCue): void {
+    this.peek(cue.nodeId, { duration: cue.duration, returnAfter: !cue.landmark }, cue.landmark);
   }
 
-  clearStoryLandmark(): void {
-    if (this.storyLandmark) this.clearPeek(true);
+  clearStoryLandmark(holdBriefly = false): void {
+    if (!this.storyLandmark) return;
+    const anim = this.peekAnim;
+    const remaining = this.storyLandmarkUntil - performance.now();
+    if (holdBriefly && anim && remaining > 0) {
+      if (anim.timerId !== null) window.clearTimeout(anim.timerId);
+      anim.timerId = window.setTimeout(() => {
+        if (this.peekAnim === anim) this.clearPeek(true);
+      }, remaining);
+    } else {
+      this.clearPeek(true);
+    }
   }
 
   peek(targetKey: string, options: WorldMapPeekOptions = {}, landmark: WorldMapLandmark | null = null): boolean {
@@ -270,6 +270,7 @@ export class CenterMapPanel {
     );
     if (!targetNode) return false;
 
+    this.camera.cancel();
     this.cancelTravel();
     const originViewBox = this.peekAnim?.originViewBox ?? { ...this.viewBox };
     this.cancelPeekAnim();
@@ -284,6 +285,8 @@ export class CenterMapPanel {
     });
 
     this.storyLandmark = landmark;
+    // 补全或瞬间显示整段对白时，也给标注留出可见时间。
+    this.storyLandmarkUntil = landmark ? performance.now() + 2400 : 0;
     this.peekNodeId = targetNode.id;
     this.syncFogAndPeekVisuals(board);
 
@@ -339,10 +342,10 @@ export class CenterMapPanel {
     this.cancelPeekAnim();
     this.peekNodeId = null;
     this.storyLandmark = null;
+    this.storyLandmarkUntil = 0;
     if (board) {
       if (returnView && origin) {
-        this.viewBox = this.clampViewBox(origin);
-        this.syncViewport(board);
+        this.camera.moveTo(this.clampViewBox(origin));
       }
       this.syncFogAndPeekVisuals(board);
     }
@@ -445,7 +448,7 @@ export class CenterMapPanel {
   }
 
   isVisible(): boolean {
-    return Boolean(this.root?.isConnected && !this.root.hidden);
+    return Boolean(this.root?.isConnected && this.stage?.mapVisible);
   }
 
   private motionEnabled(): boolean {
@@ -472,18 +475,23 @@ export class CenterMapPanel {
     return { x, y, w, h };
   }
 
+  private viewBoxKeepingPoint(view: WorldMapViewBox, wx: number, wy: number): WorldMapViewBox {
+    if (this.dragging) return view;
+    const padX = view.w * 0.14;
+    const padY = view.h * 0.16;
+    let nx = view.x;
+    let ny = view.y;
+    if (wx < view.x + padX) nx = wx - padX;
+    else if (wx > view.x + view.w - padX) nx = wx - (view.w - padX);
+    if (wy < view.y + padY) ny = wy - padY;
+    else if (wy > view.y + view.h - padY) ny = wy - (view.h - padY);
+    return this.clampViewBox({ ...view, x: nx, y: ny });
+  }
+
   private panToKeepInView(board: HTMLElement, wx: number, wy: number): void {
-    if (this.dragging) return;
-    const padX = this.viewBox.w * 0.14;
-    const padY = this.viewBox.h * 0.16;
-    let nx = this.viewBox.x;
-    let ny = this.viewBox.y;
-    if (wx < this.viewBox.x + padX) nx = wx - padX;
-    else if (wx > this.viewBox.x + this.viewBox.w - padX) nx = wx - (this.viewBox.w - padX);
-    if (wy < this.viewBox.y + padY) ny = wy - padY;
-    else if (wy > this.viewBox.y + this.viewBox.h - padY) ny = wy - (this.viewBox.h - padY);
-    if (nx !== this.viewBox.x || ny !== this.viewBox.y) {
-      this.viewBox = this.clampViewBox({ x: nx, y: ny, w: this.viewBox.w, h: this.viewBox.h });
+    const next = this.viewBoxKeepingPoint(this.viewBox, wx, wy);
+    if (next.x !== this.viewBox.x || next.y !== this.viewBox.y) {
+      this.viewBox = next;
       this.syncViewport(board);
     }
   }
@@ -557,6 +565,8 @@ export class CenterMapPanel {
     };
     this.travelAnim = anim;
 
+    this.camera.cancel();
+    this.cancelPeekAnim();
     board.classList.add('is-traveling');
     const nodesLayer = board.querySelector<HTMLElement>('.wmap-nodes');
     const marker = document.createElement('span');
@@ -565,6 +575,7 @@ export class CenterMapPanel {
     marker.dataset.wx = String(pathNodes[0].x);
     marker.dataset.wy = String(pathNodes[0].y);
     nodesLayer?.appendChild(marker);
+    this.panToKeepInView(board, pathNodes[0].x, pathNodes[0].y);
     this.syncViewport(board);
 
     const edgeEls = Array.from(board.querySelectorAll<SVGElement>('.wmap-edge'));
@@ -611,6 +622,11 @@ export class CenterMapPanel {
         this.engine.dispatch({ type: 'WORLD_MAP_PATH_TRAVEL', targetNodeId: anim.targetNodeId });
       } else {
         // 快进时字幕可能先于路线结束，补上期间变更的可用行动。
+        const refocus = !isFreeWorldMap(this.engine.store.getState()) && !this.peekNodeId;
+        if (refocus) {
+          this.lastSig = '';
+          this.lastStoryFocus = '';
+        }
         this.render(this.root?.classList.contains('is-story-focus'));
       }
     };
@@ -665,25 +681,31 @@ export class CenterMapPanel {
     const node = this.engine.currentNode();
     const visible = canShowPersistentWorldMap(state, node);
     if (!this.root || !this.root.isConnected) {
-      if (!visible) return false;
       this.root = null;
       this.lastSig = '';
+      this.lastFocusMapId = '';
       this.mount();
     }
     if (!this.root) return false;
-    this.root.hidden = !visible;
+    const hadVisibleMap = this.stage!.mapVisible && this.lastCurrentId !== null;
     this.root.classList.toggle('is-story-focus', pinForStory || node.mapChoicesOnly === true);
     if (!visible) {
+      this.stage!.showScene(this.engine.reg, node);
+      this.camera.cancel();
       this.cancelTravel();
-      this.clearStoryLandmark();
+      this.clearPeek(false);
       this.cancelPeekAnim();
-      this.smokeLayer.stop();
+      this.smokeLayer.pause();
       this.peekNodeId = null;
       this.lastSig = '';
+      this.lastFocusMapId = '';
       this.lastCurrentId = null;
       this.lastLocId = null;
+      this.dragging = false;
+      this.root.querySelector('.wmap-board')?.classList.remove('is-dragging');
       return false;
     }
+    this.stage!.showMap();
 
     const graph = buildWorldMapGraph(this.engine, state);
     const presentation = this.storyEffects.presentation(state.runId, node, graph.effect);
@@ -691,13 +713,15 @@ export class CenterMapPanel {
     this.worldW = graph.width;
     this.worldH = graph.height;
     const mapChanged = this.lastFocusMapId !== graph.mapId;
+    let cameraTarget: WorldMapViewBox | null = null;
     if (mapChanged) {
+      this.camera.cancel();
       this.cancelTravel();
       this.cancelPeekAnim();
       this.peekNodeId = null;
       this.storyLandmark = null;
       this.lastFocusMapId = graph.mapId;
-      this.viewBox = this.clampViewBox(graph.focusBox);
+      cameraTarget = this.clampViewBox(graph.focusBox);
       this.lastCurrentId = null;
       this.lastLocId = null;
     }
@@ -743,9 +767,13 @@ export class CenterMapPanel {
     this.lastMapId = graph.mapId;
     this.mapEffect = graph.effect;
     const storyFocus = `${state.locationId}:${graph.nodes.filter((n) => n.action === 'travel' || n.action === 'choice').map((n) => n.id).join(',')}`;
-    if (!isFreeWorldMap(state) && !this.peekNodeId && storyFocus !== this.lastStoryFocus) {
+    if (isFreeWorldMap(state) && state.player.flags.homecoming_departed && newCurrentId !== prevCurrentId && !this.peekNodeId && !this.dragging) {
+      const focus = roadViewBox(graph);
+      if (focus) cameraTarget = this.clampViewBox(focus);
+    }
+    if (!isFreeWorldMap(state) && !this.peekNodeId && !this.dragging && storyFocus !== this.lastStoryFocus) {
       const focus = storyMapViewBox(graph);
-      if (focus) this.viewBox = this.clampViewBox(focus);
+      if (focus) cameraTarget = this.clampViewBox(focus);
     }
     this.lastStoryFocus = storyFocus;
     this.lastNodes = graph.nodes;
@@ -763,6 +791,7 @@ export class CenterMapPanel {
     const nodesHtml = graph.nodes
       .map((n) => {
         const towerDanger = (graph.effect === 'eruption' || graph.effect === 'ashfog') && n.id === 'magic_tower';
+        const storyDestination = !isFreeWorldMap(state) && n.action === 'travel' && n.reachable && !n.isCurrent;
         const cls = [
           'wmap-node',
           `is-${n.status}`,
@@ -771,6 +800,7 @@ export class CenterMapPanel {
           n.safe ? 'is-sheltered' : '',
           n.choice ? 'is-choice' : '',
           n.objective ? 'has-objective' : '',
+          storyDestination ? 'is-story-destination' : '',
           towerDanger ? 'is-tower-danger' : '',
         ].filter(Boolean).join(' ');
         const expHtml = n.exploration !== null && !n.isCurrent ? `<span class="wmap-exp">${n.exploration}%</span>` : '';
@@ -778,16 +808,17 @@ export class CenterMapPanel {
           ? this.engine.reg.t('worldMap.route', { segments: n.pathIds.length - 1, minutes: n.travelMinutes })
           : '';
         const cost = n.choice && n.choice.minutes > 0
-          ? this.engine.reg.t('explore.deck.explore_minutes', { minutes: n.choice.minutes })
+          ? this.engine.reg.t('worldMap.minutes', { minutes: n.choice.minutes })
           : '';
         const hint = n.action === 'survey' ? this.engine.reg.t('worldMap.survey')
           : n.choice ? [n.choice.label, cost].filter(Boolean).join(' · ') : n.objective;
         const hintHtml = hint ? `<span class="wmap-hint">${escapeHtml(hint)}</span>` : '';
         const safe = n.safe ? this.engine.reg.t('worldMap.sheltered') : '';
-        const title = [n.label, n.lockReason ?? routeHint, safe, hint].filter(Boolean).join(' · ');
+        const title = [n.label, n.lockReason ?? routeHint, safe, hint, storyDestination ? this.engine.reg.t('worldMap.proceed') : ''].filter(Boolean).join(' · ');
         const disabled = !n.reachable;
         const target = n.action === 'survey' ? n.id : n.choice?.id ?? n.nodeId;
         return `<button type="button" class="${cls}" data-wx="${n.x}" data-wy="${n.y}" data-label-pos="${n.labelPos}" data-wmap-id="${escapeHtml(n.id)}" data-wmap-action="${n.action}" data-wmap-target="${escapeHtml(target)}" data-wmap-path="${escapeHtml(n.pathIds.join(','))}" title="${escapeHtml(title)}" aria-label="${escapeHtml(title)}"${disabled ? ' disabled' : ''}>
+          ${storyDestination ? '<span class="wmap-destination-cue" aria-hidden="true"></span>' : ''}
           <span class="wmap-dot" aria-hidden="true"></span>
           <span class="wmap-label">${escapeHtml(n.label)}${expHtml}</span>${hintHtml}
         </button>`;
@@ -796,7 +827,7 @@ export class CenterMapPanel {
 
     let board = this.root.querySelector<HTMLElement>('.wmap-board');
     if (!board) {
-      this.root.innerHTML = `<div class="wmap-board" role="navigation" aria-label="${escapeHtml(this.engine.reg.t('worldMap.title'))}">
+      this.stage!.mapSurface.innerHTML = `<div class="wmap-board" role="navigation" aria-label="${escapeHtml(this.engine.reg.t('worldMap.title'))}">
         <canvas class="wmap-smoke-canvas" aria-hidden="true"></canvas>
         <svg class="wmap-svg" viewBox="${this.viewBox.x} ${this.viewBox.y} ${this.viewBox.w} ${this.viewBox.h}" preserveAspectRatio="none" aria-hidden="true">
           <g class="wmap-masked-layer" mask="url(#wmap-edge-mask)">
@@ -809,6 +840,7 @@ export class CenterMapPanel {
 
       board.addEventListener('pointerdown', (ev) => {
         if (ev.button !== 0) return;
+        this.camera.cancel();
         this.cancelPeekAnim();
         this.dragging = true;
         this.dragMoved = false;
@@ -854,18 +886,18 @@ export class CenterMapPanel {
         const ry = (ev.clientY - rect.top) / rect.height;
         const cx = this.viewBox.x + this.viewBox.w * rx;
         const cy = this.viewBox.y + this.viewBox.h * ry;
-        this.viewBox = this.clampViewBox({
+        const targetView = this.clampViewBox({
           x: cx - nextW * rx,
           y: cy - nextH * ry,
           w: nextW,
           h: nextH,
         });
-        this.syncViewport(board!);
+        this.camera.moveTo(targetView, 180);
       }, { passive: false });
     }
 
     const edgesLayer = board.querySelector<SVGGElement>('.wmap-edges-layer');
-    if (edgesLayer) edgesLayer.innerHTML = edgesSvg;
+    if (edgesLayer) edgesLayer.innerHTML = roadTerrainSvg(graph, state.player.flags.homecoming_departed === true) + edgesSvg;
     const nodesLayer = board.querySelector<HTMLElement>('.wmap-nodes');
     if (nodesLayer) nodesLayer.innerHTML = nodesHtml;
 
@@ -890,13 +922,18 @@ export class CenterMapPanel {
     } else {
       this.smokeLayer.stop();
     }
+    if (currentNodeView && newCurrentId !== prevCurrentId && !this.peekNodeId && isFreeWorldMap(state)) {
+      cameraTarget = this.viewBoxKeepingPoint(cameraTarget ?? this.viewBox, currentNodeView.x, currentNodeView.y);
+    }
     this.syncViewport(board);
     this.syncFogAndPeekVisuals(board);
 
     const edges = Array.from(board.querySelectorAll<SVGElement>('.wmap-edge'));
     const nodeBtns = Array.from(board.querySelectorAll<HTMLButtonElement>('[data-wmap-id]'));
-    const setRouteHighlight = (pathIds: string[]) => {
+    const journeyPath = state.journey?.path.slice(state.journey.cursor) ?? [];
+    const setRouteHighlight = (hoverPath: string[]) => {
       if (this.travelAnim) return;
+      const pathIds = hoverPath.length ? hoverPath : journeyPath;
       const pathSet = new Set(pathIds);
       const edgePairs = new Set<string>();
       for (let i = 0; i < pathIds.length - 1; i++) {
@@ -912,6 +949,7 @@ export class CenterMapPanel {
         btn.classList.toggle('is-route', pathIds.length > 1 && pathSet.has(id));
       }
     };
+    setRouteHighlight([]);
 
     nodeBtns.forEach((btn) => {
       const pathIds = (btn.dataset.wmapPath ?? '').split(',').filter(Boolean);
@@ -942,7 +980,7 @@ export class CenterMapPanel {
           if (mode === 'event') {
             this.engine.dispatch({ type: 'WORLD_MAP_PATH_TRAVEL', targetNodeId: target });
           } else if (mode === 'travel') {
-            this.startTravelAnimation(pathIds, target, 'pathfind');
+            this.engine.dispatch({ type: 'WORLD_MAP_PATH_TRAVEL', targetNodeId: target, deferred: true });
           }
         }
       });
@@ -952,13 +990,16 @@ export class CenterMapPanel {
       // 只有序章和 304 借用整图演出；目录等外部移动仍按实际准入条件重放。
       const story = !isFreeWorldMap(state) || prevCurrentId === 'dorm_304' || newCurrentId === 'dorm_304';
       const passivePath = story
-        ? findGraphPath(graph.edges, prevCurrentId, newCurrentId)
+        ? findStoryMapPath(state, prevCurrentId, newCurrentId)?.map(n => n.id)
         : findWorldMapPath(state, prevCurrentId, newCurrentId, graph.mapId)?.map((n) => n.id);
-      if (passivePath && passivePath.length >= 3) {
+      if (story && passivePath && passivePath.length >= 3 && this.motionEnabled()) {
+        // 先从出发时的镜头走完整段路，抵达后再展开下一处目的地。
         this.startTravelAnimation(passivePath, currentNodeView!.nodeId, 'none');
+        return true;
       }
     }
 
+    if (cameraTarget) this.camera.moveTo(cameraTarget, hadVisibleMap ? 640 : 0);
     return true;
   }
 }

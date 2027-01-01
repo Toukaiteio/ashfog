@@ -155,7 +155,7 @@ const messages = {
     tag_acquired: "获得状态：{name}",
     prologue_hint: "按 1-9 选择行动。",
     loaded: "已读取存档。",
-    trigger_corruption_40: "【污染过高】灰雾已经侵入身体，你开始出现幻视。请尽快降低污染。",
+    trigger_corruption_40: "【污染过高】手指开始发颤，魔力也难以集中。作业耗时与施法消耗上升，请到灯下休整或使用净化药物。",
     trigger_corruption_recover: "【污染缓解】污染降到了安全线以下，你的视线恢复了正常。",
     placeholder_save_noah: "搜救诺亚事件尚未接入，当前框架演示完成。",
     placeholder_scavenge: "走廊搜刮演示占位已触发。",

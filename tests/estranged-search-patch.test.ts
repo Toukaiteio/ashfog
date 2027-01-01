@@ -16,7 +16,7 @@ function makeEngine() {
 /** 奶糖决裂 → 直接进入灾变 → 「……」昏迷 → awaken_corridor（决裂线） */
 function advanceToEstrangedAwaken(engine: GameEngine) {
   engine.dispatch({ type: 'NEW_GAME', seed: 7 });
-  for (const c of ['departure_go', 'station_board', 'train_arrive']) engine.dispatch({ type: 'CHOOSE', choiceId: c });
+  for (const c of ['departure_go', 'station_board', 'train_arrive', 'arrival_go_university', 'enrollment_go_dorm']) engine.dispatch({ type: 'CHOOSE', choiceId: c });
   engine.dispatch({ type: 'SUBMIT_NAME', name: '阿岚' });
   engine.dispatch({ type: 'CHOOSE', choiceId: 'dorm_chat_town' });
   engine.dispatch({ type: 'CHOOSE', choiceId: 'dorm_chat_ask_lamp' });
@@ -68,7 +68,7 @@ describe('决裂线灾变穿帮修复与“寻找诺亚”支线闭环补丁', (
     // 正常路线不受影响：仍然是 7 段公共 + 6 段救援文本、昏迷后 3 个选项
     const normal = makeEngine();
     normal.engine.dispatch({ type: 'NEW_GAME', seed: 8 });
-    for (const c of ['departure_go', 'station_board', 'train_arrive']) normal.engine.dispatch({ type: 'CHOOSE', choiceId: c });
+    for (const c of ['departure_go', 'station_board', 'train_arrive', 'arrival_go_university', 'enrollment_go_dorm']) normal.engine.dispatch({ type: 'CHOOSE', choiceId: c });
     normal.engine.dispatch({ type: 'SUBMIT_NAME', name: '阿岚' });
     for (const c of ['dorm_chat_town', 'dorm_chat_ask_lamp', 'dorm_rest']) normal.engine.dispatch({ type: 'CHOOSE', choiceId: c });
     normal.engine.dispatch({ type: 'TRAVEL', nodeId: 'prologue_plaza_incident' });

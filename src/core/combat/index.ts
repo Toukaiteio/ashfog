@@ -3,13 +3,14 @@ import type { ContentRegistry } from '../Registry';
 import type { RNG } from '../RNG';
 import type { GameState } from '../types';
 import { applyColdDamage } from '../climate';
-import { ARCHETYPE_SPELLS, equippedArchetypes, MICRO_BOLT_COST } from '../systems/config';
+import { knownSpells, MICRO_BOLT_COST } from '../systems/config';
 import { analysisLevel } from '../systems/npcEco';
 import { attribute, payableSpellMp, spellPower } from '../systems/progression';
 
 export type CombatActionType = 'attack' | 'spell' | 'defend' | 'item' | 'retreat';
 
 export interface CombatEnemyDef {
+  style?: 'stalker' | 'spitter' | 'brute';
   id: string;
   nameKey: string;
   maxHp: number;
@@ -40,6 +41,7 @@ export interface CombatIntent {
 }
 
 export interface CombatState {
+  style?: 'stalker' | 'spitter' | 'brute';
   enemyId: string;
   nameKey: string;
   hp: number;
@@ -97,6 +99,7 @@ export const CombatIntentSchema = z.object({
 });
 
 export const CombatStateSchema = z.object({
+  style: z.enum(['stalker', 'spitter', 'brute']).optional(),
   enemyId: z.string().min(1),
   nameKey: z.string().min(1),
   hp: z.number(),
@@ -174,11 +177,11 @@ export function combatAttack(s: GameState, c: CombatState, reg: ContentRegistry)
   };
 }
 
-/** 普通战斗、卡牌战斗及命令校验使用相同的槽位顺序和施法条件。 */
+/** 全部已经学会的战斗法术随时可用；调查术和被动技巧不放进攻击列表。 */
 export function combatSpells(s: GameState, c: CombatState) {
-  return equippedArchetypes(s).actives.filter(Boolean).map((id) => {
-    const spell = ARCHETYPE_SPELLS.find((def) => def.id === id)!;
-    const cost = payableSpellMp(s, spell.mpCost);
+  return knownSpells(s, 'active').map((spell) => {
+    const id = spell.id;
+    const cost = payableSpellMp(s, spell.mpCost, id);
     const ward = id === 'radiant_ward';
     const pulse = id === 'dispel_pulse';
     const risky = !ward && c.distance === 'close' && !c.staggered;
@@ -211,8 +214,6 @@ export const NOAH_PASSIVE_HP_RATIO = 0.3;
 /** 完好外套吸收比例与耐久扣除 */
 export const COAT_ABSORB_RATIO = 0.5;
 export const COAT_ABSORB_DURABILITY_COST = 3;
-/** 外套破损判定阈值（耐久 <= 25 视为破损） */
-export const COAT_BROKEN_THRESHOLD = 25;
 export type {
   CombatPresentationAction,
   CombatPresentationSnapshot,

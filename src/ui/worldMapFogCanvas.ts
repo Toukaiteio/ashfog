@@ -260,6 +260,11 @@ export class WorldMapSmokeLayer {
     this.drawFrame();
   }
 
+  /** 保留最后一帧供场景淡出使用，同时停止后台雾层计算。 */
+  pause(): void {
+    this.stopLoopOnly();
+  }
+
   stop(): void {
     this.stopLoopOnly();
     if (this.canvas && this.ctx) this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);

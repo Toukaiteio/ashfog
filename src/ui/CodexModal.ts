@@ -4,7 +4,7 @@ import type { GlossaryEntry, GlossaryType } from '../core/glossary';
 import { getUnlockedStages, resolveGlossaryNpcRuntime } from '../core/glossary';
 import type { ModalHost } from './Modals';
 import { escapeHtml } from './Modals';
-import { renderAttitudeMeterHtml } from './attitudeView';
+import { renderAttitudeMeterHtml, renderPartnershipHtml } from './attitudeView';
 import { renderInlineRichHtml } from './richInlineHtml';
 import { LORE_FRAGMENT_SETS, REGIONS_META } from '../core/systems/config';
 import { analysisLevel, analysisProgress } from '../core/systems/npcEco';
@@ -176,7 +176,7 @@ export function openCodexModal(
         .map((set) => {
           const have = set.fragmentIds.filter((f) => s.loreFragments.includes(f)).length;
           const total = set.fragmentIds.length;
-          const done = Boolean(s.player.flags[`${set.unlockCardId}_done`]);
+          const done = Boolean(s.player.flags[`${set.discoveryId}_done`]);
           return { set, have, total, done };
         })
         .filter((x) => x.have > 0 || x.done);
@@ -190,9 +190,9 @@ export function openCodexModal(
           const ready = have >= total;
           const regionName = REGIONS_META.find((r) => r.id === set.targetRegionId)?.name ?? set.targetRegionId;
           const cardTitle =
-            set.unlockCardId === 'hidden_tower_record'
+            set.discoveryId === 'hidden_tower_record'
               ? '塔下坠落的旧记录'
-              : set.unlockCardId === 'hidden_sorting_corner'
+              : set.discoveryId === 'hidden_sorting_corner'
                 ? '反锁的分拣角'
                 : '值班室暗格';
           const num = String(idx + 1).padStart(2, '0');
@@ -374,7 +374,7 @@ function renderDetailHtml(reg: ContentRegistry, engine: GameEngine, entry: Gloss
   const npcInfo = resolveGlossaryNpcRuntime(entry, state, npcMeta);
   const npcStatusHtml = npcInfo
     ? `<div class="codex-live-status"><span class="codex-live-label">${escapeHtml(reg.t('glossary.card.npc_status', { status: reg.t(npcInfo.statusKey) }))}</span></div>
-       ${npcMeta?.noAttitude === true ? '' : `<div class="codex-attitude" data-field="npc-attitude">${renderAttitudeMeterHtml(reg, title, npcInfo.attitudeInfo)}</div>`}`
+       ${npcMeta?.noAttitude === true ? '' : `<div class="codex-attitude" data-field="npc-attitude">${renderAttitudeMeterHtml(reg, title, npcInfo.attitudeInfo)}${renderPartnershipHtml(reg, state, entry.linkedNpcId ?? '')}</div>`}`
     : '';
 
   const progress = state.codex?.entries[entry.id];

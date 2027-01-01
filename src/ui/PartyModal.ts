@@ -48,7 +48,7 @@ export function openPartyModal(host: ModalHost, engine: GameEngine): void {
         effectRows.push(
           `<div class="party-effect-item is-bad">
             <span class="party-effect-name">额外消耗 ×${comaCount}</span>
-            <span class="party-effect-desc">污染增长 +${Math.round(extraMods.corruptionGrowthDelta * 100)}%、食物/水分/营养消耗 +${Math.round(extraMods.survivalCostDelta * 100)}%、污染影响 +${Math.round(extraMods.corruptionImpactDelta * 100)}%</span>
+            <span class="party-effect-desc">搬运中的食物、水分与营养消耗 +${Math.round(extraMods.survivalCostDelta * 100)}%</span>
           </div>`,
         );
       }

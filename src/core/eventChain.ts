@@ -257,12 +257,6 @@ export function evaluateEventChainOnRegion(
     })
     .map((entry) => ({ key: entry.key }));
 
-  // 阶段 1 触发时若仍在卡堆模式，先清理卡堆再强制位移到校园后的空地
-  if (def.onCompleteEffects?.relocateTo && engine.store.getState().exploreDeckV2) {
-    engine.store.mutate((s) => {
-      s.exploreDeckV2 = null;
-    });
-  }
 
   if (conditionalKeys.length > 0) {
     engine.effects.dispatch([

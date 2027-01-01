@@ -1,6 +1,9 @@
 import { z } from 'zod';
 import { EVENT_TYPES } from './types';
 import { PracticeSchema } from './systems/practice';
+import { COURSE_IDS } from './systems/academics';
+import { FESTIVAL_IDS } from './systems/festivals';
+import { ENCOUNTER_AREAS } from './systems/regionalEncounterTypes';
 import { CLIMATE_RULES } from './climate';
 import type { Condition, Effect } from './types';
 import { DEFAULT_PLAYER_GENDER, DEFAULT_PLAYER_NAME, HUD_MODULES, PLAYER_NAME_MAX_LENGTH, createLockedHudMap } from './defaults';
@@ -10,11 +13,14 @@ import { QuestsStateSchema } from './quests';
 import { BuffsStateSchema } from './buffs';
 import { RegionIntelMapSchema } from './exploration';
 import { CombatStateSchema } from './combat';
-import { LocationCardsMapSchema } from './exploration/cards';
+import { JourneySchema, RoadStateSchema } from './systems/roadTypes';
 
 export const ToneSchema = z.enum(['neutral', 'safe', 'warn', 'danger', 'arcane']);
 export const LogStyleSchema = z.enum(['narrative', 'system', 'safe', 'warn', 'danger', 'critical', 'relic']);
 export const StatOpSchema = z.enum(['eq', 'neq', 'gt', 'gte', 'lt', 'lte']);
+const FestivalActivityRequestSchema = z.object({
+  festivalId: z.enum(FESTIVAL_IDS), kind: z.enum(['celebrate', 'date']), npcId: z.string().min(1).optional(),
+});
 
 export const ConditionSchema: z.ZodType<Condition> = z.lazy(() =>
   z.union([
@@ -34,6 +40,13 @@ export const ConditionSchema: z.ZodType<Condition> = z.lazy(() =>
     z.object({ npcAffection: z.string().min(1), op: StatOpSchema, value: z.number() }),
     z.object({ npcAttitude: z.string().min(1), op: StatOpSchema, value: z.number() }),
     z.object({ npcRomanceable: z.string().min(1), equals: z.boolean().optional() }),
+    z.object({ npcMet: z.string().min(1) }),
+    z.object({ festivalToday: z.enum(FESTIVAL_IDS) }),
+    z.object({ festivalActivity: FestivalActivityRequestSchema }),
+    z.object({ regionalEncounter: z.object({ id: z.string().min(1), stage: z.enum(['offered', 'choice']), optionId: z.string().min(1).optional() }) }),
+    z.object({ canBeginPartnership: z.string().min(1) }),
+    z.object({ academicSession: z.object({ courseId: z.enum(COURSE_IDS), mode: z.enum(['lesson', 'study', 'exam']) }) }),
+    z.object({ partner: z.string().min(1), exposed: z.boolean().optional() }),
     z.object({ npcStatus: z.string().min(1), equals: z.enum(['normal', 'missing', 'injured', 'dead', 'estranged', 'coma']) }),
     z.object({ npcAtLocation: z.string().min(1), locationId: z.string().min(1) }),
     z.object({ npcRemoved: z.string().min(1), equals: z.boolean().optional() }),
@@ -69,6 +82,15 @@ export const CgSceneDefSchema = z.object({
 });
 
 export const EffectSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('revealWallet') }),
+  z.object({ type: z.literal('modifyMoney'), delta: z.number().int().safe() }),
+  z.object({ type: z.literal('roadActivity'), action: z.enum(['search', 'challenge']), siteId: z.string() }),
+  z.object({ type: z.literal('regionalEncounter'), id: z.string().min(1), action: z.enum(['open', 'ready', 'resolve', 'finish']), optionId: z.string().min(1).optional() }),
+  FestivalActivityRequestSchema.extend({ type: z.literal('startFestivalActivity') }),
+  z.object({ type: z.literal('finishFestivalActivity') }),
+  z.object({ type: z.literal('beginPartnership'), npcId: z.string().min(1) }),
+  z.object({ type: z.literal('academicSession'), courseId: z.enum(COURSE_IDS), mode: z.enum(['lesson', 'study', 'exam']) }),
+  z.object({ type: z.literal('exposePartnership'), npcId: z.string().min(1) }),
   z.object({
     type: z.literal('modifyStat'),
     target: z.string().min(1),
@@ -76,12 +98,13 @@ export const EffectSchema = z.discriminatedUnion('type', [
     set: z.number().optional(),
     variance: z.number().int().nonnegative().optional(),
     reasonKey: z.string().optional(),
+    corruptionSettled: z.boolean().optional(),
   }),
   z.object({ type: z.literal('addItem'), itemId: z.string().min(1), count: z.number().int().positive().optional() }),
   z.object({ type: z.literal('removeItem'), itemId: z.string().min(1), count: z.number().int().positive().optional() }),
   z.object({ type: z.literal('addTag'), tagId: z.string().min(1) }),
   z.object({ type: z.literal('removeTag'), tagId: z.string().min(1) }),
-  z.object({ type: z.literal('advanceTime'), minutes: z.number().int().positive() }),
+  z.object({ type: z.literal('advanceTime'), minutes: z.number().int().positive(), exposure: z.object({ locationId: z.string().optional(), traveling: z.boolean().optional(), escorted: z.boolean().optional() }).optional() }),
   z.object({
     type: z.literal('setFlag'),
     key: z.string().min(1),
@@ -166,6 +189,7 @@ export const EffectSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('modifyLampFuel'), hours: z.number() }),
   z.object({ type: z.literal('modifyNoahCorruption'), delta: z.number().optional(), set: z.number().optional() }),
   z.object({ type: z.literal('learnSpell'), spellId: z.string().min(1) }),
+  z.object({ type: z.literal('practiceSpell'), spellId: z.string().min(1) }),
   z.object({
     type: z.literal('updateRegionIntel'),
     regionId: z.string().min(1),
@@ -175,7 +199,6 @@ export const EffectSchema = z.discriminatedUnion('type', [
     noteKey: z.string().min(1).optional(),
   }),
   z.object({ type: z.literal('startCombat'), enemyId: z.string().min(1), initialDamage: z.number().optional(), distance: z.enum(['far', 'close']).optional(), poisePenalty: z.number().optional() }),
-  z.object({ type: z.literal('exploreOutskirts') }),
   z.object({ type: z.literal('setPlayerName'), name: z.string().min(1).max(PLAYER_NAME_MAX_LENGTH) }),
   z.object({ type: z.literal('unlockHudModules'), modules: z.array(z.enum(HUD_MODULES)).min(1) }),
   z.object({ type: z.literal('setObjective'), textKey: z.string().min(1) }),
@@ -218,21 +241,24 @@ export const EventChoiceSchema: z.ZodType<import('./types').EventChoice> = z.laz
     advancesStory: z.boolean().optional(),
     condition: ConditionSchema.optional(),
     showWhenLocked: z.boolean().optional(),
+    visibleWhen: ConditionSchema.optional(),
     risk: ToneSchema.optional(),
     badges: z.array(BadgeViewSchema).optional(),
     hideEffectBadges: z.boolean().optional(),
     echoLog: z.boolean().optional(),
     warningKey: z.string().min(1).optional(),
+    warningInline: z.boolean().optional(),
     conditionalEffects: z.array(z.object({ condition: ConditionSchema, effects: z.array(EffectSchema) })).optional(),
     practice: z.enum(['brew', 'relay', 'survey', 'tower']).optional(),
     manaCost: z.number().int().positive().optional(),
+    spellId: z.string().min(1).optional(),
     afterTextEffects: z.array(EffectSchema).optional(),
     mapAction: z.object({
       nodeId: z.string().min(1),
       labelKey: z.string().min(1),
       condition: ConditionSchema.optional(),
     }).optional(),
-    openPanel: z.enum(['storage', 'barter', 'gift', 'bulletin']).optional(),
+    openPanel: z.enum(['storage', 'barter', 'gift', 'bulletin', 'shop']).optional(),
     effects: z.array(EffectSchema),
   }),
 );
@@ -288,8 +314,15 @@ export const EventNodeSchema = z
     conditionalText: z.array(z.object({ condition: ConditionSchema, key: z.string().min(1) })).optional(),
     choices: z.array(EventChoiceSchema),
     onEnterEffects: z.array(EffectSchema).optional(),
+    textEffects: z.array(z.object({
+      id: z.string().min(1), textKey: z.string().min(1), afterText: z.string().min(1), effects: z.array(EffectSchema).min(1),
+    })).optional(),
     naming: NodeNamingSchema.optional(),
     hideWorldMap: z.boolean().optional(),
+    mapScene: z.object({
+      kind: z.enum(['scene', 'journey']),
+      titleKey: z.string().min(1),
+    }).optional(),
     mapChoicesOnly: z.boolean().optional(),
     mapRegion: z.enum(['poplar_town', 'oran_campus']).optional(),
     mapNodeId: z.string().min(1).optional(),
@@ -364,7 +397,6 @@ export const ItemDefSchema = z.object({
     extraSlots: z.number().int().nonnegative().optional(),
     innerWeightReduction: z.number().min(0).max(1).optional(),
     corruptionGrowthModifier: z.number().optional(),
-    corruptionImpactModifier: z.number().optional(),
     manaRegenPerMinute: z.number().optional(),
     luck: z.number().optional(),
   }).optional(),
@@ -497,6 +529,9 @@ export const TimedObjectiveStateSchema = z.object({
 });
 
 export const GameStateSchema = z.object({
+  wallet: z.object({ balance: z.number().int().safe().nonnegative(), revealed: z.boolean() }).optional(),
+  journey: JourneySchema.optional(),
+  roads: RoadStateSchema.optional(),
   schemaVersion: z.number().int(),
   runId: z.string(),
   rngState: z.number().int(),
@@ -521,6 +556,31 @@ export const GameStateSchema = z.object({
   pendingChoiceText: z.object({ nodeId: z.string(), choiceId: z.string() }).optional(),
   objectiveKey: z.string().min(1).nullable(),
   npcs: z.record(NpcRuntimeStateSchema),
+  partnerships: z.object({
+    partners: z.record(z.object({ since: z.number().nonnegative(), exposed: z.boolean() })),
+    betrayed: z.array(z.string()),
+    cooldownUntil: z.number().nonnegative(),
+    scandals: z.number().int().nonnegative(),
+  }).optional(),
+  festivals: z.object({
+    noticed: z.array(z.string()),
+    events: z.record(z.object({
+      celebratedAt: z.number().nonnegative().optional(),
+      date: z.object({ npcId: z.string().min(1), startedAt: z.number().nonnegative() }).optional(),
+    })),
+    pending: FestivalActivityRequestSchema.extend({
+      key: z.string().min(1), startedAt: z.number().nonnegative(), wasPartner: z.boolean(),
+    }).optional(),
+  }).optional(),
+  regionalEncounters: z.object({
+    rngState: z.number().int().min(0).max(0xffffffff), lastCheckAt: z.number().nonnegative(),
+    day: z.number().int().nonnegative(), dailyCount: z.number().int().nonnegative(),
+    areaDays: z.record(z.enum(ENCOUNTER_AREAS), z.number().int().nonnegative()),
+    records: z.record(z.object({ seen: z.number().int().nonnegative(), lastSeenAt: z.number().nonnegative(),
+      completedAt: z.number().nonnegative().optional(), optionId: z.string().min(1).optional() })),
+    active: z.object({ id: z.string().min(1), nodeId: z.string().min(1), offeredAt: z.number().nonnegative(),
+      stage: z.enum(['offered', 'intro', 'choice', 'result']), optionId: z.string().min(1).optional() }).optional(),
+  }).optional(),
   codex: CodexStateSchema.default({ entries: {} }),
   achievements: AchievementsStateSchema.default({}),
   quests: QuestsStateSchema.default({}),
@@ -537,103 +597,31 @@ export const GameStateSchema = z.object({
   learnedSpells: z.array(z.string()).default([]),
   regionIntel: RegionIntelMapSchema.default({}),
   combat: CombatStateSchema.nullable().default(null),
-  locationCards: LocationCardsMapSchema.default({}),
-  exploreDeck: z
-    .object({
-      regionId: z.string(),
-      queue: z.array(z.string()),
-      done: z.number(),
-      currentCardId: z.string().nullable(),
-      resultKey: z.string().nullable(),
-      resultItems: z.array(z.string()),
-      tainted: z.boolean(),
-      processed: z.array(z.string()),
-    })
-    .nullable()
-    .default(null),
-  exploreDeckV2: z
-    .object({
-      regionId: z.string(),
-      mode: z.enum(['region', 'foothold', 'evac']),
-      dayModifier: z.enum(['normal', 'dense_fog', 'high_threat', 'rich_loot', 'rare_trace']),
-      queue: z.array(z.string()),
-      done: z.number().int().nonnegative(),
-      total: z.number().int().nonnegative(),
-      currentCardId: z.string().nullable(),
-      resultText: z.string().nullable(),
-      resultItems: z.array(z.string()),
-      resultNotes: z.array(z.string()),
-      actionStart: z.object({
-        choiceId: z.string(),
-        time: z.number(),
-        exploration: z.number(),
-        stats: z.record(z.number()),
-        inventory: z.record(z.number()),
-      }).optional(),
-      actionResult: z.object({
-        choiceId: z.string(),
-        minutes: z.number(),
-        explorationBefore: z.number(),
-        explorationAfter: z.number(),
-        statChanges: z.record(z.number()),
-        itemChanges: z.record(z.number()),
-      }).optional(),
-      ahead: z.object({
-        cardId: z.string(),
-        source: z.enum(['warning', 'scout']),
-        cost: z.number().nonnegative(),
-      }).optional(),
-      warningUsed: z.boolean().optional(),
-      mistGuideUsed: z.boolean().optional(),
-      shortcutUsed: z.boolean().optional(),
-      visitedCards: z.array(z.string()).optional(),
-      revealedCards: z.array(z.string()).optional(),
-      mapNodeIds: z.array(z.string()).optional(),
-      mapLastNote: z.string().nullable().optional(),
-      pendingGotoNodeId: z.string().nullable(),
-      pendingCombat: z.boolean(),
-      pendingCombatLoot: z.array(z.object({ itemId: z.string(), count: z.number() })),
-      tainted: z.boolean(),
-      injected: z.array(z.string()),
-    })
-    .nullable()
-    .default(null),
   archetypeSlots: z
     .object({ actives: z.array(z.string()), passive: z.string() })
     .default({ actives: ['micro_bolt', ''], passive: '' }),
+  spellMastery: z.record(z.number().finite().min(0).max(100)).optional(),
   npcDynamic: z
     .object({
       lastRefreshDay: z.number(),
       linaDemandIds: z.array(z.string()),
       linaOfferIds: z.array(z.string()),
-      veraOrder: z
-        .object({
-          id: z.string(),
-          requireItemId: z.string(),
-          requireCount: z.number(),
-          rewardDesc: z.string(),
-          rewardItems: z.array(z.object({ itemId: z.string(), count: z.number() })),
-          completed: z.boolean(),
-        })
-        .optional(),
-      veraEmergencyCooldownUntilDay: z.number().default(0),
-      hallScoutingByRegion: z.record(z.string(), z.enum(['normal', 'dense_fog', 'high_threat', 'rich_loot', 'rare_trace'])).default({}),
-      hallTrialPassed: z.boolean().default(false),
+      bulletinDay: z.number().optional(),
+      bulletinNotes: z.array(z.object({
+        id: z.string(), text: z.string(),
+        // 只在读取旧数据时接受并剥离已停用的撤离通知。
+        kind: z.enum(['barter', 'info', 'evac']),
+        costItem: z.string().optional(), costCount: z.number().optional(),
+        gainItem: z.string().optional(), gainCount: z.number().optional(),
+        done: z.boolean().optional(),
+      })).transform(notes => notes.flatMap(note => note.kind === 'evac' ? [] : [{ ...note, kind: note.kind }])).optional(),
     })
-    .default({ lastRefreshDay: 0, linaDemandIds: [], linaOfferIds: [], veraEmergencyCooldownUntilDay: 0, hallScoutingByRegion: {}, hallTrialPassed: false }),
+    .default({ lastRefreshDay: 0, linaDemandIds: [], linaOfferIds: [] }),
   enemyAnalysis: z.record(z.string(), z.object({ enemyId: z.string(), encounters: z.number(), defeats: z.number(), clueCount: z.number() })).default({}),
   loreFragments: z.array(z.string()).default([]),
   vigilLight: z.enum(['lit', 'dim', 'dark']).nullable().default(null),
   playerTraits: z.array(z.string()).optional(),
-  exploreRunCount: z.number().optional(),
-  exploreCardCooldowns: z.record(z.number()).optional(),
   regionRewards50: z.array(z.string()).optional(),
-  evacStep: z.number().optional(),
-  evacOmenSeenCount: z.number().optional(),
-  evacOmenLastDay: z.number().optional(),
-  evacDoorKnockDone: z.boolean().optional(),
-  evacBriefDone: z.boolean().optional(),
-  lastFootholdDeckDay: z.number().optional(),
   stats: z.record(z.number()),
   inventory: z.record(z.number()),
   equipment: z.record(z.object({
@@ -659,6 +647,7 @@ export const GameStateSchema = z.object({
   storyReading: z.object({
     nodeId: z.string().min(1),
     entryId: z.string().min(1),
+    startEntryId: z.string().min(1).optional(),
     visibleChars: z.number().int().nonnegative(),
     mapEffectTriggered: z.boolean(),
   }).optional(),

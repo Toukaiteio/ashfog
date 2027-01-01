@@ -1,11 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createContentRegistry } from '../src/content';
 import { GameEngine, MemoryStorageAdapter, SaveManager } from '../src/core';
-import { RNG } from '../src/core/RNG';
 import { applyColdDamage, getColdDamageMultiplier } from '../src/core/climate';
-import { buildExploreDeck, EXPLORE_CARD_POOL } from '../src/core/exploration/ExploreDeckEngine';
 import { ARCHETYPE_SPELLS } from '../src/core/systems/config';
-import { buildDeckV2, buildStoryDeck, cardById } from '../src/core/systems/deckEngineV2';
 
 type DamageAction = 'attack' | 'dispel_pulse' | 'micro_bolt' | 'glimmer_bolt';
 
@@ -103,7 +100,7 @@ describe('低温战斗伤害', () => {
       expect(s.combat!.hp).toBe(200 - Math.round(baseDamage * multiplier));
       expect(s.stats.hp).toBe(73);
       const spellId = action === 'glimmer_bolt' ? 'micro_bolt' : action;
-      const cost = action === 'attack' ? 0 : ARCHETYPE_SPELLS.find((spell) => spell.id === spellId)!.mpCost;
+      const cost = action === 'attack' ? 0 : spellId === 'micro_bolt' ? 7.52 : ARCHETYPE_SPELLS.find((spell) => spell.id === spellId)!.mpCost;
       expect(s.stats.aether).toBe(80 - cost);
       expect(s.combat!.poise).toBe(action === 'attack' ? 4 : action === 'dispel_pulse' ? 2 : 3);
       expect(s.combat!.round).toBe(2);
@@ -176,49 +173,6 @@ describe('低温战斗伤害', () => {
       poise: kind === 'distract' ? 3 : 4,
     });
     expect(s.climate.bodyTemperatureC).toBe(35.6);
-    expect(next).not.toHaveBeenCalled();
-  });
-});
-
-describe('废弃的纯寒冷事件不再生成', () => {
-  it.each([12, 22])('%s 时破损外套也不能随机抽到 V2 或旧版寒雾卡，保留事件定义与征兆剧情', (hour) => {
-    const engine = makeEngine();
-    engine.store.mutate((s) => {
-      s.time = hour * 60;
-      s.equipment.outerwear = { itemId: 'equip_uniform_coat', durability: 1, maxDurability: 60 };
-      s.exploreCardCooldowns = { common_chill_leak: 1 };
-    });
-    const state = engine.store.getState();
-    for (let seed = 1; seed <= 64; seed++) {
-      const v2Rng = new RNG(seed);
-      const deck = buildDeckV2('dorm_outskirts', state, () => v2Rng.next(), 'normal');
-      expect([deck.currentCardId, ...deck.queue]).not.toContain('common_chill_leak');
-      const legacyRng = new RNG(seed);
-      expect(buildExploreDeck('dorm_outskirts', state.time, () => legacyRng.next(), state)).not.toContain('deck_chill');
-    }
-    expect(cardById('common_chill_leak')?.title).toBe('破口渗入的寒雾');
-    expect(EXPLORE_CARD_POOL.dorm_outskirts.some((card) => card.id === 'deck_chill')).toBe(true);
-    const story = buildStoryDeck(['common_chill_leak', 'evac_omen_frost'], state);
-    expect(story.currentCardId).toBe('evac_omen_frost');
-    expect(story.queue).toEqual([]);
-  });
-
-  it('连锁塞牌只跳过废弃寒雾卡，不影响其他追踪卡', () => {
-    const engine = makeEngine();
-    const card = cardById('common_fog_wall')!;
-    engine.store.mutate((s) => { s.exploreDeckV2 = buildStoryDeck([card.id], s); });
-    vi.spyOn(engine.deckEngineV2, 'currentCard').mockReturnValue({
-      ...card,
-      choices: [{
-        id: 'inject_probe', label: '测试连锁', previewTags: [],
-        effects: { resultText: '测试结算', injectCardIds: ['common_chill_leak', 'common_chase_shadow'] },
-      }],
-    });
-    const next = vi.fn(() => 0.5);
-    engine.rng.next = next;
-    expect(engine.deckEngineV2.choose('inject_probe')).toBe(true);
-    expect(engine.store.getState().exploreDeckV2!.queue).toEqual(['common_chase_shadow']);
-    expect(engine.store.getState().exploreDeckV2!.injected).toEqual(['common_chase_shadow']);
     expect(next).not.toHaveBeenCalled();
   });
 });

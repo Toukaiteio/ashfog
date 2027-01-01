@@ -93,9 +93,6 @@ export function itemStatsText(engine: GameEngine, itemId: string): string {
   if (stats.corruptionGrowthModifier !== undefined && stats.corruptionGrowthModifier !== 0) {
     parts.push(reg.t('equipment.ui.stats_corruption_growth', { value: Math.round(stats.corruptionGrowthModifier * 100) }));
   }
-  if (stats.corruptionImpactModifier !== undefined && stats.corruptionImpactModifier !== 0) {
-    parts.push(reg.t('equipment.ui.stats_corruption_impact', { value: Math.round(stats.corruptionImpactModifier * 100) }));
-  }
   if (stats.manaRegenPerMinute !== undefined && stats.manaRegenPerMinute > 0) {
     parts.push(reg.t('equipment.ui.stats_mana_regen', { value: stats.manaRegenPerMinute }));
   }
@@ -106,7 +103,7 @@ export function itemStatsText(engine: GameEngine, itemId: string): string {
   return parts.join(' · ');
 }
 
-/** 7 格装备面板：已穿戴槽位排前（左侧槽位标签 + 物品名），整行即耐久进度条（--dur 控制填充宽度，破损转锈色）；空槽位折叠为一行 */
+/** 已穿戴槽位保留耐久行；全空时显示槽位网格，部分空缺可自动换行。 */
 export function renderEquipmentGridHtml(engine: GameEngine): string {
   const reg = engine.reg;
   const state = engine.store.getState();
@@ -136,12 +133,12 @@ export function renderEquipmentGridHtml(engine: GameEngine): string {
     </div>`);
   }
   const emptyRow = empty.length
-    ? `<div class="equip-empties"><span class="equip-empties-label">${escapeHtml(reg.t('equipment.ui.empty_slots'))}</span>${empty
+    ? `<div class="equip-empties${rows.length === 0 ? ' is-all-empty' : ''}" role="group" aria-label="${escapeHtml(reg.t('equipment.ui.empty_slots'))}">${rows.length ? `<span class="equip-empties-label">${escapeHtml(reg.t('equipment.ui.empty_slots'))}</span>` : ''}<div class="equip-empty-slots">${empty
         .map(
-          (slot, index) =>
-            `${index > 0 ? '<span class="equip-empties-sep">·</span>' : ''}<div class="equip-slot is-empty" data-slot="${slot}"><span class="equip-slot-empty-name">${escapeHtml(reg.t(`equipment.slot.${slot}`))}</span></div>`,
+          (slot) =>
+            `<div class="equip-slot is-empty" data-slot="${slot}"><span class="equip-slot-empty-name">${escapeHtml(reg.t(`equipment.slot.${slot}`))}</span></div>`,
         )
-        .join('')}</div>`
+        .join('')}</div></div>`
     : '';
   return rows.join('') + emptyRow;
 }

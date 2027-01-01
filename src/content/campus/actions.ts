@@ -4,6 +4,7 @@ import { LORE_FRAGMENT_SETS } from '../../core/systems/config';
 type Items = Record<string, number>;
 
 interface ActionOptions {
+  contactCorruption?: number;
   items?: Items;
   spend?: Items;
   stats?: Partial<Record<'hp' | 'aether' | 'corruption' | 'hunger' | 'thirst', number>>;
@@ -39,6 +40,7 @@ export function action(id: string, minutes: number, options: ActionOptions = {})
   }
   effects.push({ type: 'advanceTime', minutes });
   for (const [target, delta] of Object.entries(stats)) effects.push({ type: 'modifyStat', target, delta });
+  if (options.contactCorruption) effects.push({ type: 'modifyStat', target: 'corruption', delta: options.contactCorruption });
   for (const [itemId, count] of Object.entries(items)) effects.push({ type: 'addItem', itemId, count });
   if (once) effects.push({ type: 'setFlag', key: once, value: true });
   for (const key of flags) effects.push({ type: 'setFlag', key, value: true });
@@ -84,7 +86,7 @@ export function dogEncounter(id: string, until: string, labelKey?: string): Even
 
 /** 兼容旧存档已拼好的线索组，也可以直接由定点调查收齐。 */
 export function discovery(id: string, items: Items): EventChoice {
-  const set = LORE_FRAGMENT_SETS.find((entry) => entry.unlockCardId === id);
+  const set = LORE_FRAGMENT_SETS.find((entry) => entry.discoveryId === id);
   if (!set) throw new Error(`Unknown campus discovery: ${id}`);
   return action(id, 10, {
     condition: { any: [has(`lore_${set.setId}_ready`), { all: set.fragmentIds.map(has) }] },

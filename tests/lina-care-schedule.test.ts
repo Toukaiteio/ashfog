@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { createContentRegistry } from '../src/content';
 import { GameEngine, MemoryStorageAdapter, SaveManager } from '../src/core';
 import { getNpcLocation, resolveNpcSchedule } from '../src/core/npc/schedule';
-import { INDOOR_CARDS } from '../src/core/systems/cardsIndoor';
 
 function makeEngine() {
   const reg = createContentRegistry('zh-CN');
@@ -99,12 +98,7 @@ describe('NPC 优先级条件日程：救回艾琳后莉娜照顾艾琳时刻表
     expect(engine.choiceViews().map((v) => v.choice.id)).not.toContain('lina_passing_care');
   });
 
-  it('走廊偶遇卡 cd_lina_passing_care 已注册于 corridor_dorm 区域卡池', () => {
-    const card = INDOOR_CARDS.find((c) => c.id === 'cd_lina_passing_care');
-    expect(card).toBeDefined();
-    expect(card?.regionIds).toContain('corridor_dorm');
-    expect(card?.choices.length).toBe(2);
-  });
+
 });
 
 describe('NPC 优先级条件日程：诺亚苏醒后日常时刻表', () => {

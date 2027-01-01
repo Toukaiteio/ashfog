@@ -57,7 +57,7 @@ function mapRow(reg: ContentRegistry, state: GameState, site: WorldMapNodeView, 
   const name = currentName ?? site.label;
   const info = survey ? reg.t('worldMap.survey')
     : site.isCurrent ? reg.t('ui.hud.loc_current')
-    : site.lockReason ?? reg.t('explore.deck.explore_minutes', { minutes: site.travelMinutes });
+    : site.lockReason ?? reg.t('worldMap.minutes', { minutes: site.travelMinutes });
   const notes: string[] = [];
   if (site.objective) notes.push(escapeHtml(reg.t('worldMap.objective', { title: site.objective })));
   if (site.safe) notes.push(escapeHtml(reg.t('worldMap.sheltered')));
@@ -157,7 +157,7 @@ export function renderLocationDirectoryHtml(engine: GameEngine, state: GameState
       const group = site.group === 'dorm' ? 'inner' : site.group === 'exile' ? 'exile' : 'outer';
       groups[group].push(mapRow(reg, state, site));
     }
-  } else if (!state.combat && !state.exploreDeckV2 && !state.pendingChoiceText && !state.practice && !node.mapChoicesOnly) {
+  } else if (!state.combat && !state.pendingChoiceText && !state.practice && !node.mapChoicesOnly) {
     groups.other = storyRows(engine, state);
   }
   const parts = [renderLocationRow(current)];
@@ -182,7 +182,7 @@ export function bindLocationDirectory(host: HTMLElement, engine: GameEngine, onN
   host.querySelectorAll<HTMLButtonElement>('button[data-loc-action]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const state = engine.store.getState();
-      if (state.combat || state.exploreDeckV2 || state.pendingChoiceText || engine.currentNode().mapChoicesOnly) return;
+      if (state.combat || state.pendingChoiceText || engine.currentNode().mapChoicesOnly) return;
       const { locAction, locSite, locNode, locPlaceholder } = btn.dataset;
       let result: unknown;
       if (state.practice) {
@@ -190,7 +190,7 @@ export function bindLocationDirectory(host: HTMLElement, engine: GameEngine, onN
         result = engine.dispatch({ type: 'PRACTICE_INPUT', input: `site:${locSite}`, waitForText: true });
       } else if (isFreeWorldMap(state)) {
         if (locAction !== 'pathfind' || !locNode) return;
-        result = engine.dispatch({ type: 'WORLD_MAP_PATH_TRAVEL', targetNodeId: locNode });
+        result = engine.dispatch({ type: 'WORLD_MAP_PATH_TRAVEL', targetNodeId: locNode, deferred: true });
       } else if (locAction === 'travel' && locNode) {
         result = engine.dispatch({ type: 'TRAVEL', nodeId: locNode });
       } else if (locAction === 'placeholder' && locPlaceholder) {

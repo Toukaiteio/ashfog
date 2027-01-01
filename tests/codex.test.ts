@@ -124,6 +124,8 @@ describe('JRPG 分阶段图鉴（Codex）核心与数据', () => {
     engine.dispatch({ type: 'CHOOSE', choiceId: 'departure_go' });
     engine.dispatch({ type: 'CHOOSE', choiceId: 'station_board' });
     engine.dispatch({ type: 'CHOOSE', choiceId: 'train_arrive' });
+    engine.dispatch({ type: 'CHOOSE', choiceId: 'arrival_go_university' });
+    engine.dispatch({ type: 'CHOOSE', choiceId: 'enrollment_go_dorm' });
     expect(engine.store.getState().codex.entries['npc:noah']).toBeDefined();
     expect(engine.store.getState().codex.entries['npc:noah'].unlockedStages).toEqual([]);
 
@@ -168,6 +170,8 @@ describe('JRPG 分阶段图鉴（Codex）核心与数据', () => {
 
     // 宿舍：诺亚 + 宿舍区 + 面包物品词条
     engine.dispatch({ type: 'CHOOSE', choiceId: 'train_arrive' });
+    engine.dispatch({ type: 'CHOOSE', choiceId: 'arrival_go_university' });
+    engine.dispatch({ type: 'CHOOSE', choiceId: 'enrollment_go_dorm' });
     const dmKeys = Object.keys(engine.store.getState().codex.entries);
     expect(dmKeys).toEqual(expect.arrayContaining(['npc:noah', 'loc:dorm_area', 'item:warm_bread']));
 

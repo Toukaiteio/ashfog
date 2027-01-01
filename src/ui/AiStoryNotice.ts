@@ -18,7 +18,7 @@ export function isGeneratedStory(key: string): boolean {
 }
 
 export function isPreviewSceneKey(key?: string): boolean {
-  return !!key && (key.startsWith('ai_ailin.') || key.startsWith('ailin_wake.') || key.startsWith('ai_campus.'));
+  return !!key && (key.startsWith('ai_ailin.') || key.startsWith('ailin_wake.') || key.startsWith('ai_campus.') || key.startsWith('ai_homecoming.') || key.startsWith('ai_encounters.') || key.startsWith('ai_main.'));
 }
 
 /** 结算消息可以跟在正文后面，但读档不应只剩下结算。 */

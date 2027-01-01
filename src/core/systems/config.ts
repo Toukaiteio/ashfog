@@ -1,5 +1,5 @@
 /**
- * 随身整备 / 轻构筑 / 图鉴破译 / NPC 生态 / 双层级卡池 / 宿舍六分区 / 撤离流亡 —— 全局配置表。
+ * 随身整备 / 轻构筑 / 图鉴破译 / NPC 生态 / 地点与特质 —— 全局配置表。
  * 所有工具、配方、术式、特质、图鉴进度均绑定玩家角色（严禁宿舍固定家具）。
  */
 
@@ -28,7 +28,7 @@ export interface CraftRecipeDef {
 export interface ArchetypeSpellDef {
   id: string;
   name: string;
-  kind: 'active' | 'passive';
+  kind: 'active' | 'passive' | 'utility';
   mpCost: number;
   unlockFlag?: string;
   shortTag: string;
@@ -50,27 +50,16 @@ export interface LoreFragmentSetDef {
   title: string;
   fragmentIds: string[];
   targetRegionId: string;
-  unlockCardId: string;
+  discoveryId: string;
   rewardHint: string;
 }
 
 /* ================= 4. NPC 动态生态 ================= */
 
-export type RegionDayModifier = 'normal' | 'dense_fog' | 'high_threat' | 'rich_loot' | 'rare_trace';
-
-export interface VeraOrder {
-  id: string;
-  requireItemId: string;
-  requireCount: number;
-  rewardDesc: string;
-  rewardItems: { itemId: string; count: number }[];
-  completed: boolean;
-}
-
 export interface BulletinNote {
   id: string;
   text: string;
-  kind: 'barter' | 'info' | 'evac';
+  kind: 'barter' | 'info';
   costItem?: string;
   costCount?: number;
   gainItem?: string;
@@ -83,104 +72,8 @@ export interface NpcDynamicState {
   linaNextDemandDay?: number;
   linaDemandIds: string[];
   linaOfferIds: string[];
-  veraOrder?: VeraOrder;
-  veraEmergencyCooldownUntilDay: number;
-  hallScoutingByRegion: Record<string, RegionDayModifier>;
-  hallTrialPassed: boolean;
   bulletinNotes?: BulletinNote[];
   bulletinDay?: number;
-}
-
-/* ================= 5. 双层级事件卡池 ================= */
-
-export type CardPool = 'common' | 'region' | 'foothold' | 'hidden' | 'story';
-
-export interface CardChoicePreview {
-  label: string;
-  tone: 'neutral' | 'warn' | 'good';
-}
-
-export interface CardChoiceCondition {
-  itemId?: string;
-  equipSlotItemId?: { slot: string; itemId: string };
-  equippedSpellId?: string;
-  equippedPassiveId?: string;
-  traitId?: TraitId;
-  requiresNoahAwake?: boolean;
-  requiresNoahComa?: boolean;
-  minAttitudeStage?: string;
-  npcAttitude?: { npcId: string; minStage: string };
-  requiresFlag?: string;
-  notFlag?: string;
-  dayLimitKey?: string;
-  cooldownReady?: { key: string; minutes: number };
-  consumeItems?: { itemId: string; count: number }[];
-  consumeMp?: number;
-}
-
-export interface CardChoiceEffects {
-  resultText: string;
-  hp?: number;
-  mp?: number;
-  hunger?: number;
-  thirst?: number;
-  nutrition?: number;
-  pollution?: number;
-  noahCorruption?: number;
-  timeMins?: number;
-  outerwearDurability?: number;
-  loot?: { itemId: string; count: number }[];
-  fragmentId?: string;
-  consumeItems?: { itemId: string; count: number }[];
-  setFlags?: string[];
-  grantTrait?: TraitId;
-  progressGain?: number;
-  noahAttitudeDelta?: number;
-  npcAttitude?: { npcId: string; delta: number };
-  injectCardIds?: string[];
-  /** 行动直接引出的下一处发现，不受随机追击的规避判定影响。 */
-  followUpCardId?: string;
-  regrowDays?: number;
-  startEncounter?: { enemyId: string; startDistance: 'far' | 'close'; enemyPoisePenalty?: number };
-  clueEnemyId?: string;
-  clueCount?: number;
-  advanceEvacStage?: number;
-  gotoNodeId?: string;
-}
-
-export interface ExploreChoiceDef {
-  id: string;
-  label: string;
-  previewTags: CardChoicePreview[];
-  condition?: CardChoiceCondition;
-  effects: CardChoiceEffects;
-}
-
-export interface ExploreCardDefV2 {
-  id: string;
-  pool: CardPool;
-  regionIds?: string[];
-  kind: 'event' | 'encounter' | 'landmark' | 'anomaly';
-  tags: string[];
-  weight: number;
-  isTail?: boolean;
-  onceFlag?: string;
-  /** 同一采集点共用的下次可采日期（游戏内天数）。 */
-  harvestKey?: string;
-  cooldownRuns?: number;
-  minTimePhase?: 'day' | 'dusk' | 'night';
-  condition?: {
-    maxOuterwearDurability?: number;
-    minPollution?: number;
-    minWeightRatio?: number;
-    requiresNoahAwake?: boolean;
-    requiresNoahComa?: boolean;
-    requiresFlag?: string;
-    notFlag?: string;
-  };
-  title: string;
-  body: string;
-  choices: ExploreChoiceDef[];
 }
 
 /* ================= 6. 宿舍六分区 + 室外六区 + 流亡点 ================= */
@@ -196,7 +89,6 @@ export interface RegionMetaDef {
   indoor: boolean;
   listedInHall?: boolean;
   requiredItemId?: string;
-  landmarkCardId: string;
   landmarkName: string;
   trait?: TraitId;
   traitName?: string;
@@ -215,7 +107,6 @@ export const REGIONS_META: RegionMetaDef[] = [
     risk: '地面湿滑',
     indoor: true,
     listedInHall: true,
-    landmarkCardId: 'wm_valve',
     landmarkName: '暗漏的检修水阀',
     trait: 'water_saver',
     traitName: '节水习惯',
@@ -231,7 +122,6 @@ export const REGIONS_META: RegionMetaDef[] = [
     risk: '转角视野受阻',
     indoor: true,
     listedInHall: true,
-    landmarkCardId: 'cr_room307',
     landmarkName: '307 寝室',
     trait: 'salvage_hand',
     traitName: '翻找熟手',
@@ -247,7 +137,6 @@ export const REGIONS_META: RegionMetaDef[] = [
     risk: '柜锁容易发出响动',
     indoor: true,
     listedInHall: true,
-    landmarkCardId: 'kp_safe_box',
     landmarkName: '值班室暗格',
     trait: 'route_savvy',
     traitName: '熟知动线',
@@ -264,7 +153,6 @@ export const REGIONS_META: RegionMetaDef[] = [
     risk: '炉房光线昏暗',
     indoor: true,
     listedInHall: true,
-    landmarkCardId: 'bl_sewer_map',
     landmarkName: '地下排水渠道草图',
     trait: 'dismantle_craft',
     traitName: '拆解巧手',
@@ -280,7 +168,6 @@ export const REGIONS_META: RegionMetaDef[] = [
     risk: '书架间过道狭窄',
     indoor: true,
     listedInHall: true,
-    landmarkCardId: 'sr_notes',
     landmarkName: '积灰的推演笔记',
     trait: 'mana_focus',
     traitName: '魔力收束',
@@ -295,9 +182,8 @@ export const REGIONS_META: RegionMetaDef[] = [
     name: '楼顶天台与蓄水池',
     findings: '清水、魔石碎屑',
     risk: '风大，水池边湿滑',
-    indoor: true,
+    indoor: false,
     listedInHall: true,
-    landmarkCardId: 'rt_fog_map',
     landmarkName: '校园周边雾潮草图',
     requiredItemId: 'dorm_spare_key',
     trait: 'high_watch',
@@ -314,7 +200,6 @@ export const REGIONS_META: RegionMetaDef[] = [
     findings: '净化草、魔石碎屑',
     risk: '后墙有野犬出没',
     indoor: false,
-    landmarkCardId: 'os_lamp_pile',
     landmarkName: '杂物堆里的旧提灯',
     landmarkLoot: [{ itemId: 'scrap_lampcore', count: 2 }, { itemId: 'stone_shard', count: 2 }, { itemId: 'mat_metal', count: 1 }],
     landmarkFragment: 'frag_patrol_2',
@@ -327,7 +212,6 @@ export const REGIONS_META: RegionMetaDef[] = [
     findings: '牛奶、干粮',
     risk: '货架间有抓挠声',
     indoor: false,
-    landmarkCardId: 'shop_back_medkit',
     landmarkName: '暗仓门缝里的急救木箱',
     landmarkLoot: [{ itemId: 'distilled_water', count: 2 }, { itemId: 'milk', count: 1 }, { itemId: 'rations', count: 2 }, { itemId: 'bandage', count: 1 }],
     landmarkFragment: 'frag_parcel_2',
@@ -340,7 +224,6 @@ export const REGIONS_META: RegionMetaDef[] = [
     findings: '晶体、魔石碎屑',
     risk: '魔石灯忽明忽暗',
     indoor: false,
-    landmarkCardId: 'teach_fog_cluster',
     landmarkName: '浓雾凝结的异常晶簇',
     landmarkLoot: [{ itemId: 'pure_crystal', count: 2 }, { itemId: 'stone_shard', count: 3 }, { itemId: 'mat_copper', count: 1 }],
     landmarkFragment: 'frag_tower_1',
@@ -353,7 +236,6 @@ export const REGIONS_META: RegionMetaDef[] = [
     findings: '油布、金属',
     risk: '堆叠的杂物容易滑落',
     indoor: false,
-    landmarkCardId: 'sy_cart',
     landmarkName: '旧木制手推车与油布棚',
     landmarkLoot: [{ itemId: 'waxed_cloth', count: 2 }, { itemId: 'mat_tape', count: 3 }, { itemId: 'mat_metal', count: 3 }, { itemId: 'resin_glue', count: 1 }],
     fiftySupply: [{ itemId: 'waxed_cloth', count: 1 }, { itemId: 'mat_metal', count: 1 }],
@@ -365,7 +247,6 @@ export const REGIONS_META: RegionMetaDef[] = [
     findings: '药草、绷带',
     risk: '地上有碎玻璃',
     indoor: false,
-    landmarkCardId: 'cw_cabinet',
     landmarkName: '校医室配药木柜',
     landmarkLoot: [{ itemId: 'distilled_water', count: 3 }, { itemId: 'bandage', count: 3 }, { itemId: 'herb', count: 3 }, { itemId: 'mint_pack', count: 1 }],
     landmarkFragment: 'frag_parcel_1',
@@ -378,7 +259,6 @@ export const REGIONS_META: RegionMetaDef[] = [
     findings: '绳线、油布',
     risk: '野犬活动频繁',
     indoor: false,
-    landmarkCardId: 'bl_whistle',
     landmarkName: '器材库深处的铜哨箱',
     landmarkLoot: [{ itemId: 'brass_whistle', count: 1 }, { itemId: 'mat_tape', count: 3 }, { itemId: 'waxed_cloth', count: 2 }, { itemId: 'wooden_stick', count: 1 }],
     fiftySupply: [{ itemId: 'mat_tape', count: 2 }],
@@ -390,7 +270,6 @@ export const REGIONS_META: RegionMetaDef[] = [
     findings: '脚印、杂草',
     risk: '距离宿舍较远，雾气浓重',
     indoor: false,
-    landmarkCardId: '',
     landmarkName: '背风的墙根',
     landmarkLoot: [],
     fiftySupply: [],
@@ -402,7 +281,6 @@ export const REGIONS_META: RegionMetaDef[] = [
     findings: '清水、干粮',
     risk: '排水渠边潮湿',
     indoor: true,
-    landmarkCardId: 'ex_drain_cache',
     landmarkName: '排水渠拐角的旧补给龛',
     landmarkLoot: [{ itemId: 'rations', count: 2 }, { itemId: 'clean_water', count: 2 }, { itemId: 'stone_shard', count: 2 }],
     fiftySupply: [{ itemId: 'clean_water', count: 1 }, { itemId: 'rations', count: 1 }],
@@ -417,11 +295,13 @@ export function regionMetaByNodeId(nodeId: string): RegionMetaDef | undefined {
   return REGIONS_META.find((r) => r.nodeId === nodeId);
 }
 
-export const EXPLORE_REGION_IDS: ReadonlySet<string> = new Set(REGIONS_META.map((r) => r.id));
 
 /* ================= 7. 配方表（材质全部合规：无电、无现代工业包装） ================= */
 
 export const CRAFT_RECIPES: CraftRecipeDef[] = [
+  { id: 'craft_survey_lamp', name: '随身观测灯', tab: 'repair', timeCostMins: 25,
+    unlockFlag: 'craft_survey_lamp_unlocked', inputs: [{ itemId: 'road_focus_prism', count: 1 }, { itemId: 'mat_wire', count: 2 }, { itemId: 'stone_shard', count: 2 }],
+    outputs: [{ itemId: 'equip_survey_lamp', count: 1 }], desc: '将完整棱片装回小灯，减少新污染暴露。' },
   // —— 拆解 ——
   {
     id: 'disassemble_scrap_cloth',
@@ -470,7 +350,7 @@ export const CRAFT_RECIPES: CraftRecipeDef[] = [
     outputs: [],
     repairSlot: 'outerwear',
     repairDurability: 45,
-    desc: '耐久 +45。修回 25 以上时恢复一半护雾。',
+    desc: '耐久 +45。修回耐久上限的25%以上时恢复护雾。',
   },
   {
     id: 'repair_top',
@@ -624,6 +504,16 @@ export const ARCHETYPE_SPELLS: ArchetypeSpellDef[] = [
     eventTag: '震荡碎晶',
   },
   {
+    id: 'glimmer_scout', name: '微光探路', kind: 'utility', mpCost: 6,
+    shortTag: '观察魔力', combatDesc: '用一小束微光探查缝隙、追踪异常的魔力流动，帮助辨认安全的路线。', eventTag: '探查线索',
+    unlockFlag: 'spell_glimmer_scout',
+  },
+  {
+    id: 'channel', name: '导流', kind: 'utility', mpCost: 8,
+    shortTag: '引导魔力', combatDesc: '引导魔力经过可以承受的路径，用于接回法阵和稳定供魔。', eventTag: '引导魔力',
+    unlockFlag: 'spell_channel',
+  },
+  {
     id: 'silent_step',
     name: '静默步',
     kind: 'passive',
@@ -651,7 +541,6 @@ export const SPELL_UNLOCK_ALIASES: Record<string, string[]> = {
 };
 
 type SpellKnowledge = { player: { flags: Record<string, unknown> }; learnedSpells?: string[] };
-type ArchetypeSlots = { actives: string[]; passive: string };
 
 export function canonicalSpellId(id: string): string {
   return id === 'glimmer_bolt' ? 'micro_bolt' : id;
@@ -663,23 +552,17 @@ export function isSpellUnlocked(s: SpellKnowledge, def: ArchetypeSpellDef): bool
   return keys.some((k) => Boolean(s.player.flags[k])) || Boolean(s.learnedSpells?.some((id) => canonicalSpellId(id) === def.id));
 }
 
+export function knowsSpell(s: SpellKnowledge, spellId: string): boolean {
+  const def = ARCHETYPE_SPELLS.find(spell => spell.id === canonicalSpellId(spellId));
+  return !!def && isSpellUnlocked(s, def);
+}
+
+export function knownSpells(s: SpellKnowledge, kind?: ArchetypeSpellDef['kind']): ArchetypeSpellDef[] {
+  return ARCHETYPE_SPELLS.filter(spell => (!kind || spell.kind === kind) && isSpellUnlocked(s, spell));
+}
+
 export const DEFAULT_ACTIVE_SLOTS: string[] = ['micro_bolt', ''];
 export const DEFAULT_PASSIVE_SLOT = '';
-
-/** 读档、整备、卡牌与战斗共用。保留空位，避免把第二槽当成第一槽。 */
-export function equippedArchetypes(s: SpellKnowledge & { archetypeSlots?: ArchetypeSlots }): ArchetypeSlots {
-  const valid = (id: string, kind: ArchetypeSpellDef['kind']) => {
-    const spell = ARCHETYPE_SPELLS.find((def) => def.id === canonicalSpellId(id) && def.kind === kind);
-    return spell && isSpellUnlocked(s, spell) ? spell.id : '';
-  };
-  const slots = s.archetypeSlots?.actives ?? DEFAULT_ACTIVE_SLOTS;
-  const first = valid(slots[0], 'active');
-  const second = valid(slots[1], 'active');
-  return {
-    actives: [first, second === first ? '' : second],
-    passive: valid(s.archetypeSlots?.passive ?? DEFAULT_PASSIVE_SLOT, 'passive'),
-  };
-}
 
 /* ================= 配置表：残页线索组 ================= */
 
@@ -689,7 +572,7 @@ export const LORE_FRAGMENT_SETS: LoreFragmentSetDef[] = [
     title: '开学典礼上的异常读数',
     fragmentIds: ['frag_tower_1', 'frag_tower_2', 'frag_tower_3'],
     targetRegionId: 'teaching_corridor',
-    unlockCardId: 'hidden_tower_record',
+    discoveryId: 'hidden_tower_record',
     rewardHint: '记录着聚能环失控前的异常读数。',
   },
   {
@@ -697,7 +580,7 @@ export const LORE_FRAGMENT_SETS: LoreFragmentSetDef[] = [
     title: '校门驿站包裹去向',
     fragmentIds: ['frag_parcel_1', 'frag_parcel_2'],
     targetRegionId: 'campus_shop',
-    unlockCardId: 'hidden_sorting_corner',
+    discoveryId: 'hidden_sorting_corner',
     rewardHint: '驿站包裹单上的地址被人用炭笔圈了一遍又一遍。',
   },
   {
@@ -705,23 +588,12 @@ export const LORE_FRAGMENT_SETS: LoreFragmentSetDef[] = [
     title: '宿管夜巡值班本',
     fragmentIds: ['frag_patrol_1', 'frag_patrol_2'],
     targetRegionId: 'dorm_outskirts',
-    unlockCardId: 'hidden_guard_stash',
+    discoveryId: 'hidden_guard_stash',
     rewardHint: '夜巡值班员在值班室暗格里留过后手。',
   },
 ];
 
-/** 可捡到的极轻生活小物件（触发简短对话） */
-export const SOUVENIR_ITEMS = ['souvenir_bookmark', 'souvenir_mint', 'souvenir_badge'] as const;
-
-/* ================= 配置表：莉娜市集与霍尔预警 ================= */
+/* ================= 莉娜市集 ================= */
 
 export const LINA_DEMAND_POOL: string[] = ['mat_cloth', 'mat_tape', 'mat_dust', 'mat_metal', 'stone_shard', 'herb', 'clean_water'];
 export const LINA_OFFER_POOL: string[] = ['mat_tape', 'mat_cloth', 'stone_shard', 'scrap_cloth', 'parcel_old', 'mat_metal'];
-
-export const HORL_MODIFIER_LABEL: Record<RegionDayModifier, string> = {
-  normal: '雾情平稳',
-  dense_fog: '浓雾中易发现线索',
-  high_threat: '兽群活跃的倾向',
-  rich_loot: '物资散落的倾向',
-  rare_trace: '异常痕迹频现',
-};

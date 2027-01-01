@@ -1,4 +1,4 @@
-import type { LabelPlacement } from './exploreMapTypes';
+export type LabelPlacement = 'top' | 'bottom' | 'left' | 'right';
 
 export type WorldMapRegionId = 'poplar_town' | 'oran_campus';
 export type WorldMapEffect = 'none' | 'eruption' | 'ashfog';
@@ -12,6 +12,14 @@ export interface WorldMapLandmark {
   labelKey: string;
   dx: number;
   dy: number;
+}
+
+/** 正文实际显示到指定词句时才定位；不会改变探索、解锁或剧情状态。 */
+export interface WorldMapTextCue {
+  afterText: string;
+  nodeId: string;
+  duration?: number;
+  landmark?: WorldMapLandmark;
 }
 
 export interface WorldMapViewBox {
@@ -35,6 +43,8 @@ export interface WorldMapNodeDef {
 }
 
 export interface WorldMapEdgeDef {
+  /** 明确的游戏内路程时间，拆分道路时可保持总量。 */
+  minutes?: number;
   from: string;
   to: string;
   tier: 'primary' | 'secondary' | 'secret';

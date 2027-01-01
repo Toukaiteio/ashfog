@@ -1,4 +1,5 @@
 import type { NpcDefinition } from '../../core/npc/types';
+import { HORL_RESTORED_RULE } from '../homecoming/schedules';
 
 const npc: NpcDefinition = {
   id: 'horl',
@@ -9,6 +10,7 @@ const npc: NpcDefinition = {
   schedule: {
     sleepTime: '00:00',
     wakeTime: '06:00',
+    priorities: [HORL_RESTORED_RULE],
     slots: [
       { start: '00:00', end: '06:00', locationId: 'dorm_keeper', activity: '在值班室休息' },
       { start: '06:00', end: '00:00', locationId: 'dorm_hall', activity: '守在总魔石灯旁' },

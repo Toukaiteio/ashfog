@@ -44,7 +44,7 @@ export const LAMP_SHELTER_BUFF_ID = 'lamp_shelter';
 export const INITIAL_DORM_LAMP_FUEL_HOURS = 72;
 
 /** 处于魔石灯庇护覆盖下的节点（宿舍房间、宿舍楼大厅） */
-export const LAMP_SHELTER_NODE_IDS = new Set(['dorm_hub', 'dorm_hall']);
+export const LAMP_SHELTER_NODE_IDS = new Set(['dorm_hub', 'dorm_hall', 'dorm_304']);
 
 export function isInLampShelterLocation(locationId: string): boolean {
   if (LAMP_SHELTER_NODE_IDS.has(locationId) || locationId === 'exile_drain_room') return true;

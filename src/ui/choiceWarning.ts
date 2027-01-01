@@ -4,7 +4,7 @@ const LONG_PRESS_MS = 320;
 const MOVE_CANCEL_PX = 8;
 
 /** 重大剧情选项：整行可预览警告，长按只看提示，不提交选择。 */
-export function bindChoiceWarning(btn: HTMLButtonElement, message: string, signal: AbortSignal): void {
+export function bindChoiceWarning(btn: HTMLButtonElement, message: string, signal: AbortSignal, inline = false): void {
   const skull = Icon({ name: 'choice_skull', size: 18, className: 'choice-warning' });
   btn.querySelector('.choice-label')!.appendChild(skull);
   btn.removeAttribute('title');
@@ -15,6 +15,13 @@ export function bindChoiceWarning(btn: HTMLButtonElement, message: string, signa
   tip.className = 'choice-warning-tip';
   tip.setAttribute('role', 'tooltip');
   tip.textContent = message;
+  if (inline) {
+    tip.className = 'choice-warning-inline';
+    tip.setAttribute('role', 'note');
+    btn.setAttribute('aria-describedby', tip.id);
+    btn.querySelector('.choice-main')!.appendChild(tip);
+    return;
+  }
   tip.hidden = true;
   btn.setAttribute('aria-describedby', tip.id);
   btn.closest('.game-page')!.appendChild(tip);

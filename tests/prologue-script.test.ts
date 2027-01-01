@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { createContentRegistry } from '../src/content';
 import { richTextToPlain } from '../src/core/text/richTextParser';
 import { prologueTimeMinutes } from '../src/core/defaults';
+import { GameEngine, MemoryStorageAdapter, SaveManager } from '../src/core';
+import { buildWorldMapGraph, canShowPersistentWorldMap, isFreeWorldMap } from '../src/core/systems/worldMap';
+import { isGeneratedStory } from '../src/ui/AiStoryNotice';
 
 const reg = createContentRegistry('zh-CN');
 const rawDict = reg.i18n.getMessages('zh-CN');
@@ -16,6 +19,8 @@ describe('定稿序章剧本（逐字校验）', () => {
       ['prologue_departure', '白杨镇'],
       ['prologue_station', '白杨镇车站'],
       ['prologue_train', '开往奥兰市的魔力列车'],
+      ['prologue_oran_arrival', '奥兰市 · 奥兰站'],
+      ['prologue_enrollment', '奥兰大学 · 新生报到'],
       ['prologue_dorm_meet', '奥兰大学 · 宿舍'],
       ['prologue_dorm_chat', '奥兰大学 · 宿舍'],
       ['prologue_day2_morning', '奥兰大学 · 宿舍'],
@@ -31,7 +36,7 @@ describe('定稿序章剧本（逐字校验）', () => {
 
     expect(dict['prologue.node.prologue_departure.p1']).toBe('「知道了，你就放心吧，我已经能照顾好自己了。」');
     expect(dict['prologue.node.prologue_departure.p3']).toContain('收到录取通知那天，父母既松了一口气，也由衷地为我感到高兴。');
-    expect(dict['prologue.node.prologue_station.p7']).toBe('「一共是 2,100 克朗，这是您的车票，请收好。」');
+    expect(dict['prologue.node.prologue_station.p7']).toBe('「一共是 120 克朗，这是您的车票，请收好。」');
     expect(dict['prologue.node.prologue_station.p8']).toContain('那是用来存克朗的魔导卡');
     expect(dict['prologue.node.prologue_train.p4']).toContain('「魔力回路又波动了吗？」「大概是这节车厢的魔石快耗尽了吧。」');
     expect(dict['prologue.node.prologue_dorm_meet.p3']).toBe('我愣了一下，下意识往后退了半步，抬头又确认了一遍门上的号码牌——屋里的人身形纤细，微长的淡色头发垂在耳侧，五官清秀得过分，怎么看都像个女生。');
@@ -81,7 +86,7 @@ describe('定稿序章剧本（逐字校验）', () => {
     expect(dict['prologue.node.prologue_dorm_chat.log_ask_1']).toBe('「怎么了？你坐车来的时候也遇到什么事了吗？」我顺口问道。');
     expect(dict['prologue.node.prologue_dorm_chat.log_ask_2']).toBe('「嗯……我上午从青河镇坐列车过来的时候，快进奥兰市那会儿，车厢里的灯也忽然闪了两下。」诺亚想了想说道。');
     expect(dict['prologue.node.prologue_dorm_chat.log_ask_3']).toBe('「我们坐的也不是同一辆车，居然都碰上了。」');
-    expect(dict['prologue.node.prologue_dorm_chat.log_ask_4']).toBe('「路线都不一样呢。大概只是巧合吧，车上其他人好像也没怎么在意。」');
+    expect(dict['prologue.node.prologue_dorm_chat.log_ask_4']).toBe('「我们从不同的支线过来，不过进城前会经过同一段路呢。也许是那一带的供魔有点不稳吧，车上其他人好像也没怎么在意。」');
     expect(dict['prologue.node.prologue_dorm_chat.log_ask_5']).toBe('我点点头，也觉得多半只是碰巧，便没有再继续深入聊下去。');
 
     expect(dict['prologue.node.prologue_day2_morning.p1']).toBe('第二天一早，阳光从窗帘缝隙里照了进来。');
@@ -194,6 +199,81 @@ describe('定稿序章剧本（逐字校验）', () => {
   });
 });
 
+describe('到站、报到与宿舍的衔接', () => {
+  it('按站点推进地图，过渡正文带 AI 标记，途中存读档不跳场景或重复结算', () => {
+    const engine = new GameEngine(reg, new SaveManager(new MemoryStorageAdapter(), reg));
+    engine.setAutoSave(false);
+    engine.start();
+    try {
+      engine.dispatch({ type: 'NEW_GAME', seed: 37 });
+      for (const choiceId of ['departure_go', 'station_board']) {
+        expect(engine.dispatch({ type: 'CHOOSE', choiceId })).toBe(true);
+      }
+      expect(canShowPersistentWorldMap(engine.store.getState(), engine.currentNode())).toBe(false);
+
+      const stages = [
+        { choiceId: 'train_arrive', nodeId: 'prologue_oran_arrival', mapId: 'oran_station', target: 'south_gate', nextChoice: 'arrival_go_university', time: prologueTimeMinutes(1, 13, 20) },
+        { choiceId: 'arrival_go_university', nodeId: 'prologue_enrollment', mapId: 'south_gate', target: 'dorm_hub', nextChoice: 'enrollment_go_dorm', time: prologueTimeMinutes(1, 14, 10) },
+      ];
+      for (const stage of stages) {
+        expect(engine.dispatch({ type: 'CHOOSE', choiceId: stage.choiceId })).toBe(true);
+        const state = structuredClone(engine.store.getState());
+        expect(state.locationId).toBe(stage.nodeId);
+        expect(state.time).toBe(stage.time);
+        expect(state.questItems?.oran_ticket ?? 0).toBe(0);
+        expect(state.wallet?.balance).toBe(1980);
+        expect(state.npcs.noah.met).toBe(false);
+        expect(state.unlockedHud.survival).toBe(false);
+        expect(state.inventory.warm_bread ?? 0).toBe(0);
+        expect(isFreeWorldMap(state)).toBe(false);
+        expect(canShowPersistentWorldMap(state, engine.currentNode())).toBe(true);
+        expect(engine.currentNode().textKeys.every(isGeneratedStory)).toBe(true);
+        const graph = buildWorldMapGraph(engine);
+        expect(graph.effect).toBe('none');
+        expect(graph.nodes.find(n => n.isCurrent)?.id).toBe(stage.mapId);
+        const destination = graph.nodes.find(n => n.id === stage.target)!;
+        expect(destination.action).toBe('choice');
+        expect(destination.choice?.id).toBe(stage.nextChoice);
+        expect(destination.pathIds[0]).toBe(stage.mapId);
+        expect(destination.pathIds.at(-1)).toBe(stage.target);
+        expect(destination.pathIds.length).toBeGreaterThanOrEqual(3);
+        for (let i = 1; i < destination.pathIds.length; i++) {
+          const a = destination.pathIds[i - 1], b = destination.pathIds[i];
+          expect(graph.edges.some(e => e.from === a && e.to === b || e.from === b && e.to === a)).toBe(true);
+        }
+
+        engine.saves.save('manual_1', state);
+        expect(engine.dispatch({ type: 'CHOOSE', choiceId: stage.nextChoice })).toBe(true);
+        engine.dispatch({ type: 'LOAD_SLOT', slotId: 'manual_1' });
+        const restored = engine.store.getState();
+        expect(restored.locationId).toBe(stage.nodeId);
+        expect(restored.time).toBe(stage.time);
+        expect(restored.wallet).toEqual(state.wallet);
+        expect(restored.inventory).toEqual(state.inventory);
+        expect(restored.questItems).toEqual(state.questItems);
+        expect(restored.npcs.noah.met).toBe(false);
+        expect(buildWorldMapGraph(engine).nodes.find(n => n.isCurrent)?.id).toBe(stage.mapId);
+        expect(restored.log.filter(e => e.style === 'narrative').map(e => e.key))
+          .toEqual(state.log.filter(e => e.style === 'narrative').map(e => e.key));
+      }
+
+      expect(engine.dispatch({ type: 'CHOOSE', choiceId: 'enrollment_go_dorm' })).toBe(true);
+      const dorm = engine.store.getState();
+      expect(dorm.locationId).toBe('prologue_dorm_meet');
+      expect(dorm.time).toBe(prologueTimeMinutes(1, 18, 40));
+      expect(dorm.npcs.noah.met).toBe(true);
+      expect(dorm.inventory.warm_bread).toBe(1);
+      expect(dorm.wallet?.balance).toBe(1980);
+      expect(buildWorldMapGraph(engine).nodes.find(n => n.isCurrent)?.id).toBe('dorm_hub');
+      expect(engine.currentNode().textKeys.some(isGeneratedStory)).toBe(false);
+      expect(engine.dispatch({ type: 'SUBMIT_NAME', name: '阿岚' })).toBe(true);
+      expect(engine.store.getState().locationId).toBe('prologue_dorm_chat');
+    } finally {
+      engine.stop();
+    }
+  });
+});
+
 describe('序章语义标记铁律', () => {
   it('prologue 正文包裹标记后去掉标记与原文 100% 一致，且所有带 id 标记均已在词条注册表注册', () => {
     const expectedRaw = [
@@ -249,6 +329,8 @@ describe('序章六阶段模块解锁编排（引擎层逐字阶段数据）', (
     expect(reg2.t(tr.objectiveKey!)).toBe('搭乘列车前往奥兰市');
 
     engine.dispatch({ type: 'CHOOSE', choiceId: 'train_arrive' });
+    engine.dispatch({ type: 'CHOOSE', choiceId: 'arrival_go_university' });
+    engine.dispatch({ type: 'CHOOSE', choiceId: 'enrollment_go_dorm' });
     const dm = engine.store.getState();
     expect(dm.unlockedHud.npc).toBe(true);
     expect(dm.unlockedHud.survival).toBe(true);

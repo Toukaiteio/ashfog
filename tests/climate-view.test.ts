@@ -51,7 +51,9 @@ describe('气候顶栏和体温详情', () => {
     const chip = renderClimateStatusHtml(reg, s);
     expect(chip).toContain(`>${name}</span>`);
     expect(chip).not.toMatch(/data-buff-id|buff-rem|°C|<svg|%/);
-    expect(renderBuffBarHtml(engine, s)).toBe(chip);
+    const bar = renderBuffBarHtml(engine, s);
+    expect(bar).toContain(chip);
+    expect(bar).not.toContain('data-buff-id');
     const fields = getClimateDetailFields(reg, s);
     expect(fields).toContainEqual({ id: 'damage_modifier', label: '造成的伤害', value: effect });
     expect(fields.find((field) => field.id === 'missing_areas')?.value).toBe('腿部');

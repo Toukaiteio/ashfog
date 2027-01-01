@@ -6,10 +6,10 @@ export default campusSite('dorm_outskirts', {
   revisits: [['outskirts_lamp_fixed', 'outskirts_wall_fixed'], 'outskirts_lamp_fixed', 'outskirts_wall_fixed'],
   choices: [
     regionAction('outskirts_gather_herb', 15, {
-      condition: missing('outskirts_wall_fixed'), stats: { corruption: 3 }, items: { herb: 1 },
+      condition: missing('outskirts_wall_fixed'), items: { herb: 1 },
     }),
     action('outskirts_gather_sheltered', 12, { condition: has('outskirts_wall_fixed'), items: { herb: 1 } }),
-    regionAction('outskirts_scavenge_brick', 15, { stats: { corruption: 3 }, items: { stone_shard: 1 } }),
+    regionAction('outskirts_scavenge_brick', 15, { items: { stone_shard: 1 } }),
     regionAction('outskirts_search_shelf', 10, {
       once: 'outskirts_shelf_searched', items: { milk: 1, rations: 1 },
       extra: [{ type: 'unlockAchievement', id: 'ach_physical_repair' }],

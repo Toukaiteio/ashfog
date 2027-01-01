@@ -71,7 +71,9 @@ export function buildWarFogSvg(
   }
   const peekNode = peekNodeId ? nodes.find((n) => n.id === peekNodeId) : undefined;
 
-  const holes = edges.filter((e) => e.safe)
+  // 地点记忆与道路一起保留，避免离开后两个已到访地点之间又浮出一截雾。
+  const knownIds = new Set(nodes.filter(n => n.visited || n.isCurrent).map(n => n.id));
+  const holes = edges.filter((e) => e.safe || knownIds.has(e.from) && knownIds.has(e.to))
     .map((e) => `<path d="${edgePath(e)}" fill="none" stroke="black" stroke-width="140" />`);
   const revealedIds = new Set<string>();
 

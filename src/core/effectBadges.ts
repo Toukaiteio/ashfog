@@ -1,5 +1,6 @@
 import type { BadgeView, Effect, ToneColor } from './types';
 import type { ContentRegistry } from './Registry';
+import { encounterById } from './systems/regionalEncounters';
 
 /**
  * 从选项效果声明中自动推导提示徽章（纯预览，不执行副作用、不推进 RNG）。
@@ -10,6 +11,16 @@ export function deriveEffectBadges(effects: readonly Effect[], reg: ContentRegis
   const badges: BadgeView[] = [];
   const expanded: Effect[] = [];
   for (const e of effects) {
+    if (e.type === 'regionalEncounter' && e.action === 'resolve') {
+      const option = encounterById(e.id)?.options.find(o => o.id === e.optionId);
+      if (option) {
+        expanded.push(...(option.costs ?? []));
+        if (option.minutes) expanded.push({ type: 'advanceTime', minutes: option.minutes });
+        expanded.push(...(option.rewards ?? []));
+        if (option.experience) badges.push({ text: reg.t('ai_encounters.experience', { count: option.experience }), tone: 'safe' });
+      }
+      continue;
+    }
     if (e.type === 'useItem') {
       const item = reg.items.tryGet(e.itemId);
       if (item?.useEffects) {

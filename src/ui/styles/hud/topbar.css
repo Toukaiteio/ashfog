@@ -42,6 +42,25 @@
   cursor: pointer;
 }
 
+.top-wallet {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  flex-shrink: 0;
+  position: relative;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  color: #C5B58E;
+}
+
+.wallet-unit { font-size: 12px; color: #8B949E; }
+.wallet-delta { margin-left: 3px; font-size: 12px; color: #C87D32; }
+
+@media (max-width: 1199px) {
+  .topbar-left:has(.top-wallet:not([hidden])) { flex-wrap: wrap; gap: 2px 12px; }
+  .game-topbar:has(.top-wallet:not([hidden])) { height: auto; min-height: 44px; flex-basis: auto; }
+}
+
 /* 窄桌面留出天气与地点标签的空间，菜单仍在右上角。 */
 @media (min-width: 768px) and (max-width: 1199px) {
   .game-topbar:has(.top-climate:not([hidden])) {

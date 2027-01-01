@@ -7,7 +7,6 @@ import {
   defendedDamage,
   COAT_ABSORB_DURABILITY_COST,
   COAT_ABSORB_RATIO,
-  COAT_BROKEN_THRESHOLD,
   FOG_COUNTER_MAX_DEFAULT,
   FOG_COUNTER_MAX_NIGHT,
   NOAH_PASSIVE_HP_RATIO,
@@ -21,8 +20,11 @@ import type { EventBus } from '../EventBus';
 import type { EffectDispatcher } from '../EffectDispatcher';
 import type { RNG } from '../RNG';
 import { roundTo } from '../numeric';
+import { isEquippedBroken } from '../equipment';
 import { getTideInfo, isOutdoorNode } from '../exploration/tide';
-import { canonicalSpellId, equippedArchetypes } from '../systems/config';
+import { fogEnvironment } from '../corruption';
+import { canonicalSpellId, knowsSpell } from '../systems/config';
+import { practiceSpell } from '../systems/spellMastery';
 import { attribute, awardExperience, readProgression, spellMpCost } from '../systems/progression';
 
 /** 战斗事件（供 UI 渲染受击微震 / 跳字 / 音效） */
@@ -100,7 +102,7 @@ export class CombatController {
 
   /** 敌方是否近战（目前仅 雾蚀流浪犬 一类近战敌人；远程敌人无需逼近） */
   private isMeleeEnemy(c: CombatState): boolean {
-    return c.fogCreature;
+    return c.fogCreature && c.style !== 'spitter';
   }
 
   /** 诺亚是否同行（已苏醒、存活且同行状态） */
@@ -117,17 +119,18 @@ export class CombatController {
     return NOAH_PASSIVE_STAGES.includes(noah.attitudeStage);
   }
 
-  /** 外套先吸收，时段与装备修正由 EffectDispatcher 统一结算，战报只记录实际净增。 */
+  /** 外套先挡住接触；只有环境雾蚀受昼夜影响，装备抗性统一结算一次。 */
   private takeCorruption(raw: number, roundLog: string[], source: 'hit' | 'fog'): void {
     if (raw <= 0) return;
     const s = this.store.getState();
     const before = s.stats.corruption ?? 0;
     const coat = s.equipment?.outerwear;
-    const intact = coat && coat.durability > COAT_BROKEN_THRESHOLD;
+    const intact = coat && !isEquippedBroken(coat);
     // 护幕减免后可能不足 1 点，向上取整的吸收量不能倒扣已有污染。
     const taken = intact ? Math.max(0, raw - Math.ceil(raw * COAT_ABSORB_RATIO)) : raw;
     const effects: Effect[] = [];
-    if (taken > 0) effects.push({ type: 'modifyStat', target: 'corruption', delta: taken });
+    const tide = source === 'fog' && isOutdoorNode(s.locationId) ? getTideInfo(s.time).fogMultiplier : 1;
+    if (taken > 0) effects.push({ type: 'modifyStat', target: 'corruption', delta: taken * tide });
     if (intact) {
       effects.push({ type: 'setEquipmentDurability', slot: 'outerwear', durability: coat.durability - COAT_ABSORB_DURABILITY_COST });
     }
@@ -157,9 +160,10 @@ export class CombatController {
     log.push(this.format('explore.combat.log_start', { name: this.reg.t(def.nameKey) }));
 
     const outdoorNight = isOutdoorNode(s.locationId) && getTideInfo(s.time).phase === 'night';
-    const maxPoise = def.fogCreature ? 2 : 3;
+    const maxPoise = def.style === 'brute' ? 4 : def.fogCreature ? 2 : 3;
     const combat: CombatState = {
       enemyId: def.id,
+      ...(def.style ? { style: def.style } : {}),
       nameKey: def.nameKey,
       hp,
       maxHp: def.maxHp,
@@ -237,7 +241,7 @@ export class CombatController {
     }
     const roll = this.rng.next();
     // 蓄力重击只翻倍基础伤害，室外夜间加成与普通攻击一样只计一次。
-    if (c.round >= 2 && roll < 0.3) {
+    if (c.round >= 2 && roll < (c.style === 'brute' ? 0.5 : 0.3)) {
       return {
         kind: 'charge',
         label: this.format('explore.combat.intent_charge'),
@@ -318,7 +322,7 @@ export class CombatController {
       if (c.staggered) {
         retreatSucceeded = true;
         roundLog.push(this.format('explore.combat.log_retreat_safe'));
-      } else if (this.rng.next() < (equippedArchetypes(s).passive === 'silent_step' ? 0.95 : 0.8)) {
+      } else if (this.rng.next() < (knowsSpell(s, 'silent_step') ? 0.95 : 0.8)) {
         retreatSucceeded = true;
         this.effects.dispatch([
           { type: 'modifyStat', target: 'hunger', delta: -3 },
@@ -348,9 +352,10 @@ export class CombatController {
       const spellId = canonicalSpellId(opts?.spellId ?? 'micro_bolt');
       const spell = combatSpells(s, c).find((def) => def.id === spellId);
       if (!spell || spell.disabled) return false;
-      const cost: Effect = { type: 'modifyStat', target: 'aether', delta: -spellMpCost(s, spell.mpCost) };
+      const cost: Effect = { type: 'modifyStat', target: 'aether', delta: -spellMpCost(s, spell.mpCost, spellId) };
       if (spellId === 'radiant_ward') {
         this.effects.dispatch([cost, { type: 'modifyStat', target: 'corruption', delta: -2 }]);
+        this.store.mutate(st => practiceSpell(st, spellId));
         this.emitFeedback({ sound: 'magic_cast' });
         roundLog.push('一层薄薄的暖白光幕在你身边展开，把灰雾和敌意都挡在了外面。');
         c.wardActive = true;
@@ -371,6 +376,7 @@ export class CombatController {
         return true;
       }
       this.emitFeedback({ sound: 'magic_cast' });
+      this.store.mutate(st => practiceSpell(st, spellId));
       const dmg = spell.damage.roll(this.rng);
       if (spell.interrupts) {
         c.chargeProgress = 0;
@@ -557,6 +563,10 @@ export class CombatController {
 
   /** 每满 fogCounterMax 回合结算一次基础 2 点环境雾蚀，不在此处预乘时段倍率。 */
   private tickFog(c: CombatState, roundLog: string[]): void {
+    if (fogEnvironment(this.store.getState(), c.originNodeId).baseRate <= 0) {
+      c.fogCounter = 0;
+      return;
+    }
     c.fogCounter += 1;
     if (c.fogCounter >= c.fogCounterMax) {
       c.fogCounter = 0;

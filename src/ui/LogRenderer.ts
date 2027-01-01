@@ -255,6 +255,10 @@ export class LogRenderer {
     return this.active?.entry.key;
   }
 
+  readingStartId(): string | undefined {
+    return this.queue[0]?.entry.id;
+  }
+
   readingProgress(): Pick<StoryReadingProgress, 'entryId' | 'visibleChars'> | undefined {
     const item = this.active ?? this.queue.find((entry) => !entry.done) ?? this.queue.at(-1);
     if (!item) return undefined;

@@ -2,9 +2,13 @@ import type { Condition, EventPayloadMap, EventType, GameState } from './types';
 import type { ContentRegistry } from './Registry';
 import { createNpcRuntimeState, isNpcPermanentlyRemoved } from './npc/state';
 import { getNpcLocation } from './npc/schedule';
+import { knowsSpell } from './systems/config';
 import { getTideInfo } from './exploration/tide';
-import { getEffectiveCorruptionForPenalty } from './equipment';
 import { getAccessibleItemCount } from './itemRouting';
+import { canBeginPartnership } from './relationship/PartnershipSystem';
+import { academicSessionReason } from './systems/academics';
+import { currentFestival, festivalActivityReason } from './systems/festivals';
+import { encounterById, regionalEncounterCondition } from './systems/regionalEncounters';
 
 function compare(actual: unknown, op: string, expected: unknown): boolean {
   switch (op) {
@@ -41,13 +45,12 @@ export interface ConditionContext {
 
 export function evaluateCondition(cond: Condition, ctx: ConditionContext): boolean {
   const { state, event } = ctx;
+  if ('regionalEncounter' in cond) return regionalEncounterCondition(state, ctx.reg, cond.regionalEncounter);
   if ('all' in cond) return cond.all.every((c) => evaluateCondition(c, ctx));
   if ('any' in cond) return cond.any.some((c) => evaluateCondition(c, ctx));
   if ('not' in cond) return !evaluateCondition(cond.not, ctx);
   if ('stat' in cond) {
-    const value = cond.stat === 'corruption' && event?.type === 'CORRUPTION_CHANGED' && ctx.reg
-      ? getEffectiveCorruptionForPenalty(ctx.reg, state)
-      : state.stats[cond.stat] ?? 0;
+    const value = state.stats[cond.stat] ?? 0;
     return compare(value, cond.op, cond.value);
   }
   if ('hasTag' in cond) return state.tags.includes(cond.hasTag);
@@ -72,6 +75,15 @@ export function evaluateCondition(cond: Condition, ctx: ConditionContext): boole
   if ('npcRomanceable' in cond) {
     const def = ctx.reg?.npcs.tryGet(cond.npcRomanceable);
     return (def?.romanceable ?? false) === (cond.equals ?? true);
+  }
+  if ('npcMet' in cond) return state.npcs[cond.npcMet]?.met === true;
+  if ('festivalToday' in cond) return currentFestival(state.time)?.id === cond.festivalToday;
+  if ('festivalActivity' in cond) return !festivalActivityReason(state, ctx.reg, cond.festivalActivity);
+  if ('canBeginPartnership' in cond) return canBeginPartnership(state, ctx.reg, cond.canBeginPartnership);
+  if ('academicSession' in cond) return !academicSessionReason(state, ctx.reg, cond.academicSession.courseId, cond.academicSession.mode);
+  if ('partner' in cond) {
+    const bond = state.partnerships?.partners[cond.partner];
+    return !!bond && (cond.exposed === undefined || bond.exposed === cond.exposed);
   }
   if ('npcStatus' in cond) {
     const def = ctx.reg?.npcs.tryGet(cond.npcStatus);
@@ -100,7 +112,7 @@ export function evaluateCondition(cond: Condition, ctx: ConditionContext): boole
     return compare(state.regionIntel?.[cond.regionExploration.regionId]?.exploration ?? 0, cond.regionExploration.op, cond.regionExploration.value);
   }
   if ('knowsSpell' in cond) {
-    return (state.learnedSpells ?? []).includes(cond.knowsSpell);
+    return knowsSpell(state, cond.knowsSpell);
   }
   if ('tidePhase' in cond) {
     return getTideInfo(state.time).phase === cond.tidePhase;
@@ -174,6 +186,26 @@ export function explainCondition(
   if ('npcRomanceable' in cond) {
     return evaluateCondition(cond, { state, reg }) ? null : reg.t('ui.reason.unmet');
   }
+  if ('canBeginPartnership' in cond) {
+    if (evaluateCondition(cond, { state, reg })) return null;
+    if (state.partnerships?.betrayed.includes(cond.canBeginPartnership)) return reg.t('romance.reason.betrayed');
+    if ((state.partnerships?.cooldownUntil ?? 0) > state.time) return reg.t('romance.reason.cooldown');
+    return reg.t('romance.reason.exclusive');
+  }
+  if ('academicSession' in cond) return academicSessionReason(state, reg, cond.academicSession.courseId, cond.academicSession.mode);
+  if ('festivalActivity' in cond) return festivalActivityReason(state, reg, cond.festivalActivity);
+  if ('regionalEncounter' in cond) {
+    if (evaluateCondition(cond, { state, reg })) return null;
+    const option = encounterById(cond.regionalEncounter.id)?.options.find(o => o.id === cond.regionalEncounter.optionId);
+    for (const cost of option?.costs ?? []) {
+      if (cost.type === 'removeItem' && getAccessibleItemCount(state, cost.itemId) < (cost.count ?? 1)) {
+        return reg.t('ai_encounters.need_item', { name: reg.t(reg.items.get(cost.itemId).nameKey), count: cost.count ?? 1 });
+      }
+    }
+    return reg.t('ui.reason.unmet');
+  }
+  if ('festivalToday' in cond || 'npcMet' in cond) return evaluateCondition(cond, { state, reg }) ? null : reg.t('ui.reason.unmet');
+  if ('partner' in cond) return evaluateCondition(cond, { state, reg }) ? null : reg.t('ui.reason.unmet');
   if ('npcStatus' in cond) {
     return evaluateCondition(cond, { state, reg }) ? null : reg.t('ui.reason.unmet');
   }

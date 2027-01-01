@@ -1,3 +1,4 @@
+import { hasLampShelterAt } from '../corruption';
 import {
   UNIFIED_WORLD_EDGES,
   UNIFIED_WORLD_HEIGHT,
@@ -10,10 +11,13 @@ import { evaluateCondition } from '../ConditionEvaluator';
 import { getAccessibleItemCount } from '../itemRouting';
 import type { ContentRegistry } from '../Registry';
 import type { EventNode, GameState } from '../types';
-import { campusObjective, safeCampusNodes, towerOpen } from './campus';
+import { campusObjective, towerOpen } from './campus';
 import { regionMetaById } from './config';
-import { hasTrait } from './deckEngineV2';
+import { hasTrait } from './playerTraits';
+import { roadThreat } from './roadRules';
 import { surveyCandidates } from './practice';
+import { findStoryMapPath } from './storyMapTravel';
+import { homecomingMapAccess, homecomingObjective, isIntercityMapHop } from './homecoming';
 import type {
   WorldMapEdgeView,
   WorldMapEffect,
@@ -51,6 +55,9 @@ function isCampusRestored(state: GameState, mapId: WorldMapRegionId): boolean {
 }
 
 export function resolveWorldMapEffect(state: GameState, node: EventNode, mapId: WorldMapRegionId): WorldMapEffect {
+  if (mapId === 'poplar_town' && state.player.flags.homecoming_arrived) return state.player.flags.poplar_restored ? 'none' : 'ashfog';
+  if ((node.id.startsWith('road_') || node.id.startsWith('oran_') && node.id !== 'oran_south_gate') && state.player.flags.homecoming_departed) return 'ashfog';
+  if (node.id.startsWith('qinghe_') && state.player.flags.qinghe_arrived) return 'ashfog';
   if (isCampusRestored(state, mapId)) return 'none';
   if (node.mapEffect) return node.mapEffect;
   if (mapId === 'oran_campus' && state.player.flags.prologue_completed === true) return 'ashfog';
@@ -59,7 +66,6 @@ export function resolveWorldMapEffect(state: GameState, node: EventNode, mapId: 
 
 export function canShowPersistentWorldMap(state: GameState, node: EventNode): boolean {
   if (node.hideWorldMap === true) return false;
-  if (state.exploreDeckV2) return false;
   if (node.mapRegion) return true;
   if (state.phase === 'world') return true;
   return false;
@@ -112,18 +118,31 @@ function searchPath(state: GameState, from: string, to: string, storyChoice: boo
   const goal = defByKey(UNIFIED_WORLD_NODES, to);
   const freeWorld = isFreeWorldMap(state);
   const allowed = (node: WorldMapNodeDef): boolean => {
-    if (!isNodeVisible(state, node) || (freeWorld && isOffCampus(node))) return false;
+    if (!isNodeVisible(state, node) || (freeWorld && isOffCampus(node) && !homecomingMapAccess(state, node.id))) return false;
     if (node.id === 'magic_tower' && !towerOpen(state)) return false;
     if (node.id === 'dorm_304' && !storyChoice) return false;
     return node === start || !missingRequiredItem(state, node);
   };
   if (!start || !goal || !allowed(start) || !allowed(goal)) return null;
   const prev = new Map<WorldMapNodeDef, WorldMapNodeDef | null>([[start, null]]);
+  const costs = new Map<WorldMapNodeDef, number>([[start, 0]]);
   const queue = [start];
-  for (const current of queue) {
+  const settled = new Set<WorldMapNodeDef>();
+  while (queue.length) {
+    queue.sort((a, b) => costs.get(a)! - costs.get(b)!);
+    const current = queue.shift()!;
+    if (settled.has(current)) continue;
+    settled.add(current);
     if (current === goal) break;
     for (const next of adjacency.get(current.id) ?? []) {
-      if (prev.has(next) || !allowed(next)) continue;
+      if (freeWorld && isIntercityMapHop(current.id, next.id)) continue;
+      if (settled.has(next) || !allowed(next)) continue;
+      const minutes = estimatePathMinutes(state, [current, next]);
+      // 未走过的道路只按一般风险估计，不泄漏未知巢穴。
+      const risk = state.visitedNodes.includes(next.nodeId) ? roadThreat(state, next.nodeId) : next.nodeId.startsWith('road_') ? 0.7 : 0;
+      const cost = costs.get(current)! + minutes * (state.roads?.mode === 'safe' ? 1 + risk * 3 : 1);
+      if (cost >= (costs.get(next) ?? Infinity)) continue;
+      costs.set(next, cost);
       prev.set(next, current);
       queue.push(next);
     }
@@ -147,7 +166,8 @@ export function estimatePathMinutes(state: GameState, path: readonly WorldMapNod
     const a = path[i - 1];
     const b = path[i];
     const indoorHop = a.group === 'dorm' && b.group === 'dorm';
-    total += indoorHop ? (savvy ? 2 : 3) : (savvy ? 4 : 5);
+    const edge = UNIFIED_WORLD_EDGES.find(e => e.from === a.id && e.to === b.id || e.to === a.id && e.from === b.id);
+    total += edge?.minutes !== undefined ? Math.max(1, Math.round(edge.minutes * (savvy ? 0.8 : 1))) : indoorHop ? (savvy ? 2 : 3) : (savvy ? 4 : 5);
   }
   return total;
 }
@@ -163,11 +183,10 @@ export function buildWorldMapGraph(engine: GameEngine, state: GameState = engine
   const mapId = resolveWorldMapId(currentNode);
   const effect = resolveWorldMapEffect(state, currentNode, mapId);
   const freeWorld = isFreeWorldMap(state);
-  const canAct = !state.combat && !state.exploreDeckV2 && !state.pendingChoiceText;
+  const canAct = !state.combat && !state.pendingChoiceText && !['moving', 'encounter', 'combat'].includes(state.journey?.status ?? '');
   const canChoose = canAct && !state.practice;
   const canNavigate = freeWorld && canChoose && !currentNode.mapChoicesOnly && engine.departureMode() !== 'blocked';
-  const goal = freeWorld && !state.practice ? campusObjective(state) : undefined;
-  const safeNodes = freeWorld ? safeCampusNodes(state) : undefined;
+  const goal = freeWorld && !state.practice ? homecomingObjective(state) ?? campusObjective(state) : undefined;
   const survey = freeWorld && canAct && !currentNode.mapChoicesOnly && state.practice?.kind === 'survey'
     ? new Set(surveyCandidates(state.practice))
     : undefined;
@@ -208,7 +227,7 @@ export function buildWorldMapGraph(engine: GameEngine, state: GameState = engine
 
   const nodes: WorldMapNodeView[] = visibleDefs.map((def) => {
     const isCurrent = startDef?.id === def.id;
-    const isRealNode = !isOffCampus(def) && def.id !== 'dorm_304' && reg.nodes.has(def.nodeId);
+    const isRealNode = (!isOffCampus(def) || homecomingMapAccess(state, def.id)) && def.id !== 'dorm_304' && reg.nodes.has(def.nodeId);
     const intel = state.regionIntel?.[def.regionId ?? def.id];
     const hasIntel = intel?.intelLevel === 'visited';
     const exploration = hasIntel ? Math.max(0, Math.min(100, Math.round(intel?.exploration ?? 0))) : null;
@@ -219,7 +238,7 @@ export function buildWorldMapGraph(engine: GameEngine, state: GameState = engine
     const destination = canNavigate && isRealNode && !isCurrent && !!startDef;
     let path: WorldMapNodeDef[] | null = null;
     if (startDef && !isCurrent) {
-      if (binding) path = searchPath(state, startDef.id, def.id, true);
+      if (binding) path = freeWorld ? searchPath(state, startDef.id, def.id, true) : findStoryMapPath(state, startDef.id, def.id);
       else if (destination) path = findWorldMapPath(state, startDef.id, def.id, mapId);
     }
     const choice = path ? binding : undefined;
@@ -256,7 +275,8 @@ export function buildWorldMapGraph(engine: GameEngine, state: GameState = engine
       action,
       choice,
       objective: goal?.mapNodeId === def.id ? goal.title : undefined,
-      safe: safeNodes?.has(def.id) ?? false,
+      // 青河节点代表整镇；河边街局部庇护不等于全镇驱雾。
+      safe: def.id !== 'qinghe_town' && hasLampShelterAt(state, def.nodeId),
       exploration,
       lockReason,
       pathIds: path?.map((p) => p.id) ?? [],

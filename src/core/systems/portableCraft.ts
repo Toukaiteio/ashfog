@@ -1,9 +1,10 @@
 import type { GameEngine } from '../GameEngine';
 import type { Effect } from '../types';
 import type { CraftRecipeDef } from './config';
-import { CRAFT_RECIPES, ARCHETYPE_SPELLS, canonicalSpellId, equippedArchetypes, isSpellUnlocked } from './config';
+import { CRAFT_RECIPES, knowsSpell } from './config';
 import { dexterityMinutes } from './progression';
 import { roundTo } from '../numeric';
+import { isEquippedBroken } from '../equipment';
 
 /** 营养状态派生 */
 export type NutritionTier = 'deficient' | 'normal' | 'steady';
@@ -50,9 +51,6 @@ export class PortableCraftEngine {
       const eq = s.equipment?.[recipe.repairSlot];
       if (!eq) return { ok: false, reason: 'empty_slot' };
       if (eq.durability >= eq.maxDurability) return { ok: false, reason: 'max' };
-      if (recipe.repairSlot === 'outerwear' && recipe.repairDurability && eq.durability + recipe.repairDurability <= 25) {
-        // 允许（可能跨过 25 恢复护雾）
-      }
     }
     return { ok: true };
   }
@@ -77,8 +75,7 @@ export class PortableCraftEngine {
         const before = eq.durability;
         const after = Math.min(eq.maxDurability, before + recipe.repairDurability);
         effects.push({ type: 'setEquipmentDurability', slot: recipe.repairSlot, durability: after });
-        // 外套从破损（<=25）修回完好（>25）时亮雾青提示
-        if (recipe.repairSlot === 'outerwear' && before <= 25 && after > 25) coatRestored = true;
+        if (recipe.repairSlot === 'outerwear' && isEquippedBroken(eq) && !isEquippedBroken({ ...eq, durability: after })) coatRestored = true;
       }
     }
 
@@ -99,7 +96,7 @@ export class PortableCraftEngine {
       mins = Math.max(3, Math.round(mins * 0.6));
     }
     if (recipe.tab === 'alchemy') return mins;
-    if (equippedArchetypes(s).passive === 'field_salvage') {
+    if (knowsSpell(s, 'field_salvage')) {
       mins = Math.max(3, Math.round(mins * 0.85));
     }
     return dexterityMinutes(s, mins);
@@ -117,31 +114,6 @@ export class PortableCraftEngine {
     };
   }
 
-  /** 空字符串卸下指定槽；同一主动术式换槽时不保留副本。 */
-  equipSpell(spellId: string, slot: 'active0' | 'active1' | 'passive'): boolean {
-    const s = this.engine.store.getState();
-    if (s.combat || s.practice || !['active0', 'active1', 'passive'].includes(slot)) return false;
-    const id = canonicalSpellId(spellId);
-    const kind = slot === 'passive' ? 'passive' : 'active';
-    if (id !== '') {
-      const def = ARCHETYPE_SPELLS.find((d) => d.id === id && d.kind === kind);
-      if (!def || !isSpellUnlocked(s, def)) return false;
-    }
-    const slots = equippedArchetypes(s);
-    if (slot === 'passive') {
-      slots.passive = id;
-    } else {
-      const idx = slot === 'active0' ? 0 : 1;
-      if (slots.actives[1 - idx] === id) slots.actives[1 - idx] = '';
-      slots.actives[idx] = id;
-    }
-    this.engine.store.mutate((st) => { st.archetypeSlots = slots; });
-    return true;
-  }
-
-  equippedSpells(): { actives: string[]; passive: string } {
-    return equippedArchetypes(this.engine.store.getState());
-  }
 }
 
 

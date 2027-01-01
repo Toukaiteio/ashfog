@@ -1,3 +1,5 @@
+import { JourneyView } from './JourneyView';
+import { TimedAction } from './TimedAction';
 import type { GameEngine } from '../core/GameEngine';
 import type { SettingsManager } from '../core/SettingsManager';
 import type { SoundPlayer } from '../core/SettingsManager';
@@ -11,6 +13,9 @@ import { LogRenderer } from './LogRenderer';
 import { AiStoryNotice, isPreviewSceneKey, previewSceneLog } from './AiStoryNotice';
 import { renderPractice } from './PracticeView';
 import { renderProgression } from './ProgressionView';
+import { openFestivalCalendar, renderCalendarTimeHtml } from './FestivalCalendar';
+import { renderFestivalSceneHtml } from './FestivalSceneView';
+import { openShopModal } from './ShopModal';
 import { EntityDetailController } from './EntityDetailCard';
 import { renderInlineRichHtml } from './richInlineHtml';
 import { annotateRichTokens } from '../core/text/richAnnotations';
@@ -43,23 +48,19 @@ import { ClimateStageReminders, isClimateHudVisible, renderClimateTopbarHtml } f
 import { bindLocationDirectory, renderLocationDirectoryHtml } from './locationDirectory';
 import { CombatPanel } from './CombatPanel';
 import { CombatPlayback } from './CombatPlayback';
-import { getClimateView } from '../core/climate';
-import { regionMetaById } from '../core/systems/config';
-import { buildExploreMapGraph } from '../core/systems/exploreMap';
 import { openBulletinModal, openGiftModal, openOverflowLootModal, openStorageModal } from './featureModals';
 import { bindDragModeDelegation, renderDragModeSwitchHtml } from './dragControls';
 import { ensureAttitudeLockDelegation } from './attitudeView';
 import { iconMarkup } from './components/Icon';
 import { bindChoiceWarning } from './choiceWarning';
 import { CHOICE_NEXT_SHARDS_SVG, iconMarkup as iconGeo } from './icons';
-import { SingleCardStage } from './SingleCardStage';
 import { CenterMapPanel } from './CenterMapPanel';
 import { StoryMapEffects, storySceneLog } from './StoryMapEffects';
-import { HallCommunityView } from './HallCommunityView';
 import { openPortableCraftModal } from './PortableCraftModal';
 import { openPartyModal } from './PartyModal';
 import { CgDirector, CgGalleryStore } from './cg/CgGallery';
 import { formatStatDelta, formatStatValue, statPercent } from './statFormat';
+import { syncCorruptionStat } from './corruptionView';
 
 type Screen = 'title' | 'game';
 
@@ -103,10 +104,11 @@ export class App implements ModalHost {
   private entityDetail: EntityDetailController | null = null;
   private codexToast: CodexToastQueue | null = null;
   private combatPanel: CombatPanel | null = null;
-  private cardStage: SingleCardStage | null = null;
   private centerMap: CenterMapPanel | null = null;
+  private readonly journeyView: JourneyView;
+  private readonly choiceAction = new TimedAction();
+  private actionButton: HTMLElement | null = null;
   private readonly storyMapEffects = new StoryMapEffects();
-  private hallCommunity: HallCommunityView | null = null;
   private choiceHost: HTMLElement | null = null;
   private choiceWarningEvents?: AbortController;
   private atmosphere = new TitleAtmosphere();
@@ -120,8 +122,6 @@ export class App implements ModalHost {
   private lastRenderedChoiceNode = '';
   private lastChoiceSig = '';
   private packTooltip: HTMLElement | null = null;
-  private cardItemTipId: string | null = null;
-  private cardItemTipAnchor: HTMLElement | null = null;
   private saveFeedbackTimer: ReturnType<typeof setTimeout> | null = null;
   private mobileHud: MobileHud;
   private readonly combatPlayback: CombatPlayback;
@@ -150,16 +150,19 @@ export class App implements ModalHost {
     engine.saves.setStoryReadingProvider((state) => {
       if (state !== engine.store.getState() || this.screen !== 'game') return undefined;
       const node = engine.currentNode();
-      if (!node.mapEffectTrigger) return undefined;
       const progress = this.logRenderer?.readingProgress();
-      if (!progress || !storySceneLog(node, state.log).some((entry) => entry.id === progress.entryId)) return undefined;
+      const startEntryId = this.logRenderer?.readingStartId();
+      if (!progress || !state.log.some((entry) => entry.id === progress.entryId)) return undefined;
       return {
         ...progress,
+        startEntryId,
         nodeId: node.id,
         mapEffectTriggered: this.storyMapEffects.presentation(state.runId, node, node.mapEffect ?? 'none').effect !== 'none',
       };
     });
     this.combatPlayback = new CombatPlayback(engine, () => this.screen === 'game');
+    this.journeyView = new JourneyView(engine, () => this.screen === 'game' && !this.combatPlayback.busy && !this.modalOverlay &&
+      !this.choiceAction.busy && !this.choicesAwaitingText && !this.logRenderer?.isTyping() && !engine.store.getState().pendingChoiceText);
     this.climateReminders = new ClimateStageReminders(engine.reg, (text) => this.notify(text, false, true));
     this.combatPlayback.subscribe(() => {
       if (this.screen !== 'game') return;
@@ -194,14 +197,21 @@ export class App implements ModalHost {
     document.addEventListener('pointerdown', blockDuringCombat, true);
     document.addEventListener('keydown', blockDuringCombat, true);
 
+    document.addEventListener('click', event => {
+      if (this.choiceAction.busy && event.target instanceof Node && !this.actionButton?.contains(event.target)) this.choiceAction.cancel();
+    }, true);
+
     this.engine.store.subscribe(() => {
+      this.choiceAction.cancel();
       if (this.screen === 'game') this.refreshGameView();
     });
 
     // priority 高于引擎内置监听器（默认 0），在正文 push 之前就锁住选项区，
     // 避免先渲染出选项再被隐藏造成的闪烁
     this.engine.bus.on('NODE_ENTERED', () => {
+      this.choiceAction.cancel();
       this.storyMapEffects.reset();
+      this.centerMap?.clearPeek(true);
       this.timedStoryVisible = false;
       this.choicesDirty = true;
       this.entityDetail?.close();
@@ -212,12 +222,13 @@ export class App implements ModalHost {
     this.engine.bus.on('LOG_CLEARED', () => {
       this.timedStoryVisible = false;
       if (this.screen !== 'game') return;
+      this.centerMap?.clearPeek(true);
       this.entityDetail?.close();
       this.logRenderer?.prepareNewNode();
       this.holdChoicesUntilTextSettled();
     }, { priority: 100 });
 
-    // 跨过保底点时可能正在探索或刚睡醒抽到驻地卡；在原卡上方显示正文，不重置牌组。
+    // 跨过限时目标的保底点时显示救援正文，保持当前地点与阅读进度。
     this.engine.bus.on('TIMED_OBJECTIVE_UPDATED', ({ action, objectiveId }) => {
       if (action !== 'completed' || this.screen !== 'game') return;
       const def = this.engine.reg.timedObjectives.tryGet(objectiveId);
@@ -227,26 +238,28 @@ export class App implements ModalHost {
       this.timedStoryVisible = true;
       this.logHost?.removeAttribute('hidden');
     });
-    this.engine.bus.on('EXPLORE_CARD_ADVANCED', () => {
-      const deck = this.engine.store.getState().exploreDeckV2;
-      if (!this.timedStoryVisible || !deck || deck.done === 0) return;
-      this.timedStoryVisible = false;
-      this.logHost?.setAttribute('hidden', '');
-    });
-
     this.engine.bus.on('TEXT_RENDER_REQUEST', ({ entry }) => {
       if (this.screen === 'game' && this.logRenderer) {
         this.holdChoicesUntilTextSettled();
         this.logRenderer.push(entry);
+        // 读档提示沿用上一条 seq，日志会忽略它；不能留下无人释放的阅读锁。
+        if (!this.logRenderer.isTyping()) {
+          this.releaseChoicesWithStagger();
+          this.renderJourney();
+        }
       }
     });
 
     this.engine.bus.on('GAME_STARTED', () => this.resetClimateDisplay(), { priority: 110 });
+    this.engine.bus.on('GAME_STARTED', () => this.journeyView.dispose(), { priority: 110 });
+    this.engine.bus.on('GAME_STARTED', () => this.choiceAction.cancel(), { priority: 110 });
     this.engine.bus.on('COMBAT_PLAYBACK_CHANGED', ({ cancelled }) => {
       if (cancelled) this.resetClimateDisplay();
     });
     this.engine.bus.on('COMBAT_PRESENTATION_CANCELLED', () => this.resetClimateDisplay(), { priority: 110 });
     this.engine.bus.on('LOAD_COMPLETED', () => {
+      this.choiceAction.cancel();
+      this.journeyView.dispose();
       this.storyMapEffects.reset();
       this.resetClimateDisplay();
       this.timedStoryVisible = false;
@@ -410,8 +423,8 @@ export class App implements ModalHost {
     this.screen = 'title';
     this.resetClimateDisplay();
     this.combatPlayback.cancel();
-    this.cardStage?.unmount();
-    this.cardStage = null;
+    this.journeyView.dispose();
+    this.choiceAction.cancel();
     this.centerMap?.unmount();
     this.centerMap = null;
     this.combatPanel?.unmount();
@@ -425,8 +438,6 @@ export class App implements ModalHost {
     this.aiStoryNotice = null;
     this.statRefs.clear();
     this.packTooltip = null;
-    this.cardItemTipId = null;
-    this.cardItemTipAnchor = null;
     this.clearSaveFeedback();
     this.clearTransientEffects();
     this.mobileHud.reset();
@@ -588,6 +599,8 @@ export class App implements ModalHost {
 
   /* ================= 游戏内：三栏 100vh 锁屏 ================= */
   private renderGameShell(replayRecent = false): void {
+    this.journeyView.dispose();
+    this.choiceAction.cancel();
     this.storyMapEffects.reset();
     this.entityDetail?.close();
     this.logRenderer?.dispose();
@@ -620,7 +633,8 @@ export class App implements ModalHost {
     shell.innerHTML = `
       <header class="game-topbar">
         <div class="topbar-left">
-          <span class="top-time" id="top-time" data-hud-module="time" hidden></span>
+          <button type="button" class="top-time" id="top-time" data-hud-module="time" aria-haspopup="dialog" hidden></button>
+          <span class="top-wallet" id="top-wallet" role="status" aria-live="polite" aria-atomic="true" hidden></span>
           <button type="button" class="top-climate" id="top-climate" data-climate-detail="weather" data-hud-module="environment" title="${escapeHtml(reg.t('climate.detail.open'))}" hidden></button>
           <div class="top-env" id="top-env" data-hud-module="environment" hidden></div>
         </div>
@@ -691,8 +705,10 @@ export class App implements ModalHost {
         <main class="hud-center" id="reading-area">
           <div class="center-inner">
             <h1 class="scene-title" id="scene-title"></h1>
+            <section class="festival-scene" id="festival-scene" hidden></section>
             <div class="log-stream" id="log-box"></div>
             <div id="practice-host" hidden></div>
+            <section class="journey-view" id="journey-host" hidden></section>
             <section class="action-dock" id="decision-zone">
               <div class="choice-stream" id="choice-list"></div>
             </section>
@@ -702,10 +718,6 @@ export class App implements ModalHost {
         </main>
 
         <aside class="hud-col right-col" id="right-rail">
-          <section class="col-section" id="region-map-meta-section" hidden>
-            <h2 class="col-caption">当前区域<span class="sec-rule"></span></h2>
-            <div class="region-map-meta" id="region-map-meta"></div>
-          </section>
           <section class="col-section" id="intel-section" data-hud-module="environment" hidden>
             <h2 class="col-caption">${escapeHtml(reg.t('ui.hud.panel_world'))}<span class="sec-rule"></span></h2>
             <div class="intel-cards" id="world-intel"></div>
@@ -770,23 +782,30 @@ export class App implements ModalHost {
     this.aiStoryNotice = new AiStoryNotice(reg);
     this.logRenderer = new LogRenderer(this.logHost!, {
       decorateEntry: (el, entry) => this.aiStoryNotice?.decorate(el, entry),
-      onEntryStart: () => {
-        this.centerMap?.showStoryLandmark(this.logRenderer?.activeKey);
-      },
       onEntryProgress: (entry, visibleCount, mode) => {
+        if (this.engine.currentNode().textEffects?.length) {
+          this.engine.dispatch({ type: 'REVEAL_STORY_TEXT', entryId: entry.id, visibleChars: visibleCount });
+        }
         const state = this.engine.store.getState();
-        if (this.storyMapEffects.reveal(state.runId, this.engine.currentNode(), entry, visibleCount, mode)) {
+        const node = this.engine.currentNode();
+        if (this.storyMapEffects.reveal(state.runId, node, entry, visibleCount, mode)) {
           this.refreshGameView();
+        }
+        const cue = this.storyMapEffects.revealFocus(state.runId, node, entry, visibleCount, mode);
+        if (cue) {
+          if (!this.centerMap) this.refreshGameView();
+          this.centerMap?.showStoryCue(cue);
         }
       },
       onSettled: () => {
-        this.centerMap?.clearStoryLandmark();
+        this.centerMap?.clearStoryLandmark(true);
         if (this.engine.store.getState().pendingChoiceText) {
           this.engine.dispatch({ type: 'FINISH_CHOICE_TEXT' });
         }
         this.cgDirector.resume();
         this.choicesAwaitingText = false;
         this.releaseChoicesWithStagger();
+        this.renderJourney();
         this.scrollMobileReadingToBottom(true);
       },
       // LogRenderer 已在自身容器内完成可见性滚动；移动端外层滚动由 onSettled 统一收尾
@@ -801,6 +820,7 @@ export class App implements ModalHost {
     shell.querySelector('#btn-top-party')?.addEventListener('click', () => {
       openPartyModal(this, this.engine);
     });
+    shell.querySelector('#top-time')?.addEventListener('click', () => openFestivalCalendar(this, this.engine));
     shell.querySelector('#btn-top-craft')?.addEventListener('click', () => {
       openPortableCraftModal(this, this.engine);
     });
@@ -831,19 +851,19 @@ export class App implements ModalHost {
     const state = this.engine.store.getState();
     const { log } = state;
     const node = this.engine.currentNode();
-    if (node.mapEffectTrigger) {
-      const scene = storySceneLog(node, log);
-      const reading = state.storyReading;
-      const progress = reading?.nodeId === node.id && scene.some((entry) => entry.id === reading.entryId) ? reading : undefined;
+    const reading = state.storyReading?.nodeId === node.id ? state.storyReading : undefined;
+    const scene = storySceneLog(node, log, reading?.startEntryId);
+    const progress = reading && scene.some((entry) => entry.id === reading.entryId) ? reading : undefined;
+    if (node.mapEffectTrigger || progress) {
       // 缺少阅读位置的旧存档从完整场景开头重读，未到触发文字前保持无扩散。
       if (progress) this.storyMapEffects.restore(state.runId, node, progress);
       else this.storyMapEffects.reset();
       this.logRenderer?.restoreReading(scene, progress);
       return;
     }
-    const scene = previewSceneLog(log);
-    if (scene) {
-      this.logRenderer?.reset(scene, false, scene.length);
+    const preview = previewSceneLog(log);
+    if (preview) {
+      this.logRenderer?.reset(preview, false, preview.length);
     } else {
       this.logRenderer?.reset(replayRecent ? log.slice(-6) : log, replayRecent);
     }
@@ -928,10 +948,34 @@ export class App implements ModalHost {
     const state = this.combatPlayback.getState();
     const node = this.engine.currentNode();
     const world = node.world;
+    const wallet = document.getElementById('top-wallet');
+    if (wallet) {
+      wallet.hidden = !state.wallet?.revealed;
+      const amount = state.wallet?.balance ?? 0;
+      const before = wallet.dataset.balance;
+      if (!wallet.hidden && before !== String(amount)) {
+        wallet.innerHTML = `<span class="wallet-value">${amount.toLocaleString('zh-CN')}</span><span class="wallet-unit">${escapeHtml(reg.t('economy.unit'))}</span>`;
+        wallet.setAttribute('aria-label', reg.t('economy.balance', { balance: amount.toLocaleString('zh-CN') }));
+        if (before !== undefined && Number(before) !== amount && this.motionEnabled() && !initial) {
+          const delta = document.createElement('span');
+          delta.className = 'wallet-delta';
+          delta.setAttribute('aria-hidden', 'true');
+          delta.textContent = `${amount > Number(before) ? '+' : '−'}${Math.abs(amount - Number(before))}`;
+          wallet.append(delta);
+          const animation = delta.animate([{ opacity: 1, transform: 'translateY(0)' }, { opacity: 0, transform: 'translateY(-8px)' }], { duration: 1100, easing: 'ease-out' });
+          animation.onfinish = () => delta.remove();
+        }
+      }
+      if (!wallet.hidden) wallet.dataset.balance = String(amount);
+      else delete wallet.dataset.balance;
+    }
     // 子区块渲染后再统一做模块显隐同步，避免空区块闪烁
     const topTime = document.getElementById('top-time');
     if (topTime) {
-      topTime.innerHTML = `${iconMarkup({ name: 'clock', size: 13, className: 'env-icon' })}<span>${escapeHtml(reg.t('ui.hud.time', formatTime(state.time)))}</span>`;
+      topTime.innerHTML = `${iconMarkup({ name: 'clock', size: 13, className: 'env-icon' })}<span>${escapeHtml(reg.t('ui.hud.time', formatTime(state.time)))}</span>${renderCalendarTimeHtml(reg, state)}`;
+      topTime.setAttribute('aria-label', [reg.t('ui.hud.time', formatTime(state.time)), topTime.querySelector('.calendar-date')?.textContent,
+        topTime.querySelector('.top-festival')?.textContent, reg.t('festival.calendar.open')].filter(Boolean).join('，'));
+      topTime.title = reg.t('festival.calendar.open');
     }
 
     const climate = document.getElementById('top-climate');
@@ -960,8 +1004,17 @@ export class App implements ModalHost {
 
     const st = document.getElementById('scene-title');
     if (st) st.textContent = world ? reg.t(world.locationKey) : reg.t(node.titleKey);
+    const festivalScene = document.getElementById('festival-scene');
+    if (festivalScene) {
+      const html = this.combatPlayback.busy ? '' : renderFestivalSceneHtml(reg, state);
+      if (festivalScene.innerHTML !== html) festivalScene.innerHTML = html;
+      festivalScene.hidden = !html;
+      if (html) festivalScene.setAttribute('aria-label', reg.t('festival.location_scene_label'));
+    }
 
     this.renderCompactStats(state.stats, initial || this.statRefs.size === 0);
+    const corruptionStat = this.statRefs.get('corruption')?.root;
+    if (corruptionStat && (!this.blackoutFreezing || initial)) syncCorruptionStat(reg, state, corruptionStat);
     this.renderTraits(state.tags);
     if (!this.combatPlayback.busy) {
       this.renderEquipment();
@@ -969,7 +1022,6 @@ export class App implements ModalHost {
       this.renderWorldSide(initial);
     }
     this.renderBuffAndNoahExtra(state);
-    this.syncLocationCardsView(state);
     if (!this.centerMap) {
       this.centerMap = new CenterMapPanel(this.engine, (choiceId) => {
         if (this.choicesAwaitingText || this.logRenderer?.isTyping()) return;
@@ -978,6 +1030,7 @@ export class App implements ModalHost {
     }
     const sceneKey = state.log[state.log.length - 1]?.key;
     this.centerMap.render(state.practice?.kind === 'survey' || (!state.combat && !state.practice && isPreviewSceneKey(sceneKey)));
+    this.renderJourney();
     this.syncCombatPanel();
     this.syncPractice(state);
     for (const id of ['desktop-progression', 'mobile-progression']) {
@@ -986,14 +1039,13 @@ export class App implements ModalHost {
       host.hidden = !state.player.flags.prologue_completed || Boolean(state.combat || state.practice);
       if (!host.hidden && !this.combatPlayback.busy) renderProgression(this.engine, host);
     }
-    document.body.classList.toggle('sc-in-combat', Boolean(state.combat));
     this.renderNpcSide(state);
     if (!this.combatPlayback.busy) this.syncCodexEntry();
     this.mobileHud.refresh(state, initial);
     this.syncHudLock(state, initial);
 
-    // 驻地卡接管输入时不保留底下的寝室快捷键；卡片结束后重新挂回地点选项。
-    const nextViews = state.exploreDeckV2 ? [] : this.engine.choiceViews(node);
+    // 地点选项随当前剧情状态重新计算。
+    const nextViews = this.engine.choiceViews(node);
     const goods = this.linaGoodsRows(state);
     // 兑换和拆包不会触发 CHOICE_SELECTED，库存与限购状态也要参与选项刷新。
     const sig = `${node.id}:${node.guidanceKey ?? ''}:` + nextViews.map(v =>
@@ -1007,7 +1059,7 @@ export class App implements ModalHost {
       this.lastChoiceSig = sig;
       this.currentViews = nextViews;
       const typingNow = this.choicesAwaitingText || (this.logRenderer?.isTyping() ?? false);
-      if (state.exploreDeckV2 || (state.combat && state.locationId !== 'dorm_hall' && state.locationId !== 'dorm_hub')) {
+      if ((state.combat && state.locationId !== 'dorm_hall' && state.locationId !== 'dorm_hub')) {
         this.choiceHost!.innerHTML = '';
         return;
       }
@@ -1026,7 +1078,8 @@ export class App implements ModalHost {
     const val = this.blackoutFreezing && this.blackoutSnapshot?.[def.id] !== undefined
       ? this.blackoutSnapshot[def.id]
       : stats[def.id] ?? def.initial;
-    const row = document.createElement('div');
+    const row = document.createElement(!survival && def.id === 'corruption' ? 'button' : 'div');
+    if (row instanceof HTMLButtonElement) row.type = 'button';
     row.className = survival ? 'survival-card' : 'stat-item';
     row.dataset.statId = def.id;
     const display = formatStatValue(def, val);
@@ -1062,6 +1115,21 @@ export class App implements ModalHost {
     if (!survival) {
       row.addEventListener('pointerenter', () => row.classList.add('show-tip'));
       row.addEventListener('pointerleave', () => row.classList.remove('show-tip'));
+      if (def.id === 'corruption') {
+        const status = document.createElement('span');
+        status.className = 'corruption-stage';
+        status.dataset.corruptionStatus = '';
+        row.querySelector('.stat-name')?.append(status);
+        const tooltip = row.querySelector<HTMLElement>('.stat-tooltip')!;
+        tooltip.id = 'corruption-stat-detail';
+        row.setAttribute('aria-describedby', tooltip.id);
+        row.addEventListener('focus', () => row.classList.add('show-tip'));
+        row.addEventListener('blur', () => row.classList.remove('show-tip', 'is-detail-open'));
+        row.addEventListener('click', () => row.classList.toggle('is-detail-open'));
+        row.addEventListener('keydown', event => {
+          if (event instanceof KeyboardEvent && event.key === 'Escape') { row.classList.remove('show-tip', 'is-detail-open'); row.blur(); }
+        });
+      }
     }
 
     this.statRefs.set(def.id, { root: row, valText, mainFill, ghostFill, value: val, ghostTimer: null, numRaf: null });
@@ -1428,8 +1496,6 @@ export class App implements ModalHost {
   private showPackTooltip(anchor: HTMLElement, html: string): void {
     const tip = this.packTooltip;
     if (!tip) return;
-    this.cardItemTipId = null;
-    this.cardItemTipAnchor = null;
     tip.innerHTML = html;
     tip.hidden = false;
     const rect = anchor.getBoundingClientRect();
@@ -1447,21 +1513,6 @@ export class App implements ModalHost {
 
   private hidePackTooltip(): void {
     if (this.packTooltip) this.packTooltip.hidden = true;
-    this.cardItemTipId = null;
-    this.cardItemTipAnchor = null;
-  }
-
-  private toggleCardItemTooltip(itemId: string, anchor: HTMLElement): void {
-    const tip = this.packTooltip;
-    if (!tip) return;
-    if (!tip.hidden && this.cardItemTipId === itemId && this.cardItemTipAnchor === anchor) {
-      this.hidePackTooltip();
-      return;
-    }
-    const info = describeItemForTooltip(this.engine, itemId);
-    this.showPackTooltip(anchor, this.buildPackTipHtml(info, info.desc, info.stats, info.weight));
-    this.cardItemTipId = itemId;
-    this.cardItemTipAnchor = anchor;
   }
 
   /* ---------- 右栏：区域情报 / 目标 / 周边动向 ---------- */
@@ -1472,51 +1523,6 @@ export class App implements ModalHost {
     const w = node.world;
 
     const intelHost = document.getElementById('world-intel');
-    const rmmSection = document.getElementById('region-map-meta-section');
-    const rmmHost = document.getElementById('region-map-meta');
-    if (rmmSection && rmmHost) {
-      const deck = state.exploreDeckV2;
-      if (deck && deck.mode === 'region') {
-        const meta = regionMetaById(deck.regionId);
-        const climate = getClimateView(reg, state);
-        const weatherText = climate.active
-          ? `${reg.t(`climate.weather.${climate.weather}`)} · ${climate.ambientTemperatureC}°C`
-          : '灰雾弥漫';
-        const day = Math.floor(state.time / 1440) + 1;
-        const minsOfDay = ((Math.floor(state.time) % 1440) + 1440) % 1440;
-        const hh = String(Math.floor(minsOfDay / 60)).padStart(2, '0');
-        const mm = String(minsOfDay % 60).padStart(2, '0');
-        const timeText = `第 ${day} 天 ${hh}:${mm}`;
-        const exp = Math.max(0, Math.min(100, Math.round(state.regionIntel[deck.regionId]?.exploration ?? 0)));
-        const graph = buildExploreMapGraph(state, deck);
-        const currentNode = graph.nodes.find((n) => n.isCurrent);
-        const nearbyText = currentNode
-          ? `${currentNode.label}${graph.unknownCount > 0 ? `（余 ${graph.unknownCount} 处未知）` : ''}`
-          : meta?.landmarkName ?? '—';
-        const intelText = deck.mapLastNote
-          ? deck.mapLastNote
-          : meta ? `物资：${meta.findings}；风险：${meta.risk}` : '暂无额外情报';
-        const rmmHtml = `<div class="rmm-grid">
-          <div class="rmm-row"><span class="rmm-label">区域</span><span class="rmm-value">${escapeHtml(meta?.name ?? deck.regionId)}</span></div>
-          <div class="rmm-row"><span class="rmm-label">天气</span><span class="rmm-value">${escapeHtml(weatherText)}</span></div>
-          <div class="rmm-row"><span class="rmm-label">时间</span><span class="rmm-value">${escapeHtml(timeText)}</span></div>
-          <div class="rmm-row"><span class="rmm-label">探索度</span><span class="rmm-value">${exp}%（${graph.visitedCount}/${graph.totalCount}）</span></div>
-        </div>
-        <div class="rmm-block"><div class="rmm-block-title">附近目标</div>${escapeHtml(nearbyText)}</div>
-        <div class="rmm-block"><div class="rmm-block-title">已知情报</div>${escapeHtml(intelText)}</div>`;
-        rmmSection.hidden = false;
-        if (rmmHost.dataset.sig !== rmmHtml) {
-          rmmHost.dataset.sig = rmmHtml;
-          rmmHost.innerHTML = rmmHtml;
-        }
-      } else {
-        rmmSection.hidden = true;
-        if (rmmHost.dataset.sig) {
-          rmmHost.dataset.sig = '';
-          rmmHost.innerHTML = '';
-        }
-      }
-    }
     if (intelHost) {
       const intelSig = JSON.stringify(w?.intel ?? []);
       if (intelHost.dataset.sig !== intelSig) {
@@ -1606,46 +1612,11 @@ export class App implements ModalHost {
     }
   }
 
-  private syncLocationCardsView(state: GameState): void {
-    const cardStageActive = Boolean(state.exploreDeckV2);
-
-    if (cardStageActive) {
-      if (!this.cardStage) {
-        this.cardStage = new SingleCardStage(this.engine, this.combatPlayback, () => openPortableCraftModal(this, this.engine));
-        this.cardStage.setItemClickHandler((itemId, anchor) => this.toggleCardItemTooltip(itemId, anchor));
-      }
-      this.cardStage.mount();
-      this.cardStage.render();
-    } else if (this.cardStage) {
-      this.cardStage.unmount();
-      this.cardStage = null;
-    }
-
-    if (cardStageActive) {
-      const dock = document.getElementById('decision-zone');
-      if (dock) dock.hidden = true;
-      this.logHost?.toggleAttribute('hidden', !this.timedStoryVisible);
-    } else if (!state.combat) {
-      const dock = document.getElementById('decision-zone');
-      if (dock) dock.hidden = false;
-      document.getElementById('log-box')?.removeAttribute('hidden');
-    }
-
-    if (!this.hallCommunity) this.hallCommunity = new HallCommunityView(this.engine, this);
-    this.hallCommunity.mount();
-    if (cardStageActive) {
-      const hc = document.getElementById('hall-community');
-      if (hc) hc.innerHTML = '';
-    }
-    this.hallCommunity.render();
-  }
-
   private syncCombatPanel(): void {
     const dock = document.getElementById('decision-zone');
     if (!dock) return;
     const st = this.combatPlayback.getState();
-    const cardStageActive = Boolean(st.exploreDeckV2);
-    if (st.combat && !cardStageActive) {
+    if (st.combat) {
       if (!this.combatPanel) this.combatPanel = new CombatPanel(this.engine, this.combatPlayback);
       this.combatPanel.mount(dock);
       this.combatPanel.render();
@@ -1656,7 +1627,7 @@ export class App implements ModalHost {
         this.combatPanel.unmount();
         this.combatPanel = null;
       }
-      if (!cardStageActive) {
+      {
         dock.hidden = false;
         document.getElementById('log-box')?.removeAttribute('hidden');
       }
@@ -1803,7 +1774,7 @@ export class App implements ModalHost {
       this.choiceHost!.appendChild(btn);
       if (view.choice.warningKey) {
         this.choiceWarningEvents ??= new AbortController();
-        bindChoiceWarning(btn, reg.t(view.choice.warningKey), this.choiceWarningEvents.signal);
+        bindChoiceWarning(btn, reg.t(view.choice.warningKey), this.choiceWarningEvents.signal, view.choice.warningInline);
       }
     });
 
@@ -1883,6 +1854,12 @@ export class App implements ModalHost {
 
   private performChoice(choiceId: string, sourceBtn?: HTMLElement | null): void {
     const view = this.currentViews.find((v) => v.choice.id === choiceId);
+    if (!view?.enabled || this.modalOverlay || this.combatPlayback.busy) return;
+    if (this.choiceAction.busy && this.actionButton?.dataset.choiceId === choiceId) {
+      this.choiceAction.complete();
+      return;
+    }
+    this.choiceAction.cancel();
     const openPanel = view?.choice.openPanel;
     if (openPanel) {
       if (view?.enabled) {
@@ -1892,10 +1869,45 @@ export class App implements ModalHost {
         this.engine.dispatch({ type: 'CHOOSE', choiceId });
       }
       if (openPanel === 'storage') openStorageModal(this, this.engine, () => this.closeModal());
+      else if (openPanel === 'shop') openShopModal(this, this.engine);
       else if (openPanel === 'gift') openGiftModal(this, this.engine);
       else if (openPanel === 'bulletin') openBulletinModal(this, this.engine);
       return;
     }
+    const state = this.engine.store.getState();
+    const minutes = this.engine.getChoiceEffects(view.choice).reduce((sum, e) => sum + (e.type === 'advanceTime' ? e.minutes : 0), 0);
+    const button = sourceBtn ?? this.choiceHost?.querySelector<HTMLElement>(`[data-choice-id="${choiceId}"]`);
+    if (minutes > 0 && state.player.flags.prologue_completed && button) {
+      const { runId, locationId, time } = state;
+      const duration = Math.min(2000, 650 + minutes * 25);
+      const fill = document.createElement('span');
+      fill.className = 'choice-action-fill';
+      fill.setAttribute('aria-hidden', 'true');
+      const hint = document.createElement('span');
+      hint.className = 'choice-action-hint';
+      hint.textContent = '进行中 · 再次点击完成 · Esc取消';
+      this.actionButton = button;
+      button.classList.add('is-working');
+      button.setAttribute('aria-busy', 'true');
+      button.style.setProperty('--action-duration', `${duration}ms`);
+      button.append(fill, hint);
+      this.choiceAction.start(duration, {
+        isCurrent: () => {
+          const current = this.engine.store.getState();
+          return button.isConnected && this.screen === 'game' && !this.modalOverlay && current.runId === runId &&
+            current.locationId === locationId && current.time === time && this.engine.choiceViews().some(v => v.choice.id === choiceId && v.enabled);
+        },
+        cleanup: () => {
+          fill.remove(); hint.remove(); button.classList.remove('is-working'); button.removeAttribute('aria-busy'); this.actionButton = null;
+        },
+        commit: () => this.commitChoice(choiceId, button),
+      });
+      return;
+    }
+    this.commitChoice(choiceId, button);
+  }
+
+  private commitChoice(choiceId: string, sourceBtn?: HTMLElement | null): void {
     this.clearChoiceRevealTimer();
     this.choicesAwaitingText = false;
     this.choiceHost?.classList.remove('is-revealed');
@@ -2035,10 +2047,8 @@ export class App implements ModalHost {
     }
 
     if (module === 'map' && unlocked) {
-      const st = this.engine.store.getState();
       const mapReplacesExits =
-        Boolean(this.centerMap?.isVisible()) ||
-        st.exploreDeckV2?.mode === 'region';
+        Boolean(this.centerMap?.isVisible());
       if (mapReplacesExits) unlocked = false;
     }
 
@@ -2158,6 +2168,11 @@ export class App implements ModalHost {
     if (typingField) return;
     if ((e.key === 'Enter' || e.key === ' ') && target?.closest('button[data-climate-detail]')) return;
 
+    if (e.key === 'Escape' && this.choiceAction.busy) {
+      e.preventDefault();
+      this.choiceAction.cancel();
+      return;
+    }
     if (e.key === 'Escape' && this.modalOverlay) {
       e.preventDefault();
       this.closeModal();
@@ -2216,6 +2231,7 @@ export class App implements ModalHost {
 
   /* ---------- 弹窗宿主 ---------- */
   openModal(build: (body: HTMLElement, close: () => void) => void): void {
+    this.choiceAction.cancel();
     this.closeModal();
     const overlay = document.createElement('div');
     overlay.className = 'modal-backdrop';
@@ -2228,6 +2244,8 @@ export class App implements ModalHost {
     });
     document.body.appendChild(overlay);
     this.modalOverlay = overlay;
+    this.journeyView.dispose();
+    this.renderJourney();
     if (this.motionEnabled()) {
       modal.animate(
         [{ transform: 'translate3d(0, 16px, 0)', opacity: 0 }, { transform: 'translate3d(0, 0, 0)', opacity: 1 }],
@@ -2277,7 +2295,16 @@ export class App implements ModalHost {
   closeModal(): void {
     document.querySelectorAll('.modal-backdrop').forEach((el) => el.remove());
     this.modalOverlay = null;
+    this.journeyView.dispose();
+    this.renderJourney();
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+  }
+
+  private renderJourney(): void {
+    if (this.screen !== 'game') return;
+    const state = this.engine.store.getState(), node = this.engine.currentNode();
+    const host = document.getElementById('journey-host');
+    if (host) this.journeyView.render(host, state, state.player.flags.prologue_completed === true && !state.practice && (!node.mapChoicesOnly || Boolean(state.journey)));
   }
 
   private resetClimateDisplay(): void {

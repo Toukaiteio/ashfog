@@ -1,3 +1,4 @@
+import { grantPlayerTrait } from './playerTraits';
 import { UNIFIED_WORLD_EDGES, UNIFIED_WORLD_NODES } from '../../content/exploreMaps/maps/unifiedWorld';
 import type { GameEngine } from '../GameEngine';
 import type { ContentRegistry } from '../Registry';
@@ -5,9 +6,10 @@ import type { Effect, EventChoice, GameState } from '../types';
 import { getAccessibleItemCount } from '../itemRouting';
 import { isNpcPermanentlyRemoved } from '../npc/state';
 import { AILIN_PREVIEW_STAGE } from './ailinPreview';
-import { regionMetaByNodeId } from './config';
+import { knowsSpell, regionMetaByNodeId } from './config';
 import { grantLoreFragment } from './npcEco';
 import { awardExperience, dexterityMinutes, payableSpellMp, spellMpCost } from './progression';
+import { homecomingObjective, protectedHomecomingSite } from './homecoming';
 
 /** 顺序只是给任务栏的建议；几条支路可以穿插施工。 */
 export const CAMPUS_WORKS = [
@@ -78,15 +80,17 @@ export function safeCampusNodes(s: GameState): ReadonlySet<string> {
 
 /** 分灯有自己的魔石，不能让在外作业额外耗掉宿舍总灯的燃料。 */
 export function protectedSite(s: GameState): boolean {
+  if (protectedHomecomingSite(s)) return true;
   const site = sites.get(s.locationId);
   if (!site || site.group === 'exile') return false;
   if (s.player.flags.campus_restored) return true;
-  if (site.id === 'dorm_hall' || site.id === 'dorm_hub' || site.id === 'corridor_dorm') return false;
+  if (['dorm_hall', 'dorm_hub', 'dorm_304', 'corridor_dorm'].includes(site.id)) return false;
   return safeCampusNodes(s).has(site.id);
 }
 
 export function campusObjective(s: GameState) {
   const f = s.player.flags;
+  if (f.campus_restored) return homecomingObjective(s);
   if (!f.prologue_completed || f.campus_restored || f[AILIN_PREVIEW_STAGE] === 'visiting' || f[AILIN_PREVIEW_STAGE] === 'guests') return;
   const step = (id: string, mapNodeId: string, title: string, description: string) => ({ id, mapNodeId, title, description });
   if (s.timedObjectives?.find_ailin?.status === 'active') return f.ailin_found_pending_return
@@ -148,7 +152,7 @@ function repairFlag(effects: Effect[]): string | undefined {
 /** 在选项进入视图前折算一次。执行仍从原始节点重新求值，不信任按钮上的旧价格。 */
 export function campusChoice(s: GameState, nodeId: string, choice: EventChoice): EventChoice[] {
   const site = sites.get(nodeId);
-  if (!site || !s.player.flags.prologue_completed) return [choice];
+  if (!site || !s.player.flags.prologue_completed) return [priceSpellChoice(s, choice)];
   const flags = s.player.flags;
   const repair = repairFlag(choice.effects);
   if (repair && flags[repair]) return [];
@@ -159,11 +163,11 @@ export function campusChoice(s: GameState, nodeId: string, choice: EventChoice):
   if (choice.id === 'horl_fuel_lamp' && flags.campus_restored) return [];
   if (choice.id === 'grid_register' && (s.timedObjectives?.find_ailin?.status === 'active' || flags[AILIN_PREVIEW_STAGE] === 'heard')) return [];
   if (choice.id === 'grid_drain' && s.time < 3 * 1440 && !flags.has_sewer_map) return [];
-  if (nodeId === 'dorm_hub' || (nodeId === 'dorm_hall' && !choice.id.startsWith('grid_'))) return [choice];
+  if (nodeId === 'dorm_hub' || (nodeId === 'dorm_hall' && !choice.id.startsWith('grid_'))) return [priceSpellChoice(s, choice)];
   const sheltered = protectedSite(s);
   if (sheltered && choice.effects.some(e => e.type === 'startCombat')) return [];
   const gathering = !choice.advancesStory && choice.effects.some(e => e.type === 'addItem');
-  const salvage = gathering && s.archetypeSlots.passive === 'field_salvage';
+  const salvage = gathering && knowsSpell(s, 'field_salvage');
   const effects = choice.effects.map((e): Effect => {
     if (e.type === 'advanceTime' && choice.practice === 'survey' && flags.trait_high_watch) {
       return { ...e, minutes: Math.ceil(e.minutes / 2) };
@@ -171,26 +175,30 @@ export function campusChoice(s: GameState, nodeId: string, choice: EventChoice):
     if (e.type === 'advanceTime' && (repair || gathering) && !choice.practice) {
       return { ...e, minutes: dexterityMinutes(s, salvage ? Math.max(1, Math.ceil(e.minutes * 0.8)) : e.minutes) };
     }
-    if (e.type === 'modifyStat' && e.target === 'corruption' && (e.delta ?? 0) > 0) {
-      const ward = flags.campus_ward_site === nodeId;
-      return { ...e, delta: sheltered || ward ? 0 : e.delta };
-    }
     return e;
   });
-  if (flags.campus_ward_site === nodeId && choice.effects.some(e => e.type === 'modifyStat' && e.target === 'corruption' && (e.delta ?? 0) > 0)) {
+  if (flags.campus_ward_site === nodeId && choice.effects.some(e => e.type === 'advanceTime') && choice.id !== 'grid_ward') {
     effects.push({ type: 'setFlag', key: 'campus_ward_site', value: false });
   }
   if (gathering && flags.trait_salvage_hand && effects.some(e => e.type === 'addItem' && e.itemId === 'scrap_cloth')) {
     effects.push({ type: 'addItem', itemId: 'scrap_cloth', count: 1 });
   }
-  if (!choice.manaCost) return [{ ...choice, effects }];
-  const cost = payableSpellMp(s, choice.manaCost);
-  effects.unshift({ type: 'modifyStat', target: 'aether', delta: -spellMpCost(s, choice.manaCost) });
-  return [{ ...choice, effects, manaCost: cost }];
+  return [priceSpellChoice(s, { ...choice, effects })];
+}
+
+/** 校园和校外剧情共用同一套法术消耗、熟练度与队伍减耗规则。 */
+function priceSpellChoice(s: GameState, choice: EventChoice): EventChoice {
+  if (!choice.manaCost) return choice;
+  const cost = payableSpellMp(s, choice.manaCost, choice.spellId);
+  return { ...choice, manaCost: cost, effects: [
+    { type: 'modifyStat', target: 'aether', delta: -spellMpCost(s, choice.manaCost, choice.spellId) },
+    ...choice.effects,
+  ] };
 }
 
 /** 不按点击次数刷进度。三种不同的发现和一次修复即可掌握一处地点。 */
 export function creditCampusAction(engine: GameEngine, nodeId: string, choice: EventChoice, assisted: boolean): void {
+  if (choice.id.startsWith('main_') || choice.effects.some(e => e.type === 'startFestivalActivity' || e.type === 'regionalEncounter')) return;
   const site = sites.get(nodeId);
   if (!site || choice.effects.some(e => e.type === 'gotoNode' || e.type === 'startCombat')) return;
   const s = engine.store.getState();
@@ -227,7 +235,7 @@ export function creditCampusAction(engine: GameEngine, nodeId: string, choice: E
     if (items) engine.appendLog('campus.supply', 'system', { items });
   }
   if (next === 100 && meta.trait) {
-    engine.deckEngineV2.grantPlayerTrait(meta.trait);
+    engine.store.mutate(state => grantPlayerTrait(state, meta.trait!));
     engine.appendLog('campus.trait', 'safe', { name: meta.traitName ?? meta.trait });
   }
 }
@@ -242,9 +250,5 @@ export function restoreCampusState(s: GameState): void {
     f.noah_helping_ailin = false;
   }
   if (s.locationId === 'exile_drain_room') f.exile_started = true;
-  // 旧牌已发生的效果在存档里。只收掉驻地和撤离牌，保留旧区域牌状态用于兼容与显式调用。
-  if (!s.combat) {
-    s.exploreDeck = null;
-    if (s.exploreDeckV2 && s.exploreDeckV2.mode !== 'region') s.exploreDeckV2 = null;
-  }
+
 }

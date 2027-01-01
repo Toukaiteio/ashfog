@@ -1,3 +1,6 @@
+import { RoadTravel } from './systems/RoadTravel';
+import { ensureRoadState, roadThreat } from './systems/roadRules';
+import { applyRoadActivity } from './systems/roadActivities';
 import type { Command, EventChoice, EventNode, GameState, LogEntry, LogStyle, ScavengePoolEntry } from './types';
 import { CommandBus } from './CommandBus';
 import { EventBus } from './EventBus';
@@ -30,26 +33,29 @@ import { annotateRichText } from './text/richAnnotations';
 import { createEmptyCodex } from './glossary';
 import { WorldSimulation } from './WorldSimulation';
 import { createClimateState } from './climate';
+import { createWallet, storyTextEffectId, TRAIN_FARE } from './economy';
+import { currentShop, purchasableOffer } from './systems/shops';
 import { CombatController } from './combat/CombatController';
 import { createInitialRegionIntel } from './exploration';
-import { LocationCardEngine } from './exploration/LocationCardEngine';
-import { ExploreDeckEngine } from './exploration/ExploreDeckEngine';
 import { refreshNpcDynamic } from './systems/npcEco';
 import { canExchangeLinaOffer, getLinaBarterOffers, LINA_STATIC_TRADES } from './systems/linaBarter';
-import { ExploreDeckEngineV2 } from './systems/deckEngineV2';
-import { EXPLORE_REGION_IDS, regionMetaByNodeId, regionMetaById } from './systems/config';
-import { runPostSleepHooks, onEnterHallEvacCheck, checkEvacOmenProgress } from './systems/evacAndFoothold';
+import { regionMetaByNodeId } from './systems/config';
+import { runPostSleepHooks, checkCampusFrost } from './systems/campusLife';
 import { emitNextSelfCareAilinLog } from './systems/ailinCare';
 import { canStartAilinVisit, startAilinVisit, withAilinPreview } from './systems/ailinPreview';
 import { discardPendingLoot, getAccessibleItemCount, takePendingLootItem } from './itemRouting';
-import { estimatePathMinutes, findWorldMapPath, isFreeWorldMap } from './systems/worldMap';
+import { findWorldMapPath, isFreeWorldMap } from './systems/worldMap';
+import { rememberStoryMapTravel, restoreStoryMapTravel } from './systems/storyMapTravel';
 import { campusChoice, creditCampusAction, missingMaterials, restoreCampusState } from './systems/campus';
+import { roadServiceChoice } from './systems/roadStory';
+import { currentFestival, festivalFreeTime, festivalKey } from './systems/festivals';
+import { encounterKey, rollRegionalEncounter, withRegionalEncounter } from './systems/regionalEncounters';
 import { createPractice, practiceStep } from './systems/practice';
 import { awardExperience, spendPoint } from './systems/progression';
 import { resolveGiftAction } from './gifts';
 import { applyExploreRoundStartBuffs, getPartyCandidateInfo } from './party';
 import { FIND_AILIN_EVENT_CHAIN, checkAilinReturnToDorm, evaluateEventChainOnRegion } from './eventChain';
-import { DRESS_MORNING_WAKE_OFFSET_MINUTES, getNpcWakeMinutes, getTimeOfDayMinutes } from './npc/schedule';
+import { DRESS_MORNING_WAKE_OFFSET_MINUTES, getNpcLocation, getNpcWakeMinutes, getTimeOfDayMinutes, isNpcSleeping } from './npc/schedule';
 import {
   NOAH_BAG_ITEM_ID,
   NOAH_BAG_SLOTS,
@@ -89,6 +95,7 @@ function createEmptyState(seed: number): GameState {
     rngState: seed >>> 0,
     climate: createClimateState(seed),
     phase: 'prologue',
+    wallet: createWallet(),
     locationId: '',
     time: 0,
     player: {
@@ -114,21 +121,16 @@ function createEmptyState(seed: number): GameState {
     noahDeepTalkCount: 0,
     noahCoopSurviveCount: 0,
     learnedSpells: ['glimmer_bolt'],
+    spellMastery: { micro_bolt: 60 },
     regionIntel: createInitialRegionIntel(),
     combat: null,
-    exploreDeck: null,
-    exploreDeckV2: null,
     archetypeSlots: { actives: ['micro_bolt', ''], passive: '' },
-    npcDynamic: { lastRefreshDay: 0, linaDemandIds: [], linaOfferIds: [], veraEmergencyCooldownUntilDay: 0, hallScoutingByRegion: {}, hallTrialPassed: false },
+    npcDynamic: { lastRefreshDay: 0, linaDemandIds: [], linaOfferIds: [] },
     enemyAnalysis: {},
     loreFragments: [],
     vigilLight: null,
     playerTraits: [],
-    exploreRunCount: 0,
-    exploreCardCooldowns: {},
     regionRewards50: [],
-    evacStep: 0,
-    locationCards: {},
     equipment: createDefaultEquipment(),
     bagContents: {},
     inventoryStacks: [],
@@ -159,9 +161,7 @@ export class GameEngine {
   readonly rng: RNG;
   readonly simulation: WorldSimulation;
   readonly combat: CombatController;
-  readonly cardEngine: LocationCardEngine;
-  readonly deckEngine: ExploreDeckEngine;
-  readonly deckEngineV2: ExploreDeckEngineV2;
+  readonly travel: RoadTravel;
 
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
   private syncingDerived = false;
@@ -188,50 +188,31 @@ export class GameEngine {
     this.triggers = new TriggerSystem(this.bus, this.store, this.reg, this.effects);
     this.simulation = new WorldSimulation(this.store, this.bus, this.reg, this.effects);
     this.combat = new CombatController(this.store, this.bus, this.reg, this.effects, this.rng);
-    this.cardEngine = new LocationCardEngine(this.store, this.bus, this.reg, this.effects);
-    this.deckEngine = new ExploreDeckEngine(this);
-    this.deckEngineV2 = new ExploreDeckEngineV2(this);
+    this.travel = new RoadTravel(this, () => this.checkRegionalEncounter());
+    this.bus.on('COMBAT_ENDED', ({ result }) => {
+      this.store.batch(() => { this.travel.combatEnded(result); applyRoadActivity(this, { action: 'combatEnd', result }); });
+      this.scheduleAutoSave();
+    });
+    this.effects.registerHandler('roadActivity', effect => applyRoadActivity(this, effect as Extract<Effect, { type: 'roadActivity' }>));
     refreshNpcDynamic(this);
-    this.effects.deckHooks = {
-      onEnterNode: (nodeId, prevNodeId) => {
-        this.onEnteredCardNode(nodeId, prevNodeId);
-      },
-      onLeaveNode: (nodeId, nextNodeId) => {
-        // 离开 12 个探索区时清理对应的探索卡堆（模式为 region 才清理）
-        const meta = regionMetaByNodeId(nodeId);
-        if (meta && nextNodeId !== meta.nodeId) {
-          const cur = this.store.getState().exploreDeckV2;
-          if (cur && cur.mode === 'region' && cur.regionId === meta.id && !this.store.getState().combat) {
-            this.deckEngineV2.leaveRegion();
-          }
-        }
-      },
-    };
+    this.effects.locationHooks = { onEnterNode: (nodeId, prevNodeId) => {
+      if (nodeId !== prevNodeId && this.store.getState().player.flags.campus_ward_site) this.store.mutate(st => { st.player.flags.campus_ward_site = false; });
+      this.onEnteredLocation(nodeId, prevNodeId);
+    } };
     this.bus.on('QUEST_UPDATED', ({ action, questId }) => {
       if (action === 'completed') this.store.mutate(st => awardExperience(st, questId === 'main_survive_campus' ? 80 : 30));
     });
-    this.bus.on('COMBAT_ENDED', ({ result }) => {
-      this.cardEngine.onCombatEnded(result);
-      const curV2 = this.store.getState().exploreDeckV2;
-      if (curV2 && curV2.pendingCombat) {
-        this.deckEngineV2.onCombatEnded(result);
-      }
-    });
-    this.bus.on('SLEPT_WITH_VIGIL', () => {
-      // sleepWithVigil 已触发 runPostSleepHooks
-    });
     this.effects.simHooks = {
-      afterTimeElapsed: (minutes, finishesAction) => this.simulation.afterTimeElapsed(minutes, finishesAction),
+      afterTimeElapsed: (minutes, finishesAction, context) => this.simulation.afterTimeElapsed(minutes, finishesAction, context),
       afterItemUsed: () => this.simulation.afterItemUsed(),
       onEnterComa: (npcId) => this.simulation.onEnterComa(npcId),
       startCombat: (enemyId, initialDamage, opts) => this.combat.start(enemyId, initialDamage, opts),
-      exploreOutskirts: () => this.runOutskirtsSearch(),
       modifyLampFuel: (hours) => this.simulation.modifyLampFuel(hours),
       modifyNoahCorruption: (delta) => this.simulation.modifyNoahCorruption(delta),
       onDayAdvance: (days) => {
         this.onDayAdvance(days);
         refreshNpcDynamic(this);
-        checkEvacOmenProgress(this, Math.floor(this.store.getState().time / 1440) + 1);
+        checkCampusFrost(this, Math.floor(this.store.getState().time / 1440) + 1);
       },
     };
     this.registerCommands();
@@ -245,15 +226,20 @@ export class GameEngine {
     this.triggers.start();
 
     // 进入节点 -> 渲染该节点的叙事文本（由 NODE_ENTERED 事件驱动，解耦于 gotoNode 效果本身）
-    this.bus.on('NODE_ENTERED', ({ nodeId }) => {
+    this.bus.on('NODE_ENTERED', ({ nodeId, previousId }) => {
       const node = this.reg.nodes.get(nodeId);
       this.store.mutate((s) => {
+        const previous = previousId ? this.reg.nodes.tryGet(previousId) : undefined;
+        if (previous && (!isFreeWorldMap(s) || (previous.mapNodeId ?? previous.id) === 'dorm_304' || (node.mapNodeId ?? node.id) === 'dorm_304')) {
+          rememberStoryMapTravel(s, previous, node);
+        }
         if (!s.visitedNodes.includes(nodeId)) s.visitedNodes.push(nodeId);
       });
+      const passing = this.store.getState().journey?.status === 'moving' && this.store.getState().journey!.cursor < this.store.getState().journey!.path.length - 1;
       const variant = node.textVariants?.find((v) =>
         evaluateCondition(v.condition, { state: this.store.getState(), reg: this.reg }),
       );
-      for (const key of variant ? variant.textKeys : node.textKeys) {
+      for (const key of passing ? [] : variant ? variant.textKeys : node.textKeys) {
         this.appendLog(key, node.bodyLogStyle ?? (node.phase === 'prologue' ? 'narrative' : 'system'));
       }
       for (const ct of node.conditionalText ?? []) {
@@ -311,7 +297,7 @@ export class GameEngine {
     if (this.saveTimer) clearTimeout(this.saveTimer);
   }
 
-  private onEnteredCardNode(nodeId: string, prevNodeId: string): void {
+  private onEnteredLocation(nodeId: string, prevNodeId: string): void {
     if (this.store.getState().pendingChoiceText?.nodeId === prevNodeId) this.finishChoiceText();
     if (nodeId !== 'dorm_hall' && this.store.getState().player.flags.lina_goods_open === true) {
       this.store.mutate((st) => {
@@ -322,7 +308,7 @@ export class GameEngine {
     if (nodeId === 'region_back_lot') {
       evaluateEventChainOnRegion(this, 'back_lot', FIND_AILIN_EVENT_CHAIN);
       refreshNpcDynamic(this);
-    } else if (meta && EXPLORE_REGION_IDS.has(meta.id)) {
+    } else if (meta) {
       if (meta.requiredItemId && getAccessibleItemCount(this.store.getState(), meta.requiredItemId) <= 0) {
         return;
       }
@@ -333,54 +319,18 @@ export class GameEngine {
     } else if (nodeId === 'dorm_hall') {
       checkAilinReturnToDorm(this);
       refreshNpcDynamic(this);
-      onEnterHallEvacCheck(this);
+      checkCampusFrost(this, Math.floor(this.store.getState().time / 1440) + 1);
     } else if (nodeId === 'dorm_hub' || nodeId === 'exile_drain_room') {
       if (nodeId === 'dorm_hub') checkAilinReturnToDorm(this);
       refreshNpcDynamic(this);
-      if (nodeId === 'dorm_hub') checkEvacOmenProgress(this, Math.floor(this.store.getState().time / 1440) + 1);
+      if (nodeId === 'dorm_hub') checkCampusFrost(this, Math.floor(this.store.getState().time / 1440) + 1);
     }
-  }
-
-  private performSleepVigil(mode: 'lit' | 'dim' | 'dark'): boolean {
-    const s = this.store.getState();
-    if (s.combat) return false;
-    const costItem = mode === 'lit' ? 'stone_shard' : mode === 'dim' ? 'mat_dust' : null;
-    if (costItem && (s.inventory[costItem] ?? 0) <= 0) return false;
-    const prev = s.time;
-    const target = (Math.floor(prev / 1440) + 1) * 1440 + 7 * 60;
-    const ratio = mode === 'lit' ? 1 : mode === 'dim' ? 0.8 : 0.55;
-    const nut = s.stats.nutrition ?? 100;
-    const nutMul = nut < 40 ? 0.7 : nut >= 75 ? 1.15 : 1;
-    const mult = ratio * nutMul;
-    const effects: Effect[] = [];
-    if (costItem) effects.push({ type: 'removeItem', itemId: costItem, count: 1 });
-    effects.push({ type: 'modifyStat', target: 'hunger', delta: -10 });
-    effects.push({ type: 'modifyStat', target: 'thirst', delta: -10 });
-    effects.push({ type: 'modifyStat', target: 'hp', set: Math.min(100, Math.round((s.stats.hp ?? 100) + (100 - (s.stats.hp ?? 0)) * mult)) });
-    const sleepMana = Math.min(100, Math.round((s.stats.aether ?? 0) + (100 - (s.stats.aether ?? 0)) * mult));
-    this.store.mutate((st) => { st.vigilLight = mode; });
-    this.effects.dispatch([{ type: 'setTime', minutes: target }]);
-    // 守夜保底恢复不得覆盖时间推进中手链已恢复的魔力。
-    if (sleepMana > (this.store.getState().stats.aether ?? 0)) {
-      effects.push({ type: 'modifyStat', target: 'aether', set: sleepMana });
-    }
-    this.effects.dispatch(effects);
-    runPostSleepHooks(this);
-    this.scheduleAutoSave();
-    return true;
-  }
-
-  /** 旧目录命令也只走地图，不再为落点另外开一副牌。 */
-  private openExploreRegionById(regionId: string): boolean {
-    const meta = regionMetaById(regionId);
-    if (!meta?.listedInHall || this.store.getState().locationId !== 'dorm_hall') return false;
-    return this.travelWorldMapPath(meta.nodeId);
   }
 
   /** 地图可在移动演出前查询；查询本身不消耗一次性事件。 */
   departureMode(): 'blocked' | 'event' | 'travel' {
     const s = this.store.getState();
-    if (s.combat || s.practice || s.exploreDeckV2 || s.pendingChoiceText || this.currentNode().mapChoicesOnly) return 'blocked';
+    if (s.combat || s.practice || s.pendingChoiceText || ['moving', 'encounter', 'combat'].includes(s.journey?.status ?? '') || this.currentNode().mapChoicesOnly) return 'blocked';
     return canStartAilinVisit(this) ? 'event' : 'travel';
   }
 
@@ -394,7 +344,7 @@ export class GameEngine {
     return mode;
   }
 
-  private travelWorldMapPath(targetNodeId: string): boolean {
+  private travelWorldMapPath(targetNodeId: string, deferred = false): boolean {
     const s = this.store.getState();
     if (!isFreeWorldMap(s)) return false;
     const path = findWorldMapPath(s, s.locationId, targetNodeId);
@@ -404,7 +354,6 @@ export class GameEngine {
     const departure = this.beginDeparture();
     if (departure !== 'travel') return departure === 'event';
 
-    const mins = estimatePathMinutes(s, path);
     if (path[0].group === 'dorm' && dest.group === 'campus') {
       const day = Math.floor(s.time / 1440) + 1;
       if (s.player.flags.campus_departure_day !== day) {
@@ -415,18 +364,15 @@ export class GameEngine {
     if (dest.regionId === 'corridor_dorm' && getAccessibleItemCount(s, 'dorm_spare_key') > 0) {
       this.store.mutate((st) => { st.player.flags.can_unlock_307 = true; });
     }
-    if (path.length > 2) {
-      this.store.mutate((st) => {
-        for (const hop of path.slice(1, -1)) {
-          if (!st.visitedNodes.includes(hop.nodeId)) st.visitedNodes.push(hop.nodeId);
-        }
-      });
-    }
-    const effects: Effect[] = [];
-    if (mins > 0) effects.push({ type: 'advanceTime', minutes: mins });
-    effects.push({ type: 'gotoNode', nodeId: dest.nodeId });
-    this.effects.dispatch(effects);
-    return true;
+    return this.travel.begin(path.map(n => n.id), dest.nodeId, deferred);
+  }
+
+  private checkRegionalEncounter(): void {
+    let offered: string | null = null;
+    this.store.batch(() => {
+      this.store.mutate(s => { offered = rollRegionalEncounter(s, this.reg); });
+      if (offered) this.appendLog('ai_encounters.notice', 'system', { name: this.reg.t(encounterKey(offered, 'title')) });
+    });
   }
 
   currentNode(): EventNode {
@@ -434,11 +380,11 @@ export class GameEngine {
     const node = withAilinPreview(this.reg.nodes.get(state.locationId), state);
     if (!isFreeWorldMap(state) || node.mapChoicesOnly) return node;
     const restricted = node.id === 'dorm_hall' && ['horl_intro_open', 'vera_intro_open', 'lina_intro_open', 'lina_goods_open', 'lina_ailin_flow'].some(key => state.player.flags[key]);
-    return {
+    return withRegionalEncounter({
       ...node,
       mapChoicesOnly: restricted || (node.id === 'dorm_hall' && state.player.flags.horl_intro_stage === 'referred'),
-      choices: node.choices.flatMap(c => campusChoice(state, node.id, c)),
-    };
+      choices: node.choices.flatMap(c => campusChoice(state, node.id, c)).map(c => roadServiceChoice(state, c)),
+    }, state);
   }
 
   choiceViews(node: EventNode = this.currentNode()): Array<{
@@ -448,9 +394,13 @@ export class GameEngine {
   }> {
     const state = this.store.getState();
     const result: Array<{ choice: EventNode['choices'][number]; enabled: boolean; lockReason: string | null }> = [];
-    if (state.practice || state.combat || state.exploreDeckV2) return result;
+    if (state.practice || state.combat || ['moving', 'encounter', 'combat'].includes(state.journey?.status ?? '')) return result;
     for (const choice of node.choices) {
+      if (choice.openPanel === 'shop' && !currentShop(state, this.reg)) continue;
       if (this.choiceBlockedByRemovedNpc(choice)) continue;
+      const challenge = choice.effects.find(e => e.type === 'roadActivity' && e.action === 'challenge');
+      if (challenge?.type === 'roadActivity' && roadThreat(state, challenge.siteId) <= 0) continue;
+      if (choice.visibleWhen && !evaluateCondition(choice.visibleWhen, { state, reg: this.reg })) continue;
       const met = !choice.condition || evaluateCondition(choice.condition, { state, reg: this.reg });
       if (!met && !choice.showWhenLocked) continue;
       const mana = choice.manaCost ?? 0;
@@ -496,12 +446,14 @@ export class GameEngine {
   }
 
   private registerCommands(): void {
+    this.commands.register('REVEAL_STORY_TEXT', cmd => this.act(() => this.revealStoryText(cmd.entryId, cmd.visibleChars)));
+    this.commands.register('BUY_GOODS', cmd => this.act(() => this.buyGoods(cmd.offerId)));
     this.commands.register('NEW_GAME', (cmd) => this.newGame(cmd.seed));
     this.commands.register('CHOOSE', (cmd) => this.act(() => this.choose(cmd.choiceId, cmd.waitForText)));
     this.commands.register('PRACTICE_INPUT', ({ input, waitForText }) => this.act(() => this.practiceInput(input, waitForText)));
     this.commands.register('ALLOCATE_POINT', ({ attribute }) => {
       const s = this.store.getState();
-      if (!isFreeWorldMap(s) || s.practice || s.combat || s.exploreDeckV2 || s.pendingChoiceText) return false;
+      if (!isFreeWorldMap(s) || s.practice || s.combat || s.pendingChoiceText) return false;
       let spent = false;
       this.store.mutate(st => { spent = spendPoint(st, attribute); });
       if (spent) this.scheduleAutoSave();
@@ -620,77 +572,27 @@ export class GameEngine {
       this.scheduleAutoSave();
       return r;
     });
-    this.commands.register('TOGGLE_CARD', (cmd) => {
-      this.cardEngine.toggleCard(cmd.cardId);
-      this.scheduleAutoSave();
-      return true;
-    });
-    this.commands.register('CHOOSE_CARD', (cmd) => {
-      const r = this.cardEngine.choose(cmd.cardId, cmd.choiceId);
-      this.scheduleAutoSave();
-      return r;
-    });
-    this.commands.register('OPEN_EXPLORE_REGION', (cmd) => {
-      const ok = this.openExploreRegionById(cmd.regionId);
-      if (ok) this.scheduleAutoSave();
-      return ok;
-    });
     this.commands.register('WORLD_MAP_PATH_TRAVEL', (cmd) => {
-      const ok = this.travelWorldMapPath(cmd.targetNodeId);
+      const ok = this.travelWorldMapPath(cmd.targetNodeId, cmd.deferred);
       if (ok) this.scheduleAutoSave();
       return ok;
     });
-    this.commands.register('EXPLORE_V2_SCOUT', () => {
-      const ok = this.deckEngineV2.scout();
-      if (ok) this.scheduleAutoSave();
-      return ok;
-    });
-    this.commands.register('EXPLORE_V2_MOVE', (cmd: { type: 'EXPLORE_V2_MOVE'; cardId: string }) => {
-      const ok = this.deckEngineV2.moveToMapNode(cmd.cardId);
-      if (ok) this.scheduleAutoSave();
-      return ok;
-    });
-    this.commands.register('EXPLORE_V2_INVESTIGATE', () => {
-      const r = this.deckEngineV2.investigateMap();
-      if (r.ok) this.scheduleAutoSave();
-      return r.ok;
-    });
-    this.commands.register('EXPLORE_V2_REST', () => {
-      const r = this.deckEngineV2.restOnMap();
-      if (r.ok) this.scheduleAutoSave();
-      return r.ok;
-    });
-    this.commands.register('EXPLORE_V2_CHOOSE', (cmd: { type: 'EXPLORE_V2_CHOOSE'; choiceId: string }) => {
-      const ok = this.deckEngineV2.choose(cmd.choiceId);
-      this.scheduleAutoSave();
-      return ok;
-    });
-    this.commands.register('EXPLORE_V2_ADVANCE', () => {
-      const r = this.deckEngineV2.advance();
-      this.scheduleAutoSave();
-      return r;
-    });
-    this.commands.register('EXPLORE_V2_RETREAT', () => {
-      const r = this.deckEngineV2.retreat();
-      this.scheduleAutoSave();
-      return r.ok;
-    });
-    this.commands.register('FOOTHOLD_DECK', () => false);
-    this.commands.register('SET_VIGIL', (cmd: { type: 'SET_VIGIL'; mode: 'lit' | 'dim' | 'dark' }) => {
-      this.store.mutate((s) => { s.vigilLight = cmd.mode; });
-      return true;
-    });
-    this.commands.register('SLEEP_VIGIL', (cmd: { type: 'SLEEP_VIGIL'; mode: 'lit' | 'dim' | 'dark' }) => {
-      return this.performSleepVigil(cmd.mode);
+    this.commands.register('TRAVEL_STEP', cmd => this.act(() => {
+      const ok = this.travel.step(cmd.journeyId, cmd.cursor); if (ok) this.scheduleAutoSave(); return ok;
+    }));
+    this.commands.register('TRAVEL_PAUSE', () => { const ok = this.travel.pause(); if (ok) this.scheduleAutoSave(); return ok; });
+    this.commands.register('TRAVEL_RESUME', cmd => this.act(() => { const ok = this.travel.resume(cmd.deferred); if (ok) this.scheduleAutoSave(); return ok; }));
+    this.commands.register('TRAVEL_CANCEL', () => { const ok = this.travel.cancel(); if (ok) this.scheduleAutoSave(); return ok; });
+    this.commands.register('TRAVEL_RESPONSE', cmd => this.act(() => { const ok = this.travel.respond(cmd.response); if (ok) this.scheduleAutoSave(); return ok; }));
+    this.commands.register('SET_TRAVEL_OPTIONS', cmd => {
+      if (this.store.getState().journey?.status === 'moving') return false;
+      this.store.mutate(s => { const roads = ensureRoadState(s); if (cmd.mode) roads.mode = cmd.mode;
+        if (cmd.stopAtDiscoveries !== undefined) roads.stopAtDiscoveries = cmd.stopAtDiscoveries; });
+      this.scheduleAutoSave(); return true;
     });
     this.commands.register('REFRESH_NPC_ECO', () => {
       refreshNpcDynamic(this);
       return true;
-    });
-    this.commands.register('COLLECT_REGION', () => {
-      const r = this.cardEngine.collectOneKey();
-      this.scheduleAutoSave();
-      return r;
     });
   }
 
@@ -822,6 +724,37 @@ export class GameEngine {
     this.scheduleAutoSave();
   }
 
+  private revealStoryText(entryId: string, visibleChars: number): boolean {
+    if (!Number.isFinite(visibleChars) || visibleChars < 0) return false;
+    const state = this.store.getState();
+    const node = this.currentNode();
+    const entry = state.log.find(e => e.id === entryId);
+    if (!entry) return false;
+    let changed = false;
+    for (const cue of node.textEffects ?? []) {
+      const id = storyTextEffectId(node.id, cue.id);
+      if (cue.textKey !== entry.key || state.triggeredOnce.includes(id)) continue;
+      const index = entry.text.indexOf(cue.afterText);
+      if (index < 0 || visibleChars < index + cue.afterText.length) continue;
+      this.effects.dispatch(cue.effects);
+      this.store.mutate(s => { s.triggeredOnce.push(id); });
+      changed = true;
+    }
+    if (changed) this.scheduleAutoSave();
+    return changed;
+  }
+
+  private buyGoods(offerId: string): boolean {
+    const offer = purchasableOffer(this.store.getState(), this.reg, offerId);
+    if (!offer) return false;
+    this.effects.dispatch([
+      { type: 'modifyMoney', delta: -offer.price },
+      { type: 'addItem', itemId: offer.itemId, count: 1 },
+    ]);
+    this.scheduleAutoSave();
+    return true;
+  }
+
   private act(action: () => boolean): boolean {
     let ok = false;
     this.store.batch(() => { ok = action(); });
@@ -855,7 +788,8 @@ export class GameEngine {
 
   private choose(choiceId: string, waitForText = false, practice?: 'solved' | 'assisted'): boolean {
     const state = this.store.getState();
-    if (state.combat || state.practice || state.pendingChoiceText || state.exploreDeckV2) return false;
+    const actionStartedAt = state.time;
+    if (state.combat || state.practice || state.pendingChoiceText) return false;
     const node = this.currentNode();
     const view = this.choiceViews(node).find(v => v.choice.id === choiceId);
     if (!view?.enabled) {
@@ -863,6 +797,10 @@ export class GameEngine {
       return false;
     }
     const found = view.choice;
+    // 无表现层的流程与直接跳过正文同样结算一次，避免漏付剧情中的固定消费。
+    for (const entry of state.log) {
+      if (node.textEffects?.some(cue => cue.textKey === entry.key)) this.revealStoryText(entry.id, entry.text.length);
+    }
     if (found.practice && !practice) {
       const kind = found.practice;
       const variant = Number(state.player.flags[`practiced_${kind}`] ?? 0);
@@ -872,6 +810,9 @@ export class GameEngine {
     }
 
     const resolvedEffects = this.getChoiceEffects(found);
+    if (state.journey?.status === 'paused' && [...resolvedEffects, ...(found.afterTextEffects ?? [])].some(e => e.type === 'gotoNode')) {
+      this.store.mutate(st => { delete st.journey; });
+    }
     if (practice === 'assisted') resolvedEffects.unshift({ type: 'advanceTime', minutes: 20 });
     if (practice === 'solved' && found.practice === 'brew') resolvedEffects.push({ type: 'addItem', itemId: 'fog_cure', count: 1 });
     const hasHeavyCost = resolvedEffects.some(
@@ -914,10 +855,13 @@ export class GameEngine {
         this.simulation.syncLampBuffs();
       }
     }
-    const sleepEff = resolvedEffects.find((e): e is Extract<Effect, { type: 'sleepUntilMorning' }> => e.type === 'sleepUntilMorning');
-    if (sleepEff) {
-      this.store.mutate((st) => { st.vigilLight = sleepEff.vigilMode ?? st.vigilLight ?? 'dark'; });
+    if (resolvedEffects.some(e => e.type === 'sleepUntilMorning')) {
       runPostSleepHooks(this);
+    }
+    if (this.store.getState().locationId === node.id && this.store.getState().time - actionStartedAt >= 10
+      && !found.advancesStory && !found.afterTextEffects?.length && !found.practice
+      && !found.effects.some(e => e.type === 'regionalEncounter' || e.type === 'gotoNode' || e.type === 'startCombat' || e.type === 'sleepUntilMorning')) {
+      this.checkRegionalEncounter();
     }
     this.scheduleAutoSave();
     return true;
@@ -947,7 +891,7 @@ export class GameEngine {
   /** 当前节点可通行的周边出口（校验 unlockedHud.map 或主世界阶段、条件满足且目标节点存在） */
   travelableExits(node: EventNode = this.currentNode()) {
     const state = this.store.getState();
-    if (state.combat || state.practice || state.exploreDeckV2 || state.pendingChoiceText || node.mapChoicesOnly) return [];
+    if (state.combat || state.practice || state.pendingChoiceText || node.mapChoicesOnly) return [];
     const mapAllowed = state.unlockedHud.map || state.phase === 'world';
     if (!mapAllowed || !node.world) return [];
     return node.world.exits.filter((ex) => {
@@ -1006,23 +950,6 @@ export class GameEngine {
       if (roll <= 0) return entry.itemId;
     }
     return entries[entries.length - 1].itemId;
-  }
-
-  private runOutskirtsSearch(): void {
-    const s = this.store.getState();
-    const finds = [
-      { id: 'box', flag: 'dorm_found_box' },
-      { id: 'flyer', flag: 'dorm_found_flyer' },
-      { id: 'vending', flag: 'dorm_found_vending' },
-      { id: 'dog', flag: 'dorm_found_dog' },
-    ].filter((f) => !s.player.flags[f.flag]);
-    if (finds.length === 0) return;
-    const picked = finds[this.rng.int(0, finds.length - 1)];
-    this.store.mutate((st) => {
-      st.player.flags.outskirts_active_find = picked.id;
-    });
-    const cur = s.regionIntel.dorm_outskirts?.exploration ?? 0;
-    this.effects.dispatch([{ type: 'updateRegionIntel', regionId: 'dorm_outskirts', intelLevel: 'visited', exploration: Math.min(100, cur + 25) }]);
   }
 
   /** 检视彩蛋物品（不消耗物品） */
@@ -1164,7 +1091,25 @@ export class GameEngine {
         }
       }
       this.checkDressMorningEvent(this.store.getState());
+      const festivalState = this.store.getState();
+      const festival = currentFestival(festivalState.time);
+      if (festival && festivalFreeTime(festivalState, this.reg)) {
+        const key = festivalKey(festivalState.time, festival.id);
+        if (!festivalState.festivals?.noticed.includes(key)) {
+          this.store.mutate(s => { (s.festivals ??= { noticed: [], events: {} }).noticed.push(key); });
+          this.appendLog('festival.today', 'system', { name: this.reg.t(`festival.${festival.id}.name`) });
+        }
+      }
       this.simulation.syncPartyBuffs();
+      // 两位清醒的伴侣同时在场时，隐瞒的承诺会被当面发现。
+      const witnessed = this.store.getState();
+      const presentPartners = Object.keys(witnessed.partnerships?.partners ?? {}).filter(id =>
+        witnessed.npcs[id]?.status === 'normal'
+        && !isNpcSleeping(this.reg.npcs.tryGet(id), witnessed.time)
+        && getNpcLocation(witnessed, this.reg, id) === witnessed.locationId);
+      if (presentPartners.length > 1 && !witnessed.pendingChoiceText && !witnessed.combat) {
+        this.effects.dispatchOne({ type: 'exposePartnership', npcId: presentPartners[0] });
+      }
       if (hasReadyAttitudeUnlockRule(this.store.getState())) {
         let entries: Array<{ npcId: string }> = [];
         this.store.mutate((s) => {
@@ -1194,6 +1139,7 @@ export class GameEngine {
     const tod = getTimeOfDayMinutes(state.time);
     if (day === state.noahDressGiftedDay + 1 && tod < triggerMins) return;
     if (state.locationId !== 'dorm_hub') return;
+    if (getNpcLocation(state, this.reg, 'noah') !== 'dorm_hub') return;
     const noah = state.npcs.noah;
     if (!noah || noah.status !== 'normal') return;
     if (isNpcPermanentlyRemoved(state, 'noah') || state.player.flags.noah_permanently_removed === true) return;
@@ -1529,6 +1475,36 @@ export class GameEngine {
 
   private loadState(state: GameState, slotId: string): void {
     const next = structuredClone(state);
+    if (!next.wallet) {
+      next.wallet = createWallet();
+      const station = this.reg.nodes.get('prologue_station');
+      const passedStation = !['prologue_departure', station.id].includes(next.locationId);
+      // 老存档中的车票台词同步为新物价，正文中途的阅读位置仍然保留。
+      if (next.locationId === station.id) {
+        for (const entry of next.log.filter(e => [
+          'prologue.node.prologue_station.p7', 'prologue.node.prologue_station.p8',
+        ].includes(e.key))) {
+          const text = annotateRichText(this.reg, this.reg.t(entry.key));
+          entry.text = text.plainText;
+          entry.richText = text.richText;
+        }
+      }
+      const progress = next.storyReading?.nodeId === station.id ? next.storyReading : undefined;
+      const cursor = progress ? next.log.findIndex(e => e.id === progress.entryId) : -1;
+      for (const cue of station.textEffects ?? []) {
+        const index = next.log.findIndex(e => e.key === cue.textKey);
+        const entry = next.log[index];
+        const seen = passedStation || (next.locationId === station.id && entry && (
+          !progress || (cursor >= 0 && (index < cursor || (index === cursor &&
+            progress.visibleChars >= entry.text.indexOf(cue.afterText) + cue.afterText.length)))
+        ));
+        if (!seen) continue;
+        const id = storyTextEffectId(station.id, cue.id);
+        if (!next.triggeredOnce.includes(id)) next.triggeredOnce.push(id);
+        if (cue.id === 'wallet') next.wallet.revealed = true;
+        if (cue.id === 'ticket') next.wallet.balance -= TRAIN_FARE;
+      }
+    }
     if (!next.stats) next.stats = {};
     if (next.stats.luck === undefined) next.stats.luck = 0;
     if (!next.timedObjectives) next.timedObjectives = {};
@@ -1542,6 +1518,7 @@ export class GameEngine {
     next.player.luck = getPlayerLuck(this.reg, next);
     ensureAllNpcRuntimes(next.npcs, this.reg.npcs.all());
     restoreCampusState(next);
+    restoreStoryMapTravel(next, this.reg);
     const practice = next.practice;
     if (practice && (next.combat || !this.reg.nodes.tryGet(next.locationId)?.choices.some(c => c.id === practice.choiceId && c.practice === practice.kind))) {
       delete next.practice;
@@ -1549,6 +1526,7 @@ export class GameEngine {
     const loadedText = this.reg.t('ui.log.loaded');
     next.log = next.log.filter((e) => e.key !== 'ui.log.loaded' && e.text !== loadedText);
     this.store.replace(next);
+    this.travel.restore();
     this.simulation.syncLampBuffs();
     refreshNpcDynamic(this);
     this.rng.setState(next.rngState);

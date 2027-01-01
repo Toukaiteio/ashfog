@@ -6,6 +6,10 @@ const node: EventNode = {
   titleKey: 'prologue.node.prologue_train.title',
   phase: 'prologue',
   hideWorldMap: true,
+  mapScene: {
+    kind: 'journey',
+    titleKey: 'worldMap.scene.journey',
+  },
   world: {
     locationKey: 'prologue.node.prologue_train.title',
     env: [],
@@ -29,9 +33,9 @@ const node: EventNode = {
   choices: [
     {
       id: 'train_arrive',
-      labelKey: 'prologue.node.prologue_train.c_arrive',
+      labelKey: 'ai_prologue.arrival.leave_train',
       advancesStory: true,
-      effects: [{ type: 'gotoNode', nodeId: 'prologue_dorm_meet' }],
+      effects: [{ type: 'gotoNode', nodeId: 'prologue_oran_arrival' }],
     },
   ],
 };

@@ -1,6 +1,14 @@
 import { ContentRegistry } from '../core/Registry';
 import { I18n } from '../core/i18n';
 import { campusRevisits, campusStoryChoices } from './campus/story';
+import { homecomingChoices, homecomingNodes, homecomingNpcAvailability } from './homecoming/story';
+import { relationshipChoices } from './relationships/story';
+import { academicChoices } from './campus/academics';
+import { festivalChoices } from './festivals/story';
+import { regionalEncounterChoices } from './encounters/choices';
+import { mainlineChoices } from './mainline/story';
+import { roadNodes } from './roads/nodes';
+import { shopChoices } from './economy/choices';
 import { validateContentIntegrity } from './validate';
 import { INITIAL_LOADOUT } from './config/initialLoadout';
 import { registerBundledLocales } from './locales';
@@ -48,6 +56,7 @@ const enemyModules = import.meta.glob('./enemies/*.ts', { eager: true, import: '
 const buffModules = import.meta.glob('./buffs/*.ts', { eager: true, import: 'default' });
 
 const EnemySchema = z.object({
+  style: z.enum(['stalker', 'spitter', 'brute']).optional(),
   id: z.string().min(1),
   nameKey: z.string().min(1),
   maxHp: z.number().int().positive(),
@@ -77,12 +86,12 @@ export function createContentRegistry(locale = 'zh-CN'): ContentRegistry {
     const def: TagDef = TagDefSchema.parse(raw);
     reg.tags.register(def);
   }
-  for (const raw of Object.values(nodeModules)) {
+  for (const raw of [...Object.values(nodeModules), ...homecomingNodes, ...roadNodes]) {
     const source = raw as EventNode;
-    const extra = campusStoryChoices(source.id);
+    const extra = [...regionalEncounterChoices(source.id), ...mainlineChoices(source.id), ...homecomingChoices(source.id), ...campusStoryChoices(source.id), ...relationshipChoices(source.id), ...academicChoices(source.id), ...festivalChoices(source.id)];
     const def: EventNode = EventNodeSchema.parse({
       ...source,
-      choices: [...extra, ...source.choices],
+      choices: [...extra, ...shopChoices(source.id), ...source.choices].map(c => homecomingNpcAvailability(source.id, c)),
       textVariants: [...(campusRevisits[source.id] ?? []), ...(source.textVariants ?? [])],
     });
     reg.nodes.register(def);

@@ -24,6 +24,8 @@ function advanceToMorning(engine: GameEngine, name = '阿岚') {
   engine.dispatch({ type: 'CHOOSE', choiceId: 'departure_go' });
   engine.dispatch({ type: 'CHOOSE', choiceId: 'station_board' });
   engine.dispatch({ type: 'CHOOSE', choiceId: 'train_arrive' });
+  engine.dispatch({ type: 'CHOOSE', choiceId: 'arrival_go_university' });
+  engine.dispatch({ type: 'CHOOSE', choiceId: 'enrollment_go_dorm' });
   engine.dispatch({ type: 'SUBMIT_NAME', name });
   engine.dispatch({ type: 'CHOOSE', choiceId: 'dorm_chat_town' });
   engine.dispatch({ type: 'CHOOSE', choiceId: 'dorm_chat_ask_lamp' });

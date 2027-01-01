@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createContentRegistry } from '../src/content';
 import { GameEngine, MemoryStorageAdapter, SaveManager } from '../src/core';
 import { combatAttack, combatSpells } from '../src/core/combat';
-import { ARCHETYPE_SPELLS, canonicalSpellId, equippedArchetypes, isSpellUnlocked } from '../src/core/systems/config';
-import { PortableCraftEngine } from '../src/core/systems/portableCraft';
+import { ARCHETYPE_SPELLS, canonicalSpellId, isSpellUnlocked, knowsSpell } from '../src/core/systems/config';
+import { practiceSpell, spellMastery, spellMasteryDiscount } from '../src/core/systems/spellMastery';
 import {
   ATTRIBUTE_MAX, attribute, awardExperience, dexterityMinutes, manaRegenBonus,
   payableSpellMp, readProgression, spellMpCost, spendPoint,
@@ -97,34 +97,67 @@ describe('成长与战斗结算', () => {
   });
 });
 
-describe('统一学习、装配与施法', () => {
-  it('初始只学微光；旧标记和学习表有效，换槽去重且保留空位', () => {
-    const craft = new PortableCraftEngine(engine);
+describe('学会即可使用的法术', () => {
+  it('新学从零开始，重复学习保留熟练度；别名共用记录，旧档缺省只读并能存取', () => {
+    const old = { ...structuredClone(engine.store.getState()), spellMastery: undefined };
+    expect(spellMastery(old, 'glimmer_bolt')).toBe(60);
+    expect(old.spellMastery).toBeUndefined();
+    engine.effects.dispatch([{ type: 'learnSpell', spellId: 'glimmer_scout' }]);
+    expect(spellMastery(engine.store.getState(), 'glimmer_scout')).toBe(0);
+    engine.effects.dispatch([
+      { type: 'practiceSpell', spellId: 'glimmer_scout' },
+      { type: 'practiceSpell', spellId: 'glimmer_bolt' },
+      { type: 'practiceSpell', spellId: 'unknown' },
+      { type: 'learnSpell', spellId: 'glimmer_scout' },
+    ]);
+    expect(engine.store.getState().spellMastery).toEqual({ micro_bolt: 60.5, glimmer_scout: 0.5 });
+    engine.saves.save('manual_1', engine.store.getState());
+    engine.store.mutate(s => { s.spellMastery = {}; });
+    engine.dispatch({ type: 'LOAD_SLOT', slotId: 'manual_1' });
+    expect(engine.store.getState().spellMastery).toEqual({ micro_bolt: 60.5, glimmer_scout: 0.5 });
+  });
+
+  it('40 次有效使用提升一档，满熟练度封顶；零熟练度能立即施法', () => {
+    engine.effects.dispatch([{ type: 'learnSpell', spellId: 'radiant_ward' }]);
+    const s = engine.store.getState();
+    expect(spellMasteryDiscount(s, 'radiant_ward')).toBe(0);
+    for (let i = 0; i < 39; i++) practiceSpell(s, 'radiant_ward');
+    expect(spellMastery(s, 'radiant_ward')).toBe(19.5);
+    expect(payableSpellMp(s, 7, 'radiant_ward')).toBe(7);
+    practiceSpell(s, 'radiant_ward');
+    expect(payableSpellMp(s, 7, 'radiant_ward')).toBe(6.86);
+    for (let i = 0; i < 200; i++) practiceSpell(s, 'radiant_ward');
+    expect(spellMastery(s, 'radiant_ward')).toBe(100);
+    expect(spellMasteryDiscount(s, 'radiant_ward')).toBe(0.1);
+    engine.store.mutate(st => { st.spellMastery!.radiant_ward = 0; });
+    engine.combat.start('feral_dog');
+    expect(engine.combat.performAction('spell', { spellId: 'radiant_ward' })).toBe(true);
+    expect(spellMastery(engine.store.getState(), 'radiant_ward')).toBe(0.5);
+    expect(engine.combat.performAction('spell', { spellId: 'not_learned' })).toBe(false);
+    expect(spellMastery(engine.store.getState(), 'radiant_ward')).toBe(0.5);
+  });
+
+
+
+  it('初始微光熟练度 60，学习表和旧标记共同生效，旧槽位不再限制可用法术', () => {
     const known = () => ARCHETYPE_SPELLS.filter((def) => isSpellUnlocked(engine.store.getState(), def)).map((def) => def.id);
     expect(known()).toEqual(['micro_bolt']);
-    expect(craft.equipSpell('radiant_ward', 'active1')).toBe(false);
-    expect(craft.equipSpell('glimmer_bolt', 'active1')).toBe(true);
-    expect(craft.equippedSpells().actives).toEqual(['', 'micro_bolt']);
+    expect(spellMastery(engine.store.getState(), 'glimmer_bolt')).toBe(60);
     engine.store.mutate((s) => {
       s.player.flags.spell_dispels_pulse = true;
       s.player.flags.passive_silent_step = true;
       s.learnedSpells.push('radiant_ward');
     });
     expect(known()).toEqual(['micro_bolt', 'radiant_ward', 'dispel_pulse', 'silent_step']);
-    expect(craft.equipSpell('silent_step', 'active0')).toBe(false);
-    expect(craft.equipSpell('radiant_ward', 'passive')).toBe(false);
-    expect(craft.equipSpell('silent_step', 'passive')).toBe(true);
-    expect(craft.equipSpell('radiant_ward', 'active0')).toBe(true);
-    expect(craft.equipSpell('dispel_pulse', 'active1')).toBe(true);
     engine.combat.start('feral_dog');
-    expect(engine.combat.performAction('spell', { spellId: 'glimmer_bolt' })).toBe(false);
+    expect(combatSpells(engine.store.getState(), engine.store.getState().combat!).map(spell => spell.id)).toEqual(['micro_bolt', 'radiant_ward', 'dispel_pulse']);
     expect(engine.combat.performAction('spell', { spellId: 'silent_step' })).toBe(false);
     expect(engine.store.getState().stats.aether).toBe(80);
+    expect(knowsSpell(engine.store.getState(), 'silent_step')).toBe(true);
   });
 
-  it('旧名槽可用；无效、未学与被动术式不能通过写槽施放', () => {
+  it('无效、未学与被动术式不能通过写旧槽位施放；已学法术不需要槽位', () => {
     engine.store.mutate((s) => { s.archetypeSlots = { actives: ['glimmer_bolt', 'radiant_ward'], passive: 'silent_step' }; });
-    expect(equippedArchetypes(engine.store.getState())).toEqual({ actives: ['micro_bolt', ''], passive: '' });
     engine.combat.start('feral_dog');
     expect(engine.combat.performAction('spell', { spellId: 'radiant_ward' })).toBe(false);
     expect(engine.combat.performAction('spell', { spellId: 'invalid' })).toBe(false);
@@ -132,7 +165,7 @@ describe('统一学习、装配与施法', () => {
   });
 
   it.each([
-    { id: 'glimmer_bolt', base: 8, maid: false, cost: 3.75 },
+    { id: 'glimmer_bolt', base: 8, maid: false, cost: 3.525 },
     { id: 'radiant_ward', base: 7, maid: true, cost: 2.4 },
     { id: 'dispel_pulse', base: 12, maid: true, cost: 5.4 },
   ])('$id：专注、特质与队伍减耗叠加，预览、临界可用值与实扣一致', ({ id, base, maid, cost }) => {
@@ -149,12 +182,11 @@ describe('统一学习、装配与施法', () => {
       s.player.flags.noah_dress_morning_done = s.player.flags.noah_maid_outfit_today = maid;
       s.stats.aether = cost - 0.01;
     });
-    expect(new PortableCraftEngine(engine).equipSpell(id, 'active0')).toBe(true);
     engine.combat.start('feral_dog');
     const s = engine.store.getState();
     expect(spellMpCost(s, base)).toBe(base - 3);
-    expect(payableSpellMp(s, base)).toBe(cost);
-    expect(combatSpells(s, s.combat!)[0]).toMatchObject({ id: canonicalSpellId(id), cost, disabled: true });
+    expect(payableSpellMp(s, base, id)).toBe(cost);
+    expect(combatSpells(s, s.combat!).find(spell => spell.id === canonicalSpellId(id))).toMatchObject({ cost, disabled: true });
     expect(engine.combat.performAction('spell', { spellId: id })).toBe(false);
     engine.store.mutate((st) => { st.stats.aether = cost; });
     expect(engine.combat.performAction('spell', { spellId: id })).toBe(true);

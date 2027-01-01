@@ -26,7 +26,7 @@ function makeEngine() {
 
 function advanceToAwakenCorridor(engine: GameEngine) {
   engine.dispatch({ type: 'NEW_GAME', seed: 10 });
-  for (const cid of ['departure_go', 'station_board', 'train_arrive']) engine.dispatch({ type: 'CHOOSE', choiceId: cid });
+  for (const cid of ['departure_go', 'station_board', 'train_arrive', 'arrival_go_university', 'enrollment_go_dorm']) engine.dispatch({ type: 'CHOOSE', choiceId: cid });
   engine.dispatch({ type: 'SUBMIT_NAME', name: '阿岚' });
   for (const cid of ['dorm_chat_town', 'dorm_chat_ask_lamp', 'dorm_rest']) engine.dispatch({ type: 'CHOOSE', choiceId: cid });
   engine.dispatch({ type: 'TRAVEL', nodeId: 'prologue_plaza_incident' });

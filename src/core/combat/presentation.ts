@@ -22,6 +22,7 @@ export interface CombatPresentationSnapshot {
   player: Pick<GameState['player'], 'flags'>;
   phase: GameState['phase'];
   unlockedHud: GameState['unlockedHud'];
+  spellMastery?: GameState['spellMastery'];
 }
 
 export interface CombatPresentationStep {
@@ -81,6 +82,7 @@ export class CombatPresentationRecorder {
       player: { flags: s.player.flags },
       phase: s.phase,
       unlockedHud: s.unlockedHud,
+      spellMastery: s.spellMastery,
     });
   }
 

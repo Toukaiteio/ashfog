@@ -78,7 +78,11 @@ export class CombatPlayback {
       engine.bus.on('COMBAT_STARTED', () => this.cancel()),
       engine.bus.on('GAME_STARTED', () => this.cancel(), { priority: 100 }),
       engine.bus.on('LOAD_COMPLETED', () => this.cancel(), { priority: 100 }),
-      engine.bus.on('NODE_ENTERED', () => this.cancel(), { priority: 100 }),
+      engine.bus.on('NODE_ENTERED', () => {
+        // 战斗结束命令内的撤离落点属于终局演出，等待 READY 后继续播放本轮快照。
+        if (this.playing && !this.currentSequence && !engine.store.getState().combat) return;
+        this.cancel();
+      }, { priority: 100 }),
     );
   }
 
@@ -104,6 +108,7 @@ export class CombatPlayback {
       player: { ...state.player, flags: this.snapshot.player.flags },
       phase: this.snapshot.phase,
       unlockedHud: this.snapshot.unlockedHud,
+      spellMastery: this.snapshot.spellMastery,
       enemyAnalysis: this.analysis ?? state.enemyAnalysis,
     };
   }

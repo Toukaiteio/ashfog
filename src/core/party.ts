@@ -32,6 +32,7 @@ export function isAilinTempComaInParty(state: GameState): boolean {
 export function getActivePartyIds(state: GameState): string[] {
   const result: string[] = [];
   const add = (id: string) => {
+    if (id === 'noah' && state.player.flags.noah_homeward === true && state.player.flags.noah_rejoined !== true) return;
     if (result.includes(id)) return;
     if (isNpcPermanentlyRemoved(state, id)) return;
     const rt = state.npcs[id];
@@ -89,35 +90,9 @@ export function hasMaidNoahBuff(state: GameState): boolean {
   return isNoahActiveInParty(state) && isNoahWearingMaidOutfit(state);
 }
 
-/**
- * 「额外消耗」叠加数值（第 1 层起生效）：
- * - 污染增长：+50% / 层
- * - 食物、水分、营养消耗：第 1 层 +10%，每多 1 层 +2%
- * - 污染影响效果：+40% / 层
- */
-export function getExtraConsumptionModifiers(comaStacks: number): {
-  corruptionGrowthDelta: number;
-  survivalCostDelta: number;
-  corruptionImpactDelta: number;
-} {
-  if (comaStacks <= 0) {
-    return { corruptionGrowthDelta: 0, survivalCostDelta: 0, corruptionImpactDelta: 0 };
-  }
-  return {
-    corruptionGrowthDelta: 0.5 * comaStacks,
-    survivalCostDelta: 0.1 + 0.02 * (comaStacks - 1),
-    corruptionImpactDelta: 0.4 * comaStacks,
-  };
-}
-
-/** 队伍对污染增长倍率的增量 */
-export function getPartyCorruptionGrowthDelta(state: GameState): number {
-  return getExtraConsumptionModifiers(getComaPartyCount(state)).corruptionGrowthDelta;
-}
-
-/** 队伍对污染负面影响倍率的增量 */
-export function getPartyCorruptionImpactDelta(state: GameState): number {
-  return getExtraConsumptionModifiers(getComaPartyCount(state)).corruptionImpactDelta;
+/** 搬运昏迷同伴只增加补给负担，不再放大污染和既有症状。 */
+export function getExtraConsumptionModifiers(comaStacks: number): { survivalCostDelta: number } {
+  return { survivalCostDelta: comaStacks > 0 ? 0.1 + 0.02 * (comaStacks - 1) : 0 };
 }
 
 /** 队伍对食物、水分、营养消耗的综合倍率（昏迷额外消耗 + 女仆诺亚 -25%） */
@@ -166,6 +141,10 @@ export function getPartyCandidateInfo(
   const removed = isNpcPermanentlyRemoved(state, npcId);
 
   if (npcId === 'noah') {
+    if (state.player.flags.noah_homeward === true && state.player.flags.noah_rejoined !== true) {
+      return { npcId, name: def.name, status: rt.status, inParty: false, canToggle: false, lockedInParty: false,
+        statusText: '返乡探亲', lockReason: '诺亚已经回青河镇，等白杨镇安定后再去找他', effectTags: [] };
+    }
     const awake = !removed && (rt.status === 'normal' || rt.status === 'injured');
     const wearingMaid = awake && isNoahWearingMaidOutfit(state);
     const effectTags: string[] = [];

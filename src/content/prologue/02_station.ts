@@ -1,4 +1,5 @@
 import type { EventNode } from '../../core/types';
+import { TRAIN_FARE } from '../../core/economy';
 
 const node: EventNode = {
   id: 'prologue_station',
@@ -36,6 +37,10 @@ const node: EventNode = {
       advancesStory: true,
       effects: [{ type: 'gotoNode', nodeId: 'prologue_train' }],
     },
+  ],
+  textEffects: [
+    { id: 'wallet', textKey: 'prologue.node.prologue_station.p7', afterText: '克朗', effects: [{ type: 'revealWallet' }] },
+    { id: 'ticket', textKey: 'prologue.node.prologue_station.p8', afterText: '很快便交还给了我。', effects: [{ type: 'modifyMoney', delta: -TRAIN_FARE }] },
   ],
 };
 

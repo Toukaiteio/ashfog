@@ -1,4 +1,5 @@
 import type { NpcDefinition } from '../../core/npc/types';
+import { NOAH_HOMECOMING_RULES } from '../homecoming/schedules';
 
 /**
  * 诺亚：首个核心 NPC，奥兰大学宿舍室友。
@@ -14,6 +15,7 @@ const npc: NpcDefinition = {
     sleepTime: '23:00',
     wakeTime: '06:30',
     priorities: [
+      ...NOAH_HOMECOMING_RULES,
       {
         id: 'help_care_ailin',
         when: {

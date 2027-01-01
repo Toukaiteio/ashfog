@@ -22,6 +22,7 @@ import { renderBuffBarHtml } from './hudExtras';
 import { bindLocationDirectory, renderLocationDirectoryHtml } from './locationDirectory';
 import { bindDragModeDelegation, renderDragModeSwitchHtml } from './dragControls';
 import { formatStatDelta, formatStatValue, statPercent } from './statFormat';
+import { corruptionStatDetailText, syncCorruptionStat } from './corruptionView';
 
 interface StripStatRefs {
   root: HTMLElement;
@@ -53,6 +54,7 @@ export class MobileHud {
   private menuOpen = false;
   private docClickHandler: ((e: MouseEvent) => void) | null = null;
   private infoText = '';
+  private infoStatId: string | null = null;
   private statRefs = new Map<string, StripStatRefs>();
   private hudInitialized = false;
   private blackoutFrozen = false;
@@ -75,6 +77,7 @@ export class MobileHud {
     this.activeView = 'action';
     this.menuOpen = false;
     this.infoText = '';
+    this.infoStatId = null;
     this.statRefs.clear();
     this.hudInitialized = false;
     this.lastUnlockedHud = {};
@@ -169,6 +172,15 @@ export class MobileHud {
 
   refresh(state: GameState, initial = false): void {
     this.renderStrip(state.stats, initial, state.unlockedHud.vitals);
+    const corruptionStat = this.statRefs.get('corruption')?.root;
+    if (corruptionStat && (!this.blackoutFrozen || initial)) {
+      syncCorruptionStat(this.engine.reg, state, corruptionStat);
+      if (this.infoStatId === 'corruption' && this.infoText) {
+        this.infoText = corruptionStatDetailText(this.engine.reg, state);
+        const bar = document.getElementById('m-info-bar');
+        if (bar) bar.textContent = this.infoText;
+      }
+    }
     this.renderSurvivalStrip(state.stats, state.unlockedHud.survival, initial);
     this.renderTabbar(state);
     this.syncMobileChrome(state, initial);
@@ -352,6 +364,12 @@ export class MobileHud {
           <span class="m-stat-bar"><span class="stat-ghost" data-tone="${def.tone}"></span><span class="stat-main" data-tone="${def.tone}"></span></span>
           <span class="stat-float-slot"></span>
         `;
+        if (def.id === 'corruption') {
+          const status = document.createElement('span');
+          status.className = 'corruption-stage';
+          status.dataset.corruptionStatus = '';
+          el.querySelector('.m-stat-name')?.append(status);
+        }
         const mainFill = el.querySelector('.stat-main') as HTMLElement;
         const ghostFill = el.querySelector('.stat-ghost') as HTMLElement;
         const valText = el.querySelector('.stat-num-text') as HTMLElement;
@@ -360,6 +378,13 @@ export class MobileHud {
         ghostFill.style.width = `${pct}%`;
         el.addEventListener('click', (ev) => {
           ev.stopPropagation();
+          if (def.id === 'corruption') {
+            if (this.infoStatId === 'corruption') { this.hideInfo(); return; }
+            this.toggleInfo(corruptionStatDetailText(reg, this.getState()));
+            this.infoStatId = 'corruption';
+            return;
+          }
+          this.infoStatId = null;
           const cur = this.getState().stats[def.id] ?? def.initial;
           this.toggleInfo(reg.t('ui.hud.stat_info', {
             name: reg.t(def.nameKey),
@@ -564,6 +589,7 @@ export class MobileHud {
 
   private hideInfo(): void {
     this.infoText = '';
+    this.infoStatId = null;
     const bar = document.getElementById('m-info-bar');
     if (bar) bar.hidden = true;
   }

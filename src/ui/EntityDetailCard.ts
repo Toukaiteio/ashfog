@@ -7,10 +7,11 @@ import type { RichTextToken } from '../core/text/richTextParser';
 import { escapeHtml } from './Modals';
 import { suppressNextEntityClick } from './LogRenderer';
 import { formatBuffRemainingShort, getBuffRemainingHours } from './hudExtras';
-import { handleAttitudeLockClick, renderAttitudeMeterHtml } from './attitudeView';
+import { handleAttitudeLockClick, renderAttitudeMeterHtml, renderPartnershipHtml } from './attitudeView';
 import { renderInlineRichHtml } from './richInlineHtml';
 import { TOAST_SHARDS_SVG } from './icons';
 import { isClimateHudVisible, renderClimateDetailHtml } from './climateView';
+import { getNpcActivity } from '../core/npc/schedule';
 
 const LONG_PRESS_MS = 320;
 const HOVER_OPEN_MS = 260;
@@ -228,6 +229,7 @@ export class EntityDetailController {
     const stages = getUnlockedStages(entry, state.codex?.entries[entry.id]);
     const npcMeta = entry.linkedNpcId ? this.reg.npcs.tryGet(entry.linkedNpcId) : undefined;
     const npcInfo = resolveGlossaryNpcRuntime(entry, state, npcMeta);
+    const activity = entry.linkedNpcId ? getNpcActivity(state, this.reg, entry.linkedNpcId) : null;
     const itemCount = entry.linkedItemId ? (state.inventory[entry.linkedItemId] ?? 0) : null;
 
     const metaLines: string[] = [];
@@ -238,7 +240,7 @@ export class EntityDetailController {
       );
       if (npcMeta?.noAttitude !== true) {
         metaLines.push(
-          `<div class="edc-attitude" data-field="npc-attitude">${renderAttitudeMeterHtml(this.reg, title, npcInfo.attitudeInfo)}</div>`,
+          `<div class="edc-attitude" data-field="npc-attitude">${renderAttitudeMeterHtml(this.reg, title, npcInfo.attitudeInfo)}${renderPartnershipHtml(this.reg, state, entry.linkedNpcId ?? '')}</div>`,
         );
       }
     }
@@ -260,6 +262,7 @@ export class EntityDetailController {
           <span class="edc-title">${escapeHtml(title)}</span>
         </div>
         ${metaLines.length ? `<div class="edc-meta">${metaLines.join('')}</div>` : ''}
+        ${activity ? `<p class="edc-activity">${escapeHtml(activity)}</p>` : ''}
         <p class="edc-desc">${renderInlineRichHtml(this.reg, description, false)}</p>
         ${stagesHtml ? `<div class="edc-stages">${stagesHtml}</div>` : ''}
       </div>

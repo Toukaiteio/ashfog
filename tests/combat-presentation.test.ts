@@ -2,7 +2,6 @@ import { describe, expect, it, vi } from 'vitest';
 import { createContentRegistry } from '../src/content';
 import { GameEngine, MemoryStorageAdapter, SaveManager } from '../src/core';
 import type { Command, CombatFeedback, CombatPresentationSequence, EventPayloadMap } from '../src/core';
-import { buildDeckV2 } from '../src/core/systems/deckEngineV2';
 
 function makeEngine() {
   const reg = createContentRegistry('zh-CN');
@@ -16,7 +15,7 @@ function makeEngine() {
 /** 固定敌方预告与装备，只在原有伤害/意图掷骰位置返回 0.5。 */
 function startCombat(engine: GameEngine) {
   engine.store.mutate((s) => {
-    s.phase = 'world';
+    s.phase = 'world'; s.player.flags.prologue_completed = true;
     s.locationId = 'dorm_outskirts';
     s.time = 12 * 60;
     s.partyMembers = [];
@@ -190,21 +189,13 @@ describe('核心战斗演出记录（同步结算）', () => {
     engine.store.mutate((s) => {
       s.combat!.hp = 1;
       s.inventory.herb = 1;
-      s.exploreDeckV2 = {
-        ...buildDeckV2('dorm_outskirts', s, () => 0, 'normal'),
-        currentCardId: 'os_bite_marks',
-        queue: [],
-        total: 1,
-        pendingCombat: true,
-        pendingCombatLoot: [{ itemId: 'herb', count: 2 }],
-      };
+
     });
     const stoneBefore = engine.store.getState().inventory.stone_shard ?? 0;
     const seen = watchPresentation(engine);
     engine.bus.on('COMBAT_ENDED', () => {
       expect(seen.ready).toHaveLength(0);
-      expect(engine.store.getState().exploreDeckV2?.pendingCombat).toBe(false);
-      expect(engine.store.getState().exploreDeckV2?.done).toBe(1);
+      engine.effects.dispatch([{ type: 'addItem', itemId: 'herb', count: 2 }]);
       expect(engine.store.getState().inventory.herb).toBe(3);
       // 模拟同步结算回调替换对象，终态不能再从动作开始时缓存的 s.stats / equipment 取值。
       engine.store.mutate((s) => {
@@ -335,7 +326,7 @@ describe('核心战斗演出记录（同步结算）', () => {
     const sequence = seen.ready[0];
     expect(sequence.steps.map((step) => step.phase)).toEqual(['player', 'enemy']);
     const [player, enemy] = sequence.steps;
-    expect([player.before.stats.aether, player.after.stats.aether]).toEqual([40, 32]);
+    expect([player.before.stats.aether, player.after.stats.aether]).toEqual([40, 32.48]);
     expect(player.after.stats.hp).toBe(hp);
     expect(enemy.after.stats.hp).toBe(Math.max(0, hp - 3));
     expect(enemy.after.combat).toMatchObject({ hp: 100, round: 1, fogCounter: 0, lastActionWasRiskyCast: true });

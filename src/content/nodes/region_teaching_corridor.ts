@@ -5,7 +5,7 @@ export default campusSite('teaching_corridor', {
   revisits: [['teach_lamp_fixed', 'teach_window_sealed'], 'teach_lamp_fixed', 'teach_window_sealed'],
   choices: [
     regionAction('teach_search_crystal', 15, {
-      condition: missing('teach_window_sealed'), stats: { corruption: 5 }, items: { stone_shard: 1 },
+      condition: missing('teach_window_sealed'), items: { stone_shard: 1 },
     }),
     action('teach_sort_sill', 12, { condition: has('teach_window_sealed'), items: { stone_shard: 1, mat_dust: 1 } }),
     action('teach_salvage_parts', 15, { items: { mat_wire: 1, scrap_lampcore: 1 } }),
